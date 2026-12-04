@@ -7,6 +7,9 @@ set -e
 # Activate the Home Assistant virtual environment
 export PATH="/home/vscode/.local/ha-venv/bin:$PATH"
 
+# Keep the persistent Home Assistant config volume writable by the remote user.
+sudo chown -R "$(id -u):$(id -g)" /workspaces/config
+
 # Ensure custom_components symlink is up to date
 if [ -d "/workspaces/homeassistant-emby/custom_components" ]; then
     mkdir -p /workspaces/config/custom_components

@@ -9,7 +9,9 @@ echo "=== Home Assistant Emby Integration - Dev Container Setup ==="
 # Activate the Home Assistant virtual environment
 export PATH="/home/vscode/.local/ha-venv/bin:$PATH"
 
-# Create config directory if it doesn't exist
+# Repair ownership for volumes created by older devcontainer configurations,
+# then create the config directory if it doesn't exist.
+sudo chown -R "$(id -u):$(id -g)" /workspaces/config
 mkdir -p /workspaces/config/custom_components
 
 # Link the custom component for development
