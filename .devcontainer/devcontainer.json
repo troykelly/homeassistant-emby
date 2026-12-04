@@ -100,7 +100,7 @@
   ],
   "remoteUser": "vscode",
   "mounts": [
-    "source=${localWorkspaceFolder}/config,target=/workspaces/config,type=bind,consistency=cached",
+    "source=ha-emby-config,target=/workspaces/config,type=volume",
     "source=ha-emby-vscode-home,target=/home/vscode,type=volume"
   ]
 }
