@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Configured polling intervals and WebSocket option are honoured at setup** (#344). Setup passed literal default server and library intervals to their coordinators, so the chosen values were ignored. Setup now uses the effective entry settings (options override data, then defaults). Disabling WebSocket also no longer starts a connection or retry task; polling still updates sessions. Re-enabling it establishes one connection.
+- **Adaptive polling (documented behaviour, not overridden):** while the WebSocket is connected, the session coordinator polls every `WEBSOCKET_POLL_INTERVAL` (60 s) and the library coordinator every `WEBSOCKET_LIBRARY_SCAN_INTERVAL` (6 h), instead of the configured scan and library intervals. Real-time events drive refreshes in that state. On disconnect, both coordinators return to the configured intervals. The configured values are the polling fallback and apply whenever the WebSocket is off or disconnected.
+
 ## [0.8.0] - 2026-12-05
 
 ### Changed (BREAKING)

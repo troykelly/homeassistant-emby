@@ -40,9 +40,11 @@ from .const import (
     CONF_ENABLE_WEBSOCKET,
     CONF_IGNORE_WEB_PLAYERS,
     CONF_IGNORED_DEVICES,
+    CONF_LIBRARY_SCAN_INTERVAL,
     CONF_MAX_AUDIO_BITRATE,
     CONF_MAX_VIDEO_BITRATE,
     CONF_SCAN_INTERVAL,
+    CONF_SERVER_SCAN_INTERVAL,
     CONF_USER_ID,
     CONF_VERIFY_SSL,
     CONF_VIDEO_CONTAINER,
@@ -159,6 +161,22 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     return True
 
 
+def _effective_int(entry: EmbyConfigEntry, key: str, default: int) -> int:
+    """Return an integer setting, with options overriding data and a documented default.
+
+    Precedence: ``entry.options[key]``, then ``entry.data[key]``, then ``default``.
+    """
+    return int(entry.options.get(key, entry.data.get(key, default)))
+
+
+def _effective_bool(entry: EmbyConfigEntry, key: str, default: bool) -> bool:
+    """Return a boolean setting, with options overriding data and a documented default.
+
+    Precedence: ``entry.options[key]``, then ``entry.data[key]``, then ``default``.
+    """
+    return bool(entry.options.get(key, entry.data.get(key, default)))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
     """Set up Emby from a config entry.
 
@@ -198,7 +216,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
 
     server_id = str(server_info.get("Id", ""))
     server_name = str(server_info.get("ServerName", "Unknown"))
-    scan_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
+    # Effective settings: options override data, then documented defaults (#344).
+    # The coordinators must receive these values explicitly; passing literal defaults
+    # here previously bypassed the user's configured intervals.
+    scan_interval = _effective_int(entry, CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
+    server_scan_interval = _effective_int(
+        entry, CONF_SERVER_SCAN_INTERVAL, DEFAULT_SERVER_SCAN_INTERVAL
+    )
+    library_scan_interval = _effective_int(
+        entry, CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
+    )
+    enable_websocket = _effective_bool(entry, CONF_ENABLE_WEBSOCKET, DEFAULT_ENABLE_WEBSOCKET)
 
     # Create session coordinator (for media players)
     session_coordinator = EmbyDataUpdateCoordinator(
@@ -217,7 +245,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         server_id=server_id,
         server_name=server_name,
         config_entry=entry,
-        scan_interval=DEFAULT_SERVER_SCAN_INTERVAL,
+        scan_interval=server_scan_interval,
     )
 
     # Create library coordinator (for library count sensors)
@@ -226,7 +254,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         client=client,
         server_id=server_id,
         config_entry=entry,
-        scan_interval=DEFAULT_LIBRARY_SCAN_INTERVAL,
+        scan_interval=library_scan_interval,
     )
 
     # Create discovery coordinators if enabled
@@ -321,16 +349,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     # Forward setup to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    # Start WebSocket for real-time updates
-    try:
-        await session_coordinator.async_setup_websocket(session)
-    except (EmbyWebSocketError, OSError) as err:
-        _LOGGER.warning(
-            "Failed to set up WebSocket connection to Emby server %s: %s. "
-            "Falling back to polling only.",
-            server_name,
-            err,
-        )
+    # Start WebSocket for real-time updates only when enabled (#344).
+    # When disabled, no connection, reconnect or retry task is created and the
+    # session coordinator relies on polling at its configured scan interval.
+    # While connected, the coordinators use adaptive intervals (see the
+    # "Adaptive polling" note in CHANGELOG.md): the session interval becomes
+    # WEBSOCKET_POLL_INTERVAL and the library interval becomes
+    # WEBSOCKET_LIBRARY_SCAN_INTERVAL. They fall back to the configured
+    # intervals on disconnect.
+    if enable_websocket:
+        try:
+            await session_coordinator.async_setup_websocket(session)
+        except (EmbyWebSocketError, OSError) as err:
+            _LOGGER.warning(
+                "Failed to set up WebSocket connection to Emby server %s: %s. "
+                "Falling back to polling only.",
+                server_name,
+                err,
+            )
+    else:
+        _LOGGER.debug("WebSocket disabled by configuration for %s", server_name)
 
     # Register cleanup callbacks
     entry.async_on_unload(entry.add_update_listener(async_options_updated))
