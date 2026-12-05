@@ -385,3 +385,52 @@ class TestDefensiveGuards:
         coord._migrate_playback_record("user-1:missing-key", "user-1:play-9")
 
         assert coord._playback_sessions == before
+
+
+class TestMissingFreshnessIsStaleAnyUptime:
+    """A record with no usable freshness is reaped regardless of host monotonic uptime."""
+
+    async def test_record_without_last_seen_reaped_on_low_uptime_clock(
+        self, coord: EmbyDataUpdateCoordinator, clock: _FakeClock
+    ) -> None:
+        """Clock below the window (fresh boot / CI runner) must not keep a stamp-less record."""
+        clock.now = 100.0  # well under the 3600 s window
+        coord._playback_sessions["user-abc:session-no-timestamp"] = {
+            "position_ticks": 100,
+        }
+
+        coord._cleanup_stale_sessions()
+
+        assert "user-abc:session-no-timestamp" not in coord._playback_sessions
+
+    async def test_record_with_non_numeric_last_seen_reaped_on_low_uptime_clock(
+        self, coord: EmbyDataUpdateCoordinator, clock: _FakeClock
+    ) -> None:
+        """A malformed freshness value is treated as stale, not as fresh-at-epoch."""
+        clock.now = 100.0
+        coord._playback_sessions["user-abc:session-invalid"] = {
+            "position_ticks": 100,
+            "last_seen": "not-a-number",
+        }
+
+        coord._cleanup_stale_sessions()
+
+        assert "user-abc:session-invalid" not in coord._playback_sessions
+
+
+class TestNonFiniteFreshnessIsStale:
+    """A NaN or infinite freshness value is stale, never a fresh record."""
+
+    async def test_nan_last_seen_is_reaped(
+        self, coord: EmbyDataUpdateCoordinator, clock: _FakeClock
+    ) -> None:
+        """NaN comparisons are always False, so NaN must be handled explicitly."""
+        clock.now = 100.0
+        coord._playback_sessions["user-abc:session-nan"] = {
+            "position_ticks": 100,
+            "last_seen": float("nan"),
+        }
+
+        coord._cleanup_stale_sessions()
+
+        assert "user-abc:session-nan" not in coord._playback_sessions

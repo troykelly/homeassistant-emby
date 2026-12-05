@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import math
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
@@ -581,7 +582,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         stale = [
             key
             for key, record in self._playback_sessions.items()
-            if now - float(record.get("last_seen", 0.0)) > max_age_seconds
+            if _is_stale(record, now, max_age_seconds)
             and str(record.get("device_id") or "") not in active_device_ids
         ]
         for key in stale:
@@ -1574,6 +1575,29 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self.server_name,
             "deleted" if message_type == "UserDeleted" else "updated",
         )
+
+
+def _is_stale(record: dict[str, int | str | float], now: float, max_age_seconds: float) -> bool:
+    """Return True when a playback record is past its monotonic freshness window.
+
+    Issue #373: a record with no usable freshness value (missing, non-numeric,
+    or non-finite) is stale regardless of host uptime. It must never be treated
+    as fresh because the monotonic clock happens to be small.
+
+    Args:
+        record: One tracked playback record.
+        now: Current monotonic time in seconds.
+        max_age_seconds: Freshness window in seconds.
+
+    Returns:
+        True when the record should be reaped by age.
+    """
+    last_seen = record.get("last_seen")
+    if isinstance(last_seen, bool) or not isinstance(last_seen, (int, float)):
+        return True
+    if not math.isfinite(last_seen):
+        return True
+    return now - last_seen > max_age_seconds
 
 
 def _active_device_ids(sessions_data: list[EmbySessionResponse]) -> set[str]:
