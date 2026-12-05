@@ -281,3 +281,107 @@ class TestSnapshotParseFailureDoesNotReap:
         coord._process_sessions_data([broken])
 
         assert "user-1:play-1" in coord._playback_sessions
+
+
+class TestPollPathDoesNotStaleReapListedPlayback:
+    """Blocker 1: the REST poll path must not reap a device the snapshot lists as playing."""
+
+    async def test_polled_playing_device_retained_past_window(
+        self,
+        coord: EmbyDataUpdateCoordinator,
+        clock: _FakeClock,
+    ) -> None:
+        """Film longer than the window, WebSocket down: only polling frames arrive."""
+        from custom_components.embymedia.coordinator import STALE_PLAYBACK_WINDOW_SECONDS
+
+        coord._track_playback_progress(_progress("device-1", "play-1", 10))
+        playing_poll = [_frame("device-1", playing=True, seconds=10)]
+        coord.client.async_get_sessions = AsyncMock(return_value=playing_poll)
+
+        # Advance past the window with polling only (no PlaybackProgress frames).
+        clock.now += STALE_PLAYBACK_WINDOW_SECONDS + 60
+        await coord._async_update_data()
+
+        assert "user-1:play-1" in coord._playback_sessions
+
+
+class TestSnapshotFirstOrdering:
+    """Blocker 2: a snapshot that precedes progress must not double-count one play."""
+
+    async def test_snapshot_first_yields_one_record_and_no_double_count(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """Snapshot arrives before the first progress frame for the same play."""
+        # Snapshot first: no record yet, creates the device-keyed record at 0s.
+        coord._process_sessions_data([_frame("device-1", playing=True, seconds=0)])
+        # Progress carries the real PlaySessionId and advances 0 -> 10s.
+        coord._track_playback_progress(_progress("device-1", "play-1", 10))
+        # Next snapshot reports 10s; must reuse the one record.
+        coord._process_sessions_data([_frame("device-1", playing=True, seconds=10)])
+        # Progress advances 10 -> 20s.
+        coord._track_playback_progress(_progress("device-1", "play-1", 20))
+
+        assert len(coord._playback_sessions) == 1
+        assert coord.daily_watch_time == 20
+
+
+class TestDeviceIndexPopulatedByRealPath:
+    """Index is populated by the real track path, not seeded by hand."""
+
+    async def test_track_populates_device_index(self, coord: EmbyDataUpdateCoordinator) -> None:
+        """Tracking a progress frame indexes its record under its DeviceId."""
+        coord._track_playback_progress(_progress("device-1", "play-1", 5))
+
+        assert coord._device_index == {"device-1": {"user-1:play-1"}}
+        coord._cleanup_session_tracking({"DeviceId": "device-1"})
+        assert coord._playback_sessions == {}
+        assert coord._device_index == {}
+
+
+class TestSnapshotFirstSingleRecordAndCount:
+    """Blocker 2 evidence: exact record key and exact movement count."""
+
+    async def test_snapshot_first_single_key_and_exact_count(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """One play keeps one key, the PlaySessionId key, and 20s total movement."""
+        coord._process_sessions_data([_frame("device-1", playing=True, seconds=0)])
+        coord._track_playback_progress(_progress("device-1", "play-1", 10))
+        coord._process_sessions_data([_frame("device-1", playing=True, seconds=10)])
+        coord._track_playback_progress(_progress("device-1", "play-1", 20))
+
+        assert list(coord._playback_sessions) == ["user-1:play-1"]
+        assert coord._device_index == {"device-1": {"user-1:play-1"}}
+        assert coord.daily_watch_time == 20
+
+
+class TestDefensiveGuards:
+    """Guards in the snapshot-reuse and migration helpers are exercised."""
+
+    async def test_frame_without_device_id_keeps_its_own_key(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """A snapshot frame with no DeviceId is keyed by its own fallback, not a device."""
+        frame = {
+            "UserId": "user-1",
+            "UserName": "alice",
+            "NowPlayingItem": {"Id": "item-1", "Name": "M", "Type": "Movie"},
+            "PlayState": {"PositionTicks": 0, "IsPaused": False},
+            "Id": "sess-x",
+        }
+        coord._track_playback_progress(frame)
+
+        # No device means no device index entry, and the record is still tracked.
+        assert coord._device_index == {}
+        assert len(coord._playback_sessions) == 1
+
+    async def test_migrate_missing_snapshot_record_is_noop(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """Migrating a snapshot record that is already gone changes nothing."""
+        coord._track_playback_progress(_progress("device-1", "play-1", 5))
+        before = dict(coord._playback_sessions)
+
+        coord._migrate_playback_record("user-1:missing-key", "user-1:play-9")
+
+        assert coord._playback_sessions == before

@@ -411,14 +411,17 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         tracking_key = f"{user_id}:{session_id}"
 
         # Issue #373: a snapshot frame carries no PlaySessionId. Reuse the device's
-        # existing play record instead of creating a second record for the same play
-        # (which would double-count watch time through two keys).
+        # play record for this user rather than creating a second record for the
+        # same play. Deterministic: the snapshot-created record for this user+device
+        # is only ever the fallback key, so a progress frame that later carries the
+        # PlaySessionId migrates it onto the real key (one record per play).
+        device_key = str(data.get("DeviceId") or "")
         if not data.get("PlaySessionId"):
-            device_key = str(data.get("DeviceId") or "")
-            for known in self._device_index.get(device_key, ()):
-                if known.startswith(f"{user_id}:"):
-                    tracking_key = known
-                    break
+            tracking_key = self._play_key_for_device(user_id, device_key, tracking_key)
+        elif device_key:
+            fallback = f"{user_id}:{device_key}"
+            if fallback in self._playback_sessions and fallback != tracking_key:
+                self._migrate_playback_record(fallback, tracking_key)
 
         # Handle both direct PositionTicks and nested PlayState.PositionTicks
         position_ticks = data.get("PositionTicks")
@@ -477,6 +480,40 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if device_key:
             self._device_index.setdefault(device_key, set()).add(tracking_key)
 
+    def _play_key_for_device(self, user_id: str, device_key: str, default: str) -> str:
+        """Return the one tracking key for this user's play on a device (Issue #373).
+
+        Args:
+            user_id: The user the frame belongs to.
+            device_key: The frame's DeviceId, or "" when absent.
+            default: Key to use when the device has no play record for this user.
+
+        Returns:
+            The existing record key for this user+device, or ``default``.
+        """
+        if not device_key:
+            return default
+        for known in sorted(self._device_index.get(device_key, ())):
+            if known.startswith(f"{user_id}:"):
+                return known
+        return default
+
+    def _migrate_playback_record(self, old_key: str, new_key: str) -> None:
+        """Move a snapshot-created record onto its PlaySessionId key (Issue #373).
+
+        Args:
+            old_key: The device-keyed record created by a snapshot frame.
+            new_key: The "{user_id}:{PlaySessionId}" key for the same play.
+        """
+        record = self._playback_sessions.pop(old_key, None)
+        if record is None:
+            return
+        device_key = str(record.get("device_id") or "")
+        keys = self._device_index.get(device_key)
+        if keys is not None:
+            keys.discard(old_key)
+        self._playback_sessions[new_key] = record
+
     def _remove_playback_record(self, tracking_key: str) -> bool:
         """Remove one record and its device-index entry. Returns True if it existed.
 
@@ -528,7 +565,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             _LOGGER.debug("Cleaned up session tracking for device: %s", key)
 
     def _cleanup_stale_sessions(
-        self, max_age_seconds: float = STALE_PLAYBACK_WINDOW_SECONDS
+        self,
+        max_age_seconds: float = STALE_PLAYBACK_WINDOW_SECONDS,
+        active_device_ids: frozenset[str] = frozenset(),
     ) -> None:
         """Reap records not refreshed within the monotonic window (Issue #373).
 
@@ -543,6 +582,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             key
             for key, record in self._playback_sessions.items()
             if now - float(record.get("last_seen", 0.0)) > max_age_seconds
+            and str(record.get("device_id") or "") not in active_device_ids
         ]
         for key in stale:
             self._remove_playback_record(key)
@@ -563,7 +603,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 for key in list(self._device_index.get(device_id, ())):
                     self._remove_playback_record(key)
                     _LOGGER.debug("Snapshot no longer lists playback: %s", key)
-        self._cleanup_stale_sessions()
+        # Blocker 1: a device the snapshot still lists as playing is never stale-reaped.
+        self._cleanup_stale_sessions(active_device_ids=frozenset(active_device_ids))
 
     def _invalidate_discovery_cache_for_user(self, user_id: str) -> None:
         """Invalidate discovery cache for a specific user.
