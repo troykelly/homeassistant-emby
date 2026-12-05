@@ -3076,9 +3076,11 @@ class EmbyClient:
     async def close(self) -> None:
         """Close the client session.
 
-        Only closes the session if it was created by this client.
-        Sessions provided externally are not closed.
+        Outstanding coalesced GETs are drained first so no shared request
+        outlives the client (#369). Only closes the session if it was created
+        by this client. Sessions provided externally are not closed.
         """
+        await self._coalescer.drain()
         if self._owns_session and self._session and not self._session.closed:
             await self._session.close()
 
