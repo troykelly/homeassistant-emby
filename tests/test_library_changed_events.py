@@ -178,8 +178,12 @@ class TestLibraryChangedEventHandling:
             },
         )
 
-        # The handler creates a background task with 5s delay
-        # We verify the cache was cleared (synchronous part)
+        # Issue #364: the handler marks the entry dirty and arms one flush. The browse
+        # cache clear happens once at that flush, not synchronously per frame.
+        mock_client.clear_browse_cache.assert_not_called()
+        from datetime import UTC, datetime
+
+        coordinator._fire_library_flush(datetime.now(UTC))
         mock_client.clear_browse_cache.assert_called_once()
 
 

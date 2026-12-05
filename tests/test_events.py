@@ -255,6 +255,12 @@ class TestLibraryUpdatedEvent:
             {"ItemsAdded": ["item1"]},
         )
 
+        # Issue #364: the browse cache is cleared once at the coalesced flush, not
+        # synchronously per frame. Fire the armed flush to observe the single clear.
+        mock_emby_client.clear_browse_cache.assert_not_called()
+        from datetime import UTC, datetime
+
+        coordinator._fire_library_flush(datetime.now(UTC))
         mock_emby_client.clear_browse_cache.assert_called_once()
 
     @pytest.mark.asyncio

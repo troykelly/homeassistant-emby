@@ -48,6 +48,15 @@ if TYPE_CHECKING:
 # Minimum time between WebSocket-triggered refreshes (debouncing)
 WEBSOCKET_REFRESH_DEBOUNCE = timedelta(seconds=2)
 
+# Issue #364: coalescing window for internal LibraryChanged maintenance.
+# The first change of a burst arms one flush that runs this many seconds later and
+# folds every change received in the window into one pass. Documented publish latency
+# for a continuous scan: a change is published no later than
+#   LIBRARY_FLUSH_MAX_LATENCY_SECONDS + (duration of one library refresh in flight),
+# because a flush that fires during a refresh defers to exactly one follow-up after it.
+# A final change is always flushed (never dropped). External events are not coalesced.
+LIBRARY_FLUSH_MAX_LATENCY_SECONDS = 5.0
+
 # Issue #365: a pushed Sessions snapshot is fresh while its age is at most
 # max(WEBSOCKET_PUSH_FRESHNESS_FLOOR, WEBSOCKET_PUSH_FRESHNESS_FACTOR x the
 # configured subscription interval). The floor covers the 1.5 s default.
@@ -148,6 +157,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._last_sessions_push: float | None = None
         # Timer for a debounced progress reconciliation that a window dropped.
         self._debounce_unsub: CALLBACK_TYPE | None = None
+        # Issue #364: one entry-owned pending flush for LibraryChanged maintenance.
+        # Bounded state: a dirty flag and at most one timer, never per-event entries.
+        self._library_flush_unsub: CALLBACK_TYPE | None = None
+        self._library_dirty_all: bool = False
+        self._library_refresh_task: asyncio.Task[None] | None = None
         # Playback tracking (Phase 18) - per user
         # Key is "{user_id}:{session_id}" to track per-user sessions
         self._playback_sessions: dict[str, dict[str, int | str]] = {}
@@ -946,6 +960,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if self._reconcile_task is not None:
             self._reconcile_task.cancel()
             self._reconcile_task = None
+        # Issue #364: cancel the pending library flush and clear its dirty state.
+        self._library_dirty_all = False
+        if self._library_flush_unsub is not None:
+            self._library_flush_unsub()
+            self._library_flush_unsub = None
+        if self._library_refresh_task is not None:
+            self._library_refresh_task.cancel()
+            self._library_refresh_task = None
 
     def _handle_websocket_connection(self, connected: bool) -> None:
         """Handle WebSocket connection state changes.
@@ -1235,10 +1257,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         library_data: EmbyLibraryChangedData = data  # type: ignore[assignment]
 
-        # Clear browse cache since library contents changed
-        self.client.clear_browse_cache()
-
-        # Fire Home Assistant event
+        # Fire Home Assistant event (documented external automation event: one per frame)
         self.hass.bus.async_fire(
             "embymedia_library_updated",
             {
@@ -1260,21 +1279,51 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             len(library_data.get("ItemsRemoved", [])),
         )
 
-        # Trigger library coordinator refresh (in background, non-blocking)
-        # Use debounced delay to prevent excessive refreshes during bulk operations
-        runtime_data = getattr(self.config_entry, "runtime_data", None)
-        if runtime_data is not None and hasattr(runtime_data, "library_coordinator"):
-            library_coordinator = runtime_data.library_coordinator
+        # Internal maintenance (browse cache, discovery invalidation, library refresh)
+        # is coalesced into one entry-owned flush per burst (Issue #364).
+        self._mark_library_dirty()
 
-            async def _delayed_refresh() -> None:
-                """Refresh library coordinator after debounce delay."""
-                await asyncio.sleep(5)
-                await library_coordinator.async_request_refresh()
+    def _mark_library_dirty(self) -> None:
+        """Mark library maintenance dirty and arm at most one flush (Issue #364).
 
-            self.hass.async_create_task(_delayed_refresh())
+        A burst of frames sets one flag and at most one timer; it never schedules a
+        task per frame. The flush runs LIBRARY_FLUSH_MAX_LATENCY_SECONDS after the
+        first dirty mark of the window, so every change in the window is published
+        by that flush.
+        """
+        self._library_dirty_all = True
+        if self._library_flush_unsub is None:
+            self._library_flush_unsub = async_call_later(
+                self.hass, LIBRARY_FLUSH_MAX_LATENCY_SECONDS, self._fire_library_flush
+            )
 
-        # Invalidate discovery cache for all users (library content affects discovery)
+    @callback
+    def _fire_library_flush(self, _now: datetime) -> None:
+        """Run the entry's pending library flush (timer callback)."""
+        self._library_flush_unsub = None
+        if not self._library_dirty_all:
+            return
+        if self._library_refresh_task is not None and not self._library_refresh_task.done():
+            # A refresh is still in flight. Keep the dirty flag and do no work now: the
+            # refresh's completion arms exactly one follow-up flush, which publishes
+            # the changes once. Nothing is dropped and nothing runs twice.
+            return
+        self._library_dirty_all = False
+        self.client.clear_browse_cache()
         self._invalidate_all_discovery_caches()
+        self._library_refresh_task = self.hass.async_create_task(self._run_library_refresh())
+
+    async def _run_library_refresh(self) -> None:
+        """Refresh the library coordinator, then re-arm one follow-up if dirtied meanwhile."""
+        runtime_data = getattr(self.config_entry, "runtime_data", None)
+        library = getattr(runtime_data, "library_coordinator", None)
+        try:
+            if library is not None:
+                await library.async_request_refresh()
+        finally:
+            self._library_refresh_task = None
+            if self._library_dirty_all and self._library_flush_unsub is None:
+                self._mark_library_dirty()
 
     def _handle_user_data_changed(self, data: object) -> None:
         """Handle UserDataChanged WebSocket message.
