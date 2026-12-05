@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-05
+
+### Fixed
+- Emby server API key no longer appears in artwork URLs; artwork is served through a signed Home Assistant proxy (#380, partial #342).
+- Emby server API key no longer appears in stream and playback URLs; playback URLs are signed and item-bound, and the key is sent only in a request header (#381, closes #342).
+- WebSocket handshake failures no longer log the connection URL or key (#381).
+
 ## [0.7.0] - 2026-12-05
 
 ### Fixed
