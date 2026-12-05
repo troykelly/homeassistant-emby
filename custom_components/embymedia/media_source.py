@@ -54,16 +54,28 @@ _CONTAINER_MIME: dict[str, str] = {
 }
 
 
-def _mime_for_container(container: str) -> str:
-    """Return the MIME type of a configured video container (issue #345).
+def _mime_for_container(container: str, item_label: str) -> str:
+    """Return the MIME type of a video container (issue #345).
+
+    An unrecognised container falls back to video/mp4 and logs a warning that
+    names the item and the container value. No URL or credential is logged.
 
     Args:
-        container: The container name (mp4, mkv or webm).
+        container: The container name (for example mp4, mkv, webm or avi).
+        item_label: The media identifier, used only in the fallback warning.
 
     Returns:
-        The MIME type, falling back to video/mp4 for an unknown container.
+        The MIME type for a known container, otherwise the video/mp4 fallback.
     """
-    return _CONTAINER_MIME.get(container, "video/mp4")
+    mime = _CONTAINER_MIME.get(container)
+    if mime is None:
+        _LOGGER.warning(
+            "Unrecognised container %r for %s; returning fallback MIME video/mp4",
+            container,
+            item_label,
+        )
+        return "video/mp4"
+    return mime
 
 
 # Issue #347: bound the transcode session registry. A session is only tracked
@@ -2294,9 +2306,17 @@ class EmbyMediaSource(MediaSource):
             # Issue #345 review: a direct stream serves the original file, so its MIME
             # follows the source container. A transcode serves the configured container.
             if direct:
-                mime_type = _mime_for_container(str(source.get("Container") or container))
+                source_container = source.get("Container")
+                if not source_container:
+                    _LOGGER.warning(
+                        "Source container missing for %s; using configured container %s",
+                        item.identifier,
+                        container,
+                    )
+                    source_container = container
+                mime_type = _mime_for_container(str(source_container), item.identifier or "")
             else:
-                mime_type = _mime_for_container(container)
+                mime_type = _mime_for_container(container, item.identifier or "")
 
         return PlayMedia(url=url, mime_type=mime_type)
 

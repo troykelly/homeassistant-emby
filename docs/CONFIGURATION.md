@@ -158,6 +158,8 @@ your settings, then requests the stream to match:
 | on | no (or too high a bitrate) | Transcode to the Video Container, capped at Max Video Bitrate (`Static=false`, `MaxStreamingBitrate`) | `video/mp4`, `video/x-matroska` (mkv) or `video/webm` for the chosen container |
 | off | — | Always transcode to the Video Container, capped at Max Video Bitrate | as above |
 
+If Emby reports a source container that is not mp4, mkv or webm (for example avi or ts), the returned MIME falls back to `video/mp4` and a warning naming the item is logged. If the source reports no container, the configured Video Container is used.
+
 If no source can be played with these settings, playback fails with an error that names
 the item (for example "Unsupported media ... transcoding is not available for it"). Change
 Direct Play, the Max Video Bitrate, or the Video Container, or check the item on the server.

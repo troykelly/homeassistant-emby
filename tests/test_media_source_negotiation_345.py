@@ -459,3 +459,64 @@ class TestUnscopedUserIdOmitted:
         await client.async_get_playback_info("movie-345", USER_A)
 
         assert posted["body"]["UserId"] == USER_A
+
+
+AVI_DIRECT_SOURCE: dict[str, Any] = {
+    "Id": "src-avi-direct",
+    "Container": "avi",
+    "Bitrate": 4_000_000,
+    "SupportsDirectPlay": True,
+    "SupportsDirectStream": True,
+    "SupportsTranscoding": True,
+}
+
+
+class TestContainerFallbackLogged:
+    """Review note (#345): an unrecognised container falls back, and says so in the log."""
+
+    @pytest.mark.asyncio
+    async def test_unknown_source_container_logs_warning_and_falls_back_to_mp4(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """An avi direct source returns the documented video/mp4 fallback and warns."""
+        coordinator = _coordinator({}, _playback_info(AVI_DIRECT_SOURCE))
+
+        with caplog.at_level("WARNING", logger="custom_components.embymedia.media_source"):
+            result = await _resolve_video(coordinator)
+
+        assert result.mime_type == "video/mp4"
+        warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert ITEM_ID in message
+        assert "avi" in message
+        assert "video/mp4" in message
+        assert "http" not in message.lower()
+        assert "api_key" not in message.lower()
+
+    @pytest.mark.asyncio
+    async def test_missing_source_container_logs_warning_and_uses_configured(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A direct source with no Container falls back to the configured container and warns."""
+        source = {k: v for k, v in DIRECT_SOURCE.items() if k != "Container"}
+        coordinator = _coordinator({"video_container": "webm"}, _playback_info(source))
+
+        with caplog.at_level("WARNING", logger="custom_components.embymedia.media_source"):
+            result = await _resolve_video(coordinator)
+
+        assert result.mime_type == "video/webm"
+        messages = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert len(messages) == 1
+        assert ITEM_ID in messages[0]
+
+    @pytest.mark.asyncio
+    async def test_known_container_does_not_warn(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A recognised direct mkv source logs no fallback warning."""
+        coordinator = _coordinator({}, _playback_info(MKV_DIRECT_SOURCE))
+
+        with caplog.at_level("WARNING", logger="custom_components.embymedia.media_source"):
+            result = await _resolve_video(coordinator)
+
+        assert result.mime_type == "video/x-matroska"
+        assert [r for r in caplog.records if r.levelname == "WARNING"] == []
