@@ -16,6 +16,7 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia import async_unload_entry
 from custom_components.embymedia.const import DOMAIN
+from custom_components.embymedia.exceptions import EmbyConnectionError
 from custom_components.embymedia.media_source import (
     MAX_TRACKED_SESSIONS_PER_ENTRY,
     SESSION_TTL_SECONDS,
@@ -237,3 +238,80 @@ class TestExpiry:
             await source.async_cleanup_entry_sessions(ENTRY_A, coordinator)
 
         coordinator.client.async_stop_transcoding.assert_not_called()
+
+
+class TestUnloadSafety:
+    """Issue #347 review blocker: unload must never fail because of session cleanup."""
+
+    @pytest.mark.asyncio
+    async def test_unload_returns_true_when_cleanup_raises(self, hass: HomeAssistant) -> None:
+        """A cleanup EmbyError is logged; unload still returns True and unloads platforms."""
+        source = _source(hass)
+        hass.data.setdefault(MEDIA_SOURCE_DATA, {})[DOMAIN] = source
+        source.async_cleanup_entry_sessions = AsyncMock(  # type: ignore[method-assign]
+            side_effect=EmbyConnectionError("server unreachable")
+        )
+
+        entry = MagicMock()
+        entry.entry_id = ENTRY_A
+        entry.runtime_data.session_coordinator = _coordinator()
+        unload_platforms = AsyncMock(return_value=True)
+
+        with (
+            patch.object(hass.config_entries, "async_unload_platforms", unload_platforms),
+            patch("custom_components.embymedia.async_unload_services", AsyncMock()),
+            patch.object(hass.config_entries, "async_entries", return_value=[]),
+        ):
+            assert await async_unload_entry(hass, entry) is True
+
+        unload_platforms.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_unload_survives_stop_failure_of_any_type(self, hass: HomeAssistant) -> None:
+        """A stop that raises a non-Emby error is isolated; unload still returns True."""
+        source = _source(hass)
+        hass.data.setdefault(MEDIA_SOURCE_DATA, {})[DOMAIN] = source
+        coordinator = _coordinator()
+        coordinator.client.async_stop_transcoding = AsyncMock(side_effect=RuntimeError("boom"))
+        source.register_session(ENTRY_A, "a-1", "device-x")
+
+        entry = MagicMock()
+        entry.entry_id = ENTRY_A
+        entry.runtime_data.session_coordinator = coordinator
+        unload_platforms = AsyncMock(return_value=True)
+
+        with (
+            patch.object(hass.config_entries, "async_unload_platforms", unload_platforms),
+            patch("custom_components.embymedia.async_unload_services", AsyncMock()),
+            patch.object(hass.config_entries, "async_entries", return_value=[]),
+        ):
+            assert await async_unload_entry(hass, entry) is True
+
+        unload_platforms.assert_awaited_once()
+        assert source.get_active_sessions(ENTRY_A) == {}
+
+    @pytest.mark.asyncio
+    async def test_unload_works_without_media_source_key(self, hass: HomeAssistant) -> None:
+        """With no media_source data in hass.data, unload succeeds without cleanup."""
+        hass.data.pop(MEDIA_SOURCE_DATA, None)
+        entry = MagicMock()
+        entry.entry_id = ENTRY_A
+        entry.runtime_data.session_coordinator = _coordinator()
+
+        with (
+            patch.object(
+                hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)
+            ),
+            patch("custom_components.embymedia.async_unload_services", AsyncMock()),
+            patch.object(hass.config_entries, "async_entries", return_value=[]),
+        ):
+            assert await async_unload_entry(hass, entry) is True
+
+    def test_module_does_not_import_private_media_source_symbol(self) -> None:
+        """The integration must not import HA's private MEDIA_SOURCE_DATA (removed in HA 2026.12)."""
+        import pathlib
+
+        source = pathlib.Path("custom_components/embymedia/__init__.py").read_text()
+        assert "import MEDIA_SOURCE_DATA" not in source
+        assert "homeassistant.components.media_source.const" not in source
+        assert "components.media_source import" not in source

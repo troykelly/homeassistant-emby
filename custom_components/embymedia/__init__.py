@@ -442,6 +442,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
     return unload_ok
 
 
+_MEDIA_SOURCE_DATA_KEY: Final = "media_source"
+
+
 async def _async_cleanup_entry_transcode_sessions(
     hass: HomeAssistant,
     entry: EmbyConfigEntry,
@@ -455,17 +458,25 @@ async def _async_cleanup_entry_transcode_sessions(
         hass: Home Assistant instance.
         entry: Config entry being unloaded.
     """
-    from homeassistant.components.media_source.const import MEDIA_SOURCE_DATA
-
     from .media_source import EmbyMediaSource
 
-    source = hass.data.get(MEDIA_SOURCE_DATA, {}).get(DOMAIN)
+    # Local key: avoids a private HA import that is removed in HA 2026.12.
+    # The value is HA's media_source domain key in hass.data.
+    source = hass.data.get(_MEDIA_SOURCE_DATA_KEY, {}).get(DOMAIN)
     if not isinstance(source, EmbyMediaSource):
         return
-    await source.async_cleanup_entry_sessions(
-        entry.entry_id,
-        entry.runtime_data.session_coordinator,
-    )
+    try:
+        await source.async_cleanup_entry_sessions(
+            entry.entry_id,
+            entry.runtime_data.session_coordinator,
+        )
+    except EmbyError:
+        # Cleanup is best effort: a stop failure must never leave the entry half-unloaded.
+        _LOGGER.warning(
+            "Transcode session cleanup failed for entry %s",
+            entry.entry_id,
+            exc_info=True,
+        )
 
 
 async def async_options_updated(hass: HomeAssistant, entry: EmbyConfigEntry) -> None:
