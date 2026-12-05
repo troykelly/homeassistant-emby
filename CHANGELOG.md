@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (BREAKING behaviour)
+- **Media player clear is no longer advertised and raises an error without sending Stop** (#356, PR #424). `media_player.clear_playlist` now raises `HomeAssistantError` and sends no command, so the queue is preserved. Previously it sent Stop, which does not establish that the client removed its queue. Migration: use `media_player.media_stop` to stop playback, and do not rely on a clear control. The public `embymedia.clear_queue` service still sends Stop and is documented as stopping playback, not clearing the queue; its removal or failure is tracked in #425.
+- **Shuffle and repeat controls are shown only when the client lists the command.** The media player advertises shuffle only when the session's `SupportedCommands` includes `SetShuffleQueue`, and repeat only when it includes `SetRepeatMode`. The reported repeat and shuffle state is exposed on the entity (`repeat` and `shuffle`, `None` when unreported).
+
 ## [0.8.9] - 2026-12-06
 
 ### Changed (BREAKING behaviour)

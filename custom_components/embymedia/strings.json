@@ -506,8 +506,8 @@
       }
     },
     "clear_queue": {
-      "name": "Clear Queue",
-      "description": "Clear the playback queue and stop playback on an Emby client."
+      "name": "Stop Playback (does not clear queue)",
+      "description": "Stop playback on an Emby client. This does not clear the queue; tracked in #425."
     }
   },
   "options": {

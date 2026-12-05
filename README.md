@@ -342,7 +342,7 @@ Standard `media_player.*` services work as expected: play, pause, stop, seek, vo
 | `embymedia.refresh_library` | Trigger library scan |
 | `embymedia.play_instant_mix` | Start radio-style mix from any song/album/artist |
 | `embymedia.play_similar` | Play similar content |
-| `embymedia.clear_queue` | Clear playback queue |
+| `embymedia.clear_queue` | Stop playback (does not clear the queue; see #425) |
 
 ### Playlist Management
 

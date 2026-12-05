@@ -1378,9 +1378,14 @@ class TestShuffleRepeatOptions:
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test supported features includes SHUFFLE_SET and REPEAT_SET."""
+        """SHUFFLE_SET and REPEAT_SET are advertised only when the client lists their commands.
+
+        Updated for issue #356: the fixture client lists neither SetShuffleQueue
+        nor SetRepeatMode, so neither feature is advertised.
+        """
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
+        mock_session_with_user.supported_commands = ["SetShuffleQueue", "SetRepeatMode"]
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")

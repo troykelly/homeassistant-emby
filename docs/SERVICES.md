@@ -147,7 +147,7 @@ data:
 
 ### media_player.clear_playlist
 
-Clear the current playback queue and stop playback.
+**Not supported.** Emby has no verified queue-clear command, so this entity does not advertise the clear feature and calling this service raises an error. It does not send Stop as a substitute and does not change the queue. To stop playback, use `media_player.media_stop`. Tracked in #425.
 
 ```yaml
 service: media_player.clear_playlist
@@ -477,7 +477,7 @@ script:
 
 ### embymedia.clear_queue
 
-Clear the playback queue and stop playback on an Emby client.
+Stop playback on an Emby client. **It does not clear the queue.** The service sends Stop, which does not establish that the client removed its queue. Tracked in #425 for removal or failure.
 
 ```yaml
 service: embymedia.clear_queue
@@ -485,13 +485,13 @@ target:
   entity_id: media_player.living_room_tv
 ```
 
-This service stops the current playback and clears the queue. Useful for resetting a player to idle state.
+This service stops the current playback. To stop playback, `media_player.media_stop` is the equivalent entity action.
 
-**Example Automation:**
+**Example Automation** (stops playback when leaving home; the queue is not cleared; the entity equivalent is `media_player.media_stop`):
 
 ```yaml
 automation:
-  - alias: "Clear queue when leaving home"
+  - alias: "Stop playback when leaving home"
     trigger:
       - platform: state
         entity_id: person.john
@@ -501,6 +501,8 @@ automation:
         target:
           entity_id: media_player.living_room_tv
 ```
+
+To stop playback without the service, use `media_player.media_stop` on the same entity.
 
 ### embymedia.create_playlist
 
