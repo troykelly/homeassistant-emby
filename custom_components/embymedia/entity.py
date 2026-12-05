@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
@@ -74,22 +73,6 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         """
         return self.coordinator.last_update_success and self.session is not None
 
-    def _server_device_id(self) -> str | None:
-        """Return the registry id of the server device this entity belongs to.
-
-        Home Assistant 2026.10 requires ``via_device_id`` to be a registry device
-        id rather than an identifier tuple. The server device is registered in
-        ``__init__.py`` before platforms load, so the lookup normally succeeds.
-
-        Returns:
-            The server device registry id, or None if it is not registered.
-        """
-        device = dr.async_get(self.coordinator.hass).async_get_device_by_identifier(
-            (DOMAIN, self.coordinator.server_id),
-            self.coordinator.config_entry.entry_id,
-        )
-        return device.id if device is not None else None
-
     @property
     def device_info(self) -> DeviceInfo:
         """Return device information.
@@ -102,19 +85,23 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         session = self.session
         device_name = self._get_device_name(self._prefix_key, self._prefix_default)
 
-        info = DeviceInfo(
+        if session is None:
+            # Fallback device info when session not available
+            return DeviceInfo(
+                identifiers={(DOMAIN, self._device_id)},
+                name=device_name,
+                manufacturer="Emby",
+                via_device=(DOMAIN, self.coordinator.server_id),
+            )
+
+        return DeviceInfo(
             identifiers={(DOMAIN, self._device_id)},
             name=device_name,
             manufacturer="Emby",
+            model=session.client_name,
+            sw_version=session.app_version,
+            via_device=(DOMAIN, self.coordinator.server_id),
         )
-        if session is not None:
-            info["model"] = session.client_name
-            info["sw_version"] = session.app_version
-
-        via_device_id = self._server_device_id()
-        if via_device_id is not None:
-            info["via_device_id"] = via_device_id
-        return info
 
     @property
     def unique_id(self) -> str:

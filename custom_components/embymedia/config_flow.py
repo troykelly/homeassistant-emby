@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-import probatio as vol
+import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
