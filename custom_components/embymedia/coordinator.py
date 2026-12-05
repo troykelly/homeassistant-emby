@@ -32,7 +32,6 @@ from .const import (
     EmbyLibraryChangedData,
     EmbyNotificationData,
     EmbyUserChangedData,
-    EmbyUserDataChangedData,
 )
 from .exceptions import EmbyConnectionError, EmbyError
 from .image_proxy import async_sign_image_path
@@ -1130,21 +1129,36 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         Fired when user-specific item data changes (favorites, played, ratings).
 
+        Documented payload (Web-Socket.html): Data = {"UserId": <user>, "UserDataList": [...]}
+        where the list items carry no UserId. Legacy payloads nest UserId on each item;
+        an item's own UserId takes precedence over the envelope. Malformed payloads are
+        logged and ignored so the socket stays connected.
+
         Args:
             data: Message data from WebSocket.
         """
         if not isinstance(data, dict):
+            _LOGGER.debug("Ignoring malformed UserDataChanged payload on %s", self.server_name)
             return
 
-        user_data: EmbyUserDataChangedData = data  # type: ignore[assignment]
-        user_data_list = user_data.get("UserDataList", [])
+        envelope_user_id = _non_empty_str(data.get("UserId"))
+        user_data_list = data.get("UserDataList")
+        if not isinstance(user_data_list, list):
+            _LOGGER.debug("Ignoring UserDataChanged without UserDataList on %s", self.server_name)
+            return
 
+        affected_users: set[str] = set()
         for item_data in user_data_list:
-            item_id = item_data.get("ItemId")
-            user_id = item_data.get("UserId")
-
-            if not item_id or not user_id:
+            if not isinstance(item_data, dict):
                 continue
+
+            item_id = _non_empty_str(item_data.get("ItemId"))
+            user_id = _non_empty_str(item_data.get("UserId")) or envelope_user_id
+
+            if item_id is None or user_id is None:
+                continue
+
+            affected_users.add(user_id)
 
             # Fire Home Assistant event for each changed item
             self.hass.bus.async_fire(
@@ -1164,16 +1178,15 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             )
 
         _LOGGER.debug(
-            "User data changed on %s: %d items updated",
+            "User data changed on %s: %d users affected, %d items listed",
             self.server_name,
+            len(affected_users),
             len(user_data_list),
         )
 
-        # Invalidate discovery cache for affected users
-        affected_users = {item_data.get("UserId") for item_data in user_data_list}
-        for user_id in affected_users:
-            if user_id:
-                self._invalidate_discovery_cache_for_user(str(user_id))
+        # Invalidate discovery cache only for the users whose data actually changed
+        for user_id in sorted(affected_users):
+            self._invalidate_discovery_cache_for_user(user_id)
 
     def _handle_notification_added(self, data: object) -> None:
         """Handle NotificationAdded WebSocket message.
@@ -1220,17 +1233,25 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         Fired when user accounts are modified or deleted.
 
+        UserDeleted documented Data = the user id string; the legacy shape
+        {"UserId": ...} is still accepted. Malformed payloads are logged and ignored.
+
         Args:
             message_type: "UserUpdated" or "UserDeleted"
             data: Message data from WebSocket.
         """
-        if not isinstance(data, dict):
-            return
+        user_name: str | None = None
+        if message_type == "UserDeleted":
+            user_id = _parse_deleted_user_id(data)
+        else:
+            if not isinstance(data, dict):
+                return
+            user_data: EmbyUserChangedData = data  # type: ignore[assignment]
+            user_id = _non_empty_str(user_data.get("UserId"))
+            user_name = user_data.get("UserName")
 
-        user_data: EmbyUserChangedData = data  # type: ignore[assignment]
-        user_id = user_data.get("UserId")
-
-        if not user_id:
+        if user_id is None:
+            _LOGGER.debug("Ignoring malformed %s payload on %s", message_type, self.server_name)
             return
 
         # Fire Home Assistant event
@@ -1240,7 +1261,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 "server_id": self.server_id,
                 "server_name": self.server_name,
                 "user_id": user_id,
-                "user_name": user_data.get("UserName"),
+                "user_name": user_name,
                 "change_type": "deleted" if message_type == "UserDeleted" else "updated",
             },
         )
@@ -1251,6 +1272,21 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self.server_name,
             "deleted" if message_type == "UserDeleted" else "updated",
         )
+
+
+def _non_empty_str(value: object) -> str | None:
+    """Return value if it is a non-empty string, otherwise None."""
+    return value if isinstance(value, str) and value else None
+
+
+def _parse_deleted_user_id(data: object) -> str | None:
+    """Extract the user id from a UserDeleted payload.
+
+    Documented: the bare user id string. Legacy: {"UserId": "..."}.
+    """
+    if isinstance(data, dict):
+        return _non_empty_str(data.get("UserId"))
+    return _non_empty_str(data)
 
 
 __all__ = ["EmbyDataUpdateCoordinator"]

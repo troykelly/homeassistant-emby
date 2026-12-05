@@ -228,6 +228,10 @@ class EmbyWebSocket:
         if msg.type == aiohttp.WSMsgType.TEXT:
             try:
                 data = json.loads(msg.data)
+                if not isinstance(data, dict):
+                    # Valid JSON but not an envelope object: log and keep the socket open.
+                    _LOGGER.warning("Ignoring non-object WebSocket message: %s", msg.data[:100])
+                    return True
                 message_type = data.get("MessageType", "Unknown")
                 message_data = data.get("Data")
 
