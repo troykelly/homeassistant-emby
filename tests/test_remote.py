@@ -696,3 +696,20 @@ class TestRemoteSequenceFailure346:
         await entity.async_send_command(["MoveDown", "MoveDown", "Select"])
 
         assert mock_client.async_send_command.call_count == 3
+
+    @pytest.mark.asyncio
+    async def test_failure_message_reports_progress_of_sequence(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Message reports how many commands were sent before the failure."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyError
+
+        _, entity = _make_remote_entity_for_346(
+            send_side_effect=[None, None, EmbyError("boom"), None],
+        )
+
+        with pytest.raises(HomeAssistantError, match="after 2 of 4 commands"):
+            await entity.async_send_command(["MoveDown", "MoveDown", "Select", "Back"])

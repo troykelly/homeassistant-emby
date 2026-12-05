@@ -258,6 +258,8 @@ class EmbyRemoteEntity(EmbyEntity, RemoteEntity):
         )
 
         commands = list(command)
+        total = len(commands) * num_repeats
+        sent = 0
         for _ in range(num_repeats):
             for idx, cmd in enumerate(commands):
                 try:
@@ -266,6 +268,7 @@ class EmbyRemoteEntity(EmbyEntity, RemoteEntity):
                         command=cmd,
                         args=None,
                     )
+                    sent += 1
                     _LOGGER.debug(
                         "Sent command '%s' to %s",
                         cmd,
@@ -282,7 +285,8 @@ class EmbyRemoteEntity(EmbyEntity, RemoteEntity):
                     )
                     device_name = current_session.device_name or self._device_id
                     raise HomeAssistantError(
-                        f"Failed to send remote command '{cmd}' to {device_name}"
+                        f"Failed to send remote command '{cmd}' to {device_name} "
+                        f"after {sent} of {total} commands"
                     ) from err
 
                 # Add delay between commands (but not after the last one)

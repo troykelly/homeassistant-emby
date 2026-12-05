@@ -17,9 +17,6 @@ from custom_components.embymedia.models import EmbySession
 if TYPE_CHECKING:
     from custom_components.embymedia.notify import EmbyNotifyEntity
 
-if TYPE_CHECKING:
-    pass
-
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
