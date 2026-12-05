@@ -21,6 +21,20 @@ USER_A = "user-a"
 USER_B = "user-b"
 SERVER_ID = "test-server-id-12345"
 
+# Issue #345: a direct-play-capable PlaybackInfo for the video negotiation.
+DIRECT_PLAYBACK_INFO = {
+    "MediaSources": [
+        {
+            "Id": "src",
+            "Container": "mp4",
+            "SupportsDirectPlay": True,
+            "SupportsDirectStream": True,
+            "SupportsTranscoding": True,
+        }
+    ],
+    "PlaySessionId": "legacy-session",
+}
+
 VIEWS_A = [
     {"Id": "lib-a-movies", "Name": "A Movies", "CollectionType": "movies"},
 ]
@@ -298,6 +312,7 @@ class TestVideoResolveScoped401:
             users=[{"Id": USER_A, "Name": "A"}],
         )
         coordinator.get_stream_url = MagicMock(return_value="/stream")
+        coordinator.client.async_get_playback_info = AsyncMock(return_value=DIRECT_PLAYBACK_INFO)
 
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/movie/movie-1", None)
@@ -322,6 +337,7 @@ class TestVideoResolveScoped401:
             users=[],
         )
         coordinator.get_stream_url = MagicMock(return_value="/stream")
+        coordinator.client.async_get_playback_info = AsyncMock(return_value=DIRECT_PLAYBACK_INFO)
 
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/movie/movie-1", None)

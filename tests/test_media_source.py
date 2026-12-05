@@ -14,6 +14,20 @@ from custom_components.embymedia.const import DOMAIN
 
 from .conftest import scope_coordinator_to_user
 
+# Issue #345: a direct-play-capable PlaybackInfo, so legacy video mocks resolve.
+DIRECT_PLAYBACK_INFO: dict[str, Any] = {
+    "MediaSources": [
+        {
+            "Id": "src",
+            "Container": "mp4",
+            "SupportsDirectPlay": True,
+            "SupportsDirectStream": True,
+            "SupportsTranscoding": True,
+        }
+    ],
+    "PlaySessionId": "legacy-session",
+}
+
 
 class TestEmbyMediaSourceCreation:
     """Test EmbyMediaSource creation and properties."""
@@ -171,6 +185,9 @@ class TestResolveMedia:
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.get_stream_url = MagicMock(
             return_value="/api/embymedia/stream/s/video/movie-123?authSig=x"
+        )
+        mock_coordinator.client.async_get_playback_info = AsyncMock(
+            return_value=DIRECT_PLAYBACK_INFO
         )
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
@@ -788,6 +805,9 @@ class TestResolveMediaEdgeCases:
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.get_stream_url = MagicMock(
             return_value="/api/embymedia/stream/s/video/ep-123?authSig=x"
+        )
+        mock_coordinator.client.async_get_playback_info = AsyncMock(
+            return_value=DIRECT_PLAYBACK_INFO
         )
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)

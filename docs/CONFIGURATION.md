@@ -147,6 +147,32 @@ Guest iPad, Kids Tablet, Web Player
 | **Max Video Bitrate** | — | Limit video bitrate (kbps) |
 | **Max Audio Bitrate** | — | Limit audio bitrate (kbps) |
 
+**How playback is negotiated (issue #345):**
+
+For each video, Home Assistant asks Emby's PlaybackInfo which source can play with
+your settings, then requests the stream to match:
+
+| Direct Play | Item can direct play within the Max Video Bitrate | Request | Returned MIME |
+|-------------|---------------------------------------------------|---------|---------------|
+| on | yes | Direct stream of the original file (`Static=true`); the Video Container setting does not change the file | the source file's container: `video/mp4` for mp4, `video/x-matroska` for mkv, `video/webm` for webm |
+| on | no (or too high a bitrate) | Transcode to the Video Container, capped at Max Video Bitrate (`Static=false`, `MaxStreamingBitrate`) | `video/mp4`, `video/x-matroska` (mkv) or `video/webm` for the chosen container |
+| off | — | Always transcode to the Video Container, capped at Max Video Bitrate | as above |
+
+If Emby reports a source container that is not mp4, mkv or webm (for example avi or ts), the returned MIME falls back to `video/mp4` and a warning naming the item is logged. If the source reports no container, the configured Video Container is used.
+
+If no source can be played with these settings, playback fails with an error that names
+the item (for example "Unsupported media ... transcoding is not available for it"). Change
+Direct Play, the Max Video Bitrate, or the Video Container, or check the item on the server.
+
+The Max Audio Bitrate is sent as `MaxAudioBitRate` for audio tracks only.
+
+**Client support:** These settings are sent to Emby through Home Assistant's stream proxy, so
+they apply to any Home Assistant media player that plays the returned stream. Some clients
+ignore a container or bitrate hint, and some cannot play `mkv` or `webm` at all. Direct Play
+depends on the client's codec support; if a client cannot play the original file, choose a
+lower bitrate or the `mp4` container. Settings that apply only to some clients are noted
+in the table above.
+
 **Video Container:**
 - `mp4` — Most compatible, works everywhere
 - `mkv` — Better quality, less compatible

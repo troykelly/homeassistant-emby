@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.media_source import MediaSourceItem
@@ -35,6 +35,21 @@ def _coordinator() -> MagicMock:
         side_effect=lambda kind, item_id, params: (
             f"/api/embymedia/stream/{SERVER_ID}/{kind}/{item_id}?authSig=signed"
         )
+    )
+    # Issue #345: video negotiates through PlaybackInfo; a direct-capable source.
+    coordinator.client.async_get_playback_info = AsyncMock(
+        return_value={
+            "MediaSources": [
+                {
+                    "Id": "src",
+                    "Container": "mp4",
+                    "SupportsDirectPlay": True,
+                    "SupportsDirectStream": True,
+                    "SupportsTranscoding": True,
+                }
+            ],
+            "PlaySessionId": "signed-session",
+        }
     )
     return coordinator
 
