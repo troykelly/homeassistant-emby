@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
-from custom_components.embymedia.websocket import EmbyWebSocket
+from custom_components.embymedia.websocket import EmbyWebSocket, WebSocketConnectError
 
 
 @pytest.fixture
@@ -1225,3 +1225,45 @@ class TestWebSocketLogRedaction:
         assert key not in logged
         assert quote(key, safe="") not in logged
         assert "api_key" not in logged
+
+
+class TestWebSocketSanitizedConnectError:
+    """async_connect never propagates an error whose text contains the keyed URL (#342)."""
+
+    async def test_handshake_error_reraised_without_url(self) -> None:
+        """A 401 handshake raises a redacted error: type and status, no URL."""
+        from urllib.parse import quote
+
+        from yarl import URL
+
+        key = "k&ey/+=?#x"
+        encoded = quote(key, safe="")
+        real_url = URL(f"ws://emby.local:8096/embywebsocket?api_key={encoded}&deviceId=d")
+        request_info = MagicMock()
+        request_info.real_url = real_url
+        request_info.url = real_url
+        session = MagicMock()
+        session.ws_connect = AsyncMock(
+            side_effect=aiohttp.WSServerHandshakeError(
+                request_info=request_info, history=(), status=401, message="Unauthorized"
+            )
+        )
+        ws = EmbyWebSocket(
+            host="emby.local",
+            port=8096,
+            api_key=key,
+            ssl=False,
+            device_id="d",
+            session=session,
+        )
+
+        with pytest.raises(WebSocketConnectError) as excinfo:
+            await ws.async_connect()
+
+        message = str(excinfo.value)
+        assert key not in message
+        assert encoded not in message
+        assert "api_key" not in message
+        assert "401" in message
+        assert excinfo.value.__cause__ is None
+        assert excinfo.value.__suppress_context__ is True

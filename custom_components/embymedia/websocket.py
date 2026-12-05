@@ -20,6 +20,15 @@ DEFAULT_MAX_RECONNECT_INTERVAL = 300.0  # 5 minutes
 MAX_JSON_DECODE_ERRORS = 10
 
 
+class WebSocketConnectError(aiohttp.ClientError):
+    """WebSocket connect failure carrying no URL (and so no API key).
+
+    aiohttp's own errors embed the full request URL in their text, and the
+    connection URL carries the key as a query parameter. This error keeps only
+    the exception type and, when known, the HTTP status.
+    """
+
+
 class EmbyWebSocket:
     """WebSocket client for Emby server.
 
@@ -125,10 +134,13 @@ class EmbyWebSocket:
             if self._connection_callback:
                 self._connection_callback(True)
 
-        except aiohttp.ClientError:
+        except aiohttp.ClientError as err:
             self._ws = None
             _LOGGER.error("Failed to connect to Emby WebSocket")
-            raise
+            # Never re-raise aiohttp's error: its text includes the keyed URL.
+            status = getattr(err, "status", None)
+            detail = f" (HTTP {status})" if status is not None else ""
+            raise WebSocketConnectError(f"{type(err).__name__}{detail}") from None
 
     async def async_disconnect(self) -> None:
         """Close WebSocket connection."""
