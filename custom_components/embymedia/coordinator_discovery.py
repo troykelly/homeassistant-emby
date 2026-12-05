@@ -6,6 +6,7 @@ Includes caching to reduce redundant API calls (Issue #288).
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
@@ -28,12 +29,28 @@ from .const import (
     UserCountsResult,
 )
 from .exceptions import EmbyConnectionError, EmbyError, EmbyServerError
+from .families import DiscoveryFamily
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from .api import EmbyClient
     from .const import EmbyConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+# Typed empty defaults for skipped families (#366). Explicit types let mypy
+# infer each section's element type rather than resolving a bare ``[]`` to Never.
+_EMPTY_NEXT_UP: list[NextUpItem] = []
+_EMPTY_RESUMABLE: list[ResumableItem] = []
+_EMPTY_LATEST: list[LatestMediaItem] = []
+_EMPTY_SUGGESTIONS: list[SuggestionItem] = []
+_EMPTY_USER_COUNTS: UserCountsResult = UserCountsResult(
+    favorites_count=0,
+    played_count=0,
+    resumable_count=0,
+    playlist_count=0,
+)
 
 
 class EmbyUserCounts(TypedDict):
@@ -111,6 +128,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         user_id: str,
         scan_interval: int = DEFAULT_DISCOVERY_SCAN_INTERVAL,
         user_name: str | None = None,
+        families: frozenset[DiscoveryFamily] | None = None,
     ) -> None:
         """Initialize the discovery coordinator.
 
@@ -122,6 +140,8 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             user_id: User ID for user-specific discovery data.
             scan_interval: Polling interval in seconds (default: 900 = 15 min).
             user_name: Optional user name for display purposes.
+            families: Optional families to fetch for this user. None fetches
+                every family. Families with no enabled consumer are skipped (#366).
         """
         super().__init__(
             hass,
@@ -138,6 +158,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         # Initialize discovery cache with configurable TTL (default 30 minutes)
         self._discovery_cache = BrowseCache(ttl_seconds=float(DISCOVERY_CACHE_TTL))
         self._bypass_cache = False
+        self.families = families if families is not None else frozenset(DiscoveryFamily)
 
     @property
     def user_id(self) -> str:
@@ -198,6 +219,26 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         )
         self._discovery_cache.clear()
 
+    async def _fetch_or_skip[T](
+        self,
+        family: DiscoveryFamily,
+        fetch: Callable[[], Awaitable[T]],
+        empty: T,
+    ) -> T:
+        """Run a family's fetch only when it has an enabled consumer (#366).
+
+        Args:
+            family: The family this fetch serves.
+            fetch: Zero-argument coroutine factory for the family's data.
+            empty: Value returned without fetching when no consumer is enabled.
+
+        Returns:
+            The fetched data, or ``empty`` when the family is skipped.
+        """
+        if family not in self.families:
+            return copy.copy(empty)
+        return await fetch()
+
     @staticmethod
     def _section[T](result: T | BaseException, default: T) -> T:
         """Return a section's value, or the default when it failed with a server error."""
@@ -256,6 +297,8 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             # count queries, #332) must not fail the whole refresh, so each
             # section is gathered with return_exceptions and a failed section
             # degrades to empty data. Connection and other errors stay fatal.
+            # Families with no enabled consumer are not fetched; they resolve to
+            # the same empty defaults used for a degraded section (#366).
             results: tuple[
                 list[NextUpItem] | BaseException,
                 list[ResumableItem] | BaseException,
@@ -263,11 +306,31 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 list[SuggestionItem] | BaseException,
                 UserCountsResult | BaseException,
             ] = await asyncio.gather(
-                self.client.async_get_next_up(user_id=self._user_id),
-                self.client.async_get_resumable_items(user_id=self._user_id),
-                self.client.async_get_latest_media(user_id=self._user_id),
-                self.client.async_get_suggestions(user_id=self._user_id),
-                self.client.async_get_all_user_counts(user_id=self._user_id),
+                self._fetch_or_skip(
+                    DiscoveryFamily.NEXT_UP,
+                    lambda: self.client.async_get_next_up(user_id=self._user_id),
+                    _EMPTY_NEXT_UP,
+                ),
+                self._fetch_or_skip(
+                    DiscoveryFamily.CONTINUE_WATCHING,
+                    lambda: self.client.async_get_resumable_items(user_id=self._user_id),
+                    _EMPTY_RESUMABLE,
+                ),
+                self._fetch_or_skip(
+                    DiscoveryFamily.RECENTLY_ADDED,
+                    lambda: self.client.async_get_latest_media(user_id=self._user_id),
+                    _EMPTY_LATEST,
+                ),
+                self._fetch_or_skip(
+                    DiscoveryFamily.SUGGESTIONS,
+                    lambda: self.client.async_get_suggestions(user_id=self._user_id),
+                    _EMPTY_SUGGESTIONS,
+                ),
+                self._fetch_or_skip(
+                    DiscoveryFamily.USER_COUNTS,
+                    lambda: self.client.async_get_all_user_counts(user_id=self._user_id),
+                    _EMPTY_USER_COUNTS,
+                ),
                 return_exceptions=True,
             )
 

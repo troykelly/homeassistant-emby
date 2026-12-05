@@ -28,6 +28,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
@@ -77,6 +78,7 @@ from .exceptions import (
     EmbyError,
     EmbyWebSocketError,
 )
+from .families import enabled_discovery_families, enabled_server_families
 from .image_proxy import async_setup_image_proxy
 from .services import async_setup_services, async_unload_services
 
@@ -177,6 +179,27 @@ def _effective_bool(entry: EmbyConfigEntry, key: str, default: bool) -> bool:
     return bool(entry.options.get(key, entry.data.get(key, default)))
 
 
+def _disabled_unique_ids(hass: HomeAssistant, entry: EmbyConfigEntry) -> frozenset[str]:
+    """Return unique ids of this entry's registry entities that are disabled (#366).
+
+    An entity with no registry entry yet is not disabled, so a first install
+    fetches every family until its consumers are registered.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: The config entry whose entities are inspected.
+
+    Returns:
+        Unique ids of entities disabled by the user or integration.
+    """
+    registry = er.async_get(hass)
+    return frozenset(
+        registry_entry.unique_id
+        for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if registry_entry.disabled_by is not None
+    )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
     """Set up Emby from a config entry.
 
@@ -238,6 +261,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         scan_interval=scan_interval,
     )
 
+    # Disabled registry entries decide which optional families are fetched (#366).
+    # Entity enable/disable reloads the entry, so families are fixed per setup.
+    disabled_unique_ids = _disabled_unique_ids(hass, entry)
+
     # Create server coordinator (for server status sensors)
     server_coordinator = EmbyServerCoordinator(
         hass=hass,
@@ -246,6 +273,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         server_name=server_name,
         config_entry=entry,
         scan_interval=server_scan_interval,
+        families=enabled_server_families(server_id, disabled_unique_ids),
     )
 
     # Create library coordinator (for library count sensors)
@@ -279,6 +307,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
                 config_entry=entry,
                 user_id=str(user_id),
                 scan_interval=discovery_scan_interval,
+                families=enabled_discovery_families(server_id, str(user_id), disabled_unique_ids),
             )
         else:
             # Admin context - create coordinators for ALL users
@@ -296,6 +325,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
                             user_id=uid,
                             scan_interval=discovery_scan_interval,
                             user_name=uname,
+                            families=enabled_discovery_families(
+                                server_id, uid, disabled_unique_ids
+                            ),
                         )
                 _LOGGER.debug(
                     "Created discovery coordinators for %d users",

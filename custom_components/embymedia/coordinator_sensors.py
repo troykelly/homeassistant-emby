@@ -28,6 +28,7 @@ from .const import (
     EmbyVirtualFolder,
 )
 from .exceptions import EmbyConnectionError, EmbyError
+from .families import ServerFamily
 
 if TYPE_CHECKING:
     from .api import EmbyClient
@@ -103,6 +104,38 @@ class EmbyLibraryData(TypedDict, total=False):
     collection_count: int
 
 
+async def _empty_tasks() -> list[EmbyScheduledTask]:
+    """Return no scheduled tasks for a skipped family (#366)."""
+    return []
+
+
+async def _empty_plugins() -> list[EmbyPlugin]:
+    """Return no plugins for a skipped family (#366)."""
+    return []
+
+
+async def _empty_live_tv_task() -> dict[str, bool | int]:
+    """Return default Live TV data for a skipped family (#366)."""
+    return {
+        "live_tv_enabled": False,
+        "live_tv_tuner_count": 0,
+        "live_tv_active_recordings": 0,
+        "recording_count": 0,
+        "scheduled_timer_count": 0,
+        "series_timer_count": 0,
+    }
+
+
+async def _empty_activity_task() -> dict[str, list[EmbyActivityLogEntry] | int]:
+    """Return default activity data for a skipped family (#366)."""
+    return {"Items": [], "TotalRecordCount": 0}
+
+
+async def _empty_devices_task() -> dict[str, list[EmbyDeviceInfo]]:
+    """Return default device data for a skipped family (#366)."""
+    return {"Items": []}
+
+
 class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
     """Coordinator for fetching server info and scheduled tasks.
 
@@ -132,6 +165,7 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
         server_name: str,
         config_entry: EmbyConfigEntry,
         scan_interval: int | None = None,
+        families: frozenset[ServerFamily] | None = None,
     ) -> None:
         """Initialize the server coordinator.
 
@@ -143,6 +177,8 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
             config_entry: Config entry for reading options.
             scan_interval: Polling interval in seconds. If None, reads from
                 config_entry.options or uses DEFAULT_SERVER_SCAN_INTERVAL.
+            families: Optional families to fetch. None fetches every family.
+                Families with no enabled consumer are skipped (#366).
         """
         # Read interval from options if not explicitly provided (#292)
         # Use int() to ensure type is int, not int | None from options.get()
@@ -162,6 +198,7 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
         self.server_id = server_id
         self.server_name = server_name
         self.config_entry = config_entry
+        self.families = families if families is not None else frozenset(ServerFamily)
 
     async def _async_update_data(self) -> EmbyServerData:
         """Fetch server data from Emby server.
@@ -175,8 +212,8 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
             UpdateFailed: If fetching data fails.
         """
         try:
-            # Fetch all data in parallel using asyncio.gather()
-            # Server info is fetched with others but processed first for error handling
+            # Fetch in parallel using asyncio.gather(). Optional families with no
+            # enabled consumer are skipped and yield their empty defaults (#366).
             (
                 server_info,
                 tasks,
@@ -186,11 +223,21 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
                 plugins,
             ) = await asyncio.gather(
                 self.client.async_get_server_info(),
-                self._fetch_scheduled_tasks_safe(),
-                self._fetch_live_tv_info_safe(),
-                self._fetch_activity_log_safe(),
-                self._fetch_devices_safe(),
-                self._fetch_plugins_safe(),
+                self._fetch_scheduled_tasks_safe()
+                if ServerFamily.TASKS in self.families
+                else _empty_tasks(),
+                self._fetch_live_tv_info_safe()
+                if ServerFamily.LIVE_TV in self.families
+                else _empty_live_tv_task(),
+                self._fetch_activity_log_safe()
+                if ServerFamily.ACTIVITY in self.families
+                else _empty_activity_task(),
+                self._fetch_devices_safe()
+                if ServerFamily.DEVICES in self.families
+                else _empty_devices_task(),
+                self._fetch_plugins_safe()
+                if ServerFamily.PLUGINS in self.families
+                else _empty_plugins(),
             )
 
             # Calculate running tasks and library scan status
