@@ -442,6 +442,10 @@ class TestAdditionalCoverage:
         import asyncio
         from unittest.mock import patch
 
+        # Background tasks must actually run the loop in this test.
+        mock_config_entry.async_create_background_task = lambda hass_, coro, name, **_kw: (
+            hass.async_create_task(coro, name)
+        )
         coordinator = EmbyDataUpdateCoordinator(
             hass=hass,
             client=mock_client,
