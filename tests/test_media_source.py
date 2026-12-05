@@ -117,12 +117,13 @@ class TestBrowseMediaSource:
 
         mock_client = MagicMock()
         mock_client.async_get_user_views = AsyncMock(return_value=mock_views)
-        mock_client.get_image_url = MagicMock(return_value="http://emby.local:8096/image")
+        mock_image_url = MagicMock(return_value="http://emby.local:8096/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
+        mock_coordinator.get_image_url = mock_image_url
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
@@ -418,7 +419,6 @@ class TestBrowseLibraryAndItem:
 
         mock_client = MagicMock()
         mock_client.async_get_items = AsyncMock(return_value=mock_items)
-        mock_client.get_image_url = MagicMock(return_value="http://emby.local:8096/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -460,7 +460,6 @@ class TestBrowseLibraryAndItem:
 
         mock_client = MagicMock()
         mock_client.async_get_seasons = AsyncMock(return_value=mock_seasons)
-        mock_client.get_image_url = MagicMock(return_value="http://emby.local:8096/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -506,7 +505,6 @@ class TestBrowseLibraryAndItem:
 
         mock_client = MagicMock()
         mock_client.async_get_items = AsyncMock(return_value=mock_episodes)
-        mock_client.get_image_url = MagicMock(return_value="http://emby.local:8096/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -551,7 +549,6 @@ class TestBrowseLibraryAndItem:
 
         mock_client = MagicMock()
         mock_client.async_get_items = AsyncMock(return_value=mock_items)
-        mock_client.get_image_url = MagicMock(return_value="http://emby.local:8096/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -634,11 +631,12 @@ class TestItemToBrowseMediaSource:
         from custom_components.embymedia.media_source import EmbyMediaSource
 
         mock_client = MagicMock()
-        mock_client.get_image_url = MagicMock(return_value="http://emby/image")
+        mock_image_url = MagicMock(return_value="http://emby/image")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = "server-123"
         mock_coordinator.client = mock_client
+        mock_coordinator.get_image_url = mock_image_url
 
         media_source = EmbyMediaSource(hass)
 
@@ -652,7 +650,7 @@ class TestItemToBrowseMediaSource:
         result = media_source._item_to_browse_media_source(mock_coordinator, item)
 
         assert result.thumbnail == "http://emby/image"
-        mock_client.get_image_url.assert_called_once()
+        mock_image_url.assert_called_once()
 
     def test_item_without_image(
         self,
@@ -861,7 +859,6 @@ class TestLiveTVLibraryBrowsing:
 
         mock_client = MagicMock()
         mock_client.async_get_live_tv_channels = AsyncMock(return_value=mock_channels)
-        mock_client.get_image_url = MagicMock(return_value=None)
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -895,7 +892,6 @@ class TestMovieLibraryBrowsingMediaSource:
         mock_client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
         mock_client.async_get_genres = AsyncMock(return_value=[])
         mock_client.async_get_years = AsyncMock(return_value=[])
-        mock_client.get_image_url = MagicMock(return_value="http://test/image.jpg")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -1333,7 +1329,6 @@ class TestTVLibraryBrowsingMediaSource:
         mock_client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
         mock_client.async_get_genres = AsyncMock(return_value=[])
         mock_client.async_get_years = AsyncMock(return_value=[])
-        mock_client.get_image_url = MagicMock(return_value="http://test/image.jpg")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -1780,7 +1775,6 @@ class TestMediaSourceMovieStudioBrowsing:
         mock_client = MagicMock()
         mock_client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
         mock_client.async_get_studios = AsyncMock(return_value=[])
-        mock_client.get_image_url = MagicMock(return_value="http://test/image.jpg")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -1877,7 +1871,6 @@ class TestMediaSourceMusicBrowsing:
         mock_client.async_get_genres = AsyncMock(return_value=[])
         mock_client.async_get_music_genres = AsyncMock(return_value=[])
         mock_client.async_get_artists = AsyncMock(return_value=[])
-        mock_client.get_image_url = MagicMock(return_value="http://test/image.jpg")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
@@ -2561,7 +2554,6 @@ class TestBrowseArtistAlbums:
         mock_client = MagicMock()
         mock_client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
         mock_client.async_get_artist_albums = AsyncMock(return_value=[])
-        mock_client.get_image_url = MagicMock(return_value="http://test/image.jpg")
 
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]

@@ -424,7 +424,7 @@ class EmbyMediaSource(MediaSource):
 
                 thumbnail = None
                 if view.get("ImageTags", {}).get("Primary"):
-                    thumbnail = coordinator.client.get_image_url(view_id)
+                    thumbnail = coordinator.get_image_url(view_id)
 
                 # Use special identifier for each library type
                 # Use MIME type prefixes for compatibility with audio-only devices
@@ -1992,7 +1992,7 @@ class EmbyMediaSource(MediaSource):
         thumbnail: str | None = None
         image_tags = item.get("ImageTags")
         if image_tags is not None and image_tags.get("Primary"):
-            thumbnail = coordinator.client.get_image_url(item_id)
+            thumbnail = coordinator.get_image_url(item_id)
 
         return BrowseMediaSource(
             domain=DOMAIN,

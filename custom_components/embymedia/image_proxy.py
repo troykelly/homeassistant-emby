@@ -1,17 +1,27 @@
-"""Emby image proxy view."""
+"""Emby image proxy view.
+
+Clients never receive the Emby server API key. Image URLs handed to clients
+are HA-signed paths to this view (see ``async_sign_image_path``). The view
+requires a valid HA signature and fetches the image from Emby server-side,
+sending the key in the ``X-Emby-Token`` header.
+"""
 
 from __future__ import annotations
 
 import logging
+import re
+from datetime import timedelta
 from http import HTTPStatus
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
+from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.auth import async_sign_path
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-from .const import DOMAIN
+from .const import DOMAIN, HEADER_AUTHORIZATION
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -32,6 +42,50 @@ STREAM_CHUNK_SIZE = 65536
 # Timeout for image fetch requests (seconds)
 IMAGE_FETCH_TIMEOUT = 10
 
+# Lifetime of a signed image URL handed to clients.
+IMAGE_SIGN_EXPIRY: Final = timedelta(hours=1)
+
+# Image types and item ids are restricted to a strict allowlist so that a
+# crafted path cannot alter the upstream Emby request (no '?', '/', '&', '#',
+# '..', whitespace).
+_IMAGE_TYPE_RE: Final = re.compile(r"^[A-Za-z]{1,32}$")
+_ITEM_ID_RE: Final = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+
+# Query parameters forwarded from a client request to Emby.
+_FORWARDED_PARAMS: Final = ("maxWidth", "maxHeight", "quality", "tag")
+
+_PROXY_URL_TEMPLATE: Final = "/api/embymedia/image/{server_id}/{item_id}/{image_type}"
+
+
+def async_sign_image_path(
+    hass: HomeAssistant,
+    server_id: str,
+    item_id: str,
+    image_type: str,
+    params: dict[str, str],
+) -> str:
+    """Return an HA-signed relative path to the image proxy for one item.
+
+    The signature binds the path (item id and image type) and the query
+    parameters, and expires after ``IMAGE_SIGN_EXPIRY``. No server key is
+    included.
+
+    Args:
+        hass: Home Assistant instance.
+        server_id: The Emby server ID.
+        item_id: The item ID.
+        image_type: The image type (Primary, Backdrop, Thumb, etc.).
+        params: Query parameters to forward (only allowlisted keys are kept).
+
+    Returns:
+        A relative path with an ``authSig`` query parameter.
+    """
+    query = {key: value for key, value in params.items() if key in _FORWARDED_PARAMS}
+    path = _PROXY_URL_TEMPLATE.format(server_id=server_id, item_id=item_id, image_type=image_type)
+    if query:
+        path = f"{path}?{urlencode(query)}"
+    return async_sign_path(hass, path, IMAGE_SIGN_EXPIRY, use_content_user=True)
+
 
 async def async_setup_image_proxy(hass: HomeAssistant) -> None:
     """Set up the Emby image proxy view.
@@ -46,22 +100,16 @@ async def async_setup_image_proxy(hass: HomeAssistant) -> None:
 class EmbyImageProxyView(HomeAssistantView):
     """Proxy view for Emby images.
 
-    This view proxies image requests to the Emby server, handling
-    authentication internally so that images can be accessed without
-    exposing the API key to clients.
+    Requests must carry a valid HA signature (``requires_auth`` makes HA
+    reject unsigned requests with 401). The Emby server key is sent to Emby
+    in the ``X-Emby-Token`` header and is never placed in a URL.
 
     URL pattern: /api/embymedia/image/{server_id}/{item_id}/{image_type}
-
-    Query parameters are forwarded to the Emby server:
-    - maxWidth: Maximum image width
-    - maxHeight: Maximum image height
-    - quality: JPEG quality (0-100)
-    - tag: Image tag for cache busting
     """
 
-    url = "/api/embymedia/image/{server_id}/{item_id}/{image_type}"
+    url = _PROXY_URL_TEMPLATE
     name = "api:embymedia:image"
-    requires_auth = False  # Images are public, Emby auth is handled internally
+    requires_auth = True
 
     async def get(
         self,
@@ -72,9 +120,6 @@ class EmbyImageProxyView(HomeAssistantView):
     ) -> web.StreamResponse:
         """Handle GET request for an image with streaming response.
 
-        Uses streaming to avoid loading large images fully into memory.
-        Chunks are forwarded from Emby to the client as they arrive.
-
         Args:
             request: The aiohttp request.
             server_id: The Emby server ID.
@@ -84,10 +129,11 @@ class EmbyImageProxyView(HomeAssistantView):
         Returns:
             A streaming response with the image data.
         """
-        # Get hass from self (set by HA view registration) or from request app
+        if not _IMAGE_TYPE_RE.fullmatch(image_type) or not _ITEM_ID_RE.fullmatch(item_id):
+            return web.Response(status=HTTPStatus.BAD_REQUEST, text="Invalid image request")
+
         hass: HomeAssistant = getattr(self, "hass", None) or request.app["hass"]
 
-        # Find the coordinator for the server
         coordinator = self._find_coordinator(hass, server_id)
         if coordinator is None:
             return web.Response(
@@ -95,52 +141,53 @@ class EmbyImageProxyView(HomeAssistantView):
                 text=f"Server {server_id} not found",
             )
 
-        # Build the Emby image URL
         emby_url = self._build_emby_url(
             coordinator.client.base_url,
-            coordinator.client.api_key,
             item_id,
             image_type,
             dict(request.query),
         )
+        headers = {HEADER_AUTHORIZATION: coordinator.client.api_key}
 
-        # Fetch the image from Emby with streaming
         session = async_get_clientsession(hass)
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT)
         try:
-            async with session.get(emby_url, timeout=timeout) as response:
-                # For error responses, return a regular response with the status
-                if response.status != HTTPStatus.OK:
-                    body = await response.read()
+            async with session.get(
+                emby_url,
+                headers=headers,
+                timeout=timeout,
+                allow_redirects=False,
+            ) as response:
+                # Never relay a redirect (or any non-200) to the client.
+                if response.status == HTTPStatus.OK:
+                    stream_headers = self._build_response_headers(
+                        response.headers.get("Content-Type", "application/octet-stream"),
+                        "tag" in request.query,
+                    )
+                    stream_response = web.StreamResponse(
+                        status=HTTPStatus.OK,
+                        headers=stream_headers,
+                    )
+                    await stream_response.prepare(request)
+                    async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
+                        await stream_response.write(chunk)
+                    await stream_response.write_eof()
+                    return stream_response
+
+                if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
+                    _LOGGER.warning(
+                        "Emby image request returned redirect %s; not relayed",
+                        response.status,
+                    )
                     return web.Response(
-                        status=response.status,
-                        body=body,
-                        headers=self._build_response_headers(
-                            response.headers.get("Content-Type", "application/octet-stream"),
-                            "tag" in request.query,
-                        ),
+                        status=HTTPStatus.BAD_GATEWAY,
+                        text="Unexpected redirect from Emby server",
                     )
 
-                # Build streaming response with headers
-                headers = self._build_response_headers(
-                    response.headers.get("Content-Type", "application/octet-stream"),
-                    "tag" in request.query,
+                return web.Response(
+                    status=response.status,
+                    text="Image unavailable",
                 )
-                stream_response = web.StreamResponse(
-                    status=HTTPStatus.OK,
-                    headers=headers,
-                )
-
-                # Prepare the response (starts sending headers to client)
-                await stream_response.prepare(request)
-
-                # Stream chunks from Emby to client
-                async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
-                    await stream_response.write(chunk)
-
-                # Finalize the response
-                await stream_response.write_eof()
-                return stream_response
 
         except aiohttp.ClientError as err:
             _LOGGER.warning("Network error fetching image from Emby: %s", err)
@@ -180,7 +227,6 @@ class EmbyImageProxyView(HomeAssistantView):
                 coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
                 if hasattr(coordinator, "server_id") and coordinator.server_id == server_id:
                     return coordinator
-                # Also check by unique_id which should match server_id
                 if entry.unique_id == server_id:
                     return coordinator
         return None
@@ -188,32 +234,26 @@ class EmbyImageProxyView(HomeAssistantView):
     def _build_emby_url(
         self,
         base_url: str,
-        api_key: str,
         item_id: str,
         image_type: str,
         query_params: dict[str, str],
     ) -> str:
-        """Build the full URL to fetch the image from Emby.
+        """Build the upstream Emby image URL. Contains no credentials.
 
         Args:
             base_url: The Emby server base URL.
-            api_key: The API key for authentication.
-            item_id: The item ID.
-            image_type: The image type.
+            item_id: The item ID (already validated).
+            image_type: The image type (already validated).
             query_params: Additional query parameters from the request.
 
         Returns:
-            The full URL to fetch the image.
+            The full URL to fetch the image from Emby.
         """
         url = f"{base_url}/Items/{item_id}/Images/{image_type}"
-        params: list[str] = [f"api_key={api_key}"]
-
-        # Forward relevant query parameters
-        for key in ("maxWidth", "maxHeight", "quality", "tag"):
-            if key in query_params:
-                params.append(f"{key}={query_params[key]}")
-
-        return f"{url}?{'&'.join(params)}"
+        forwarded = {k: v for k, v in query_params.items() if k in _FORWARDED_PARAMS}
+        if not forwarded:
+            return url
+        return f"{url}?{urlencode(forwarded)}"
 
     def _build_response_headers(
         self,
@@ -232,5 +272,5 @@ class EmbyImageProxyView(HomeAssistantView):
         cache_time = CACHE_TIME_WITH_TAG if has_tag else CACHE_TIME_WITHOUT_TAG
         return {
             "Content-Type": content_type,
-            "Cache-Control": f"public, max-age={cache_time}",
+            "Cache-Control": f"private, max-age={cache_time}",
         }

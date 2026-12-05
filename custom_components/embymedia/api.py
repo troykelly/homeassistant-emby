@@ -838,10 +838,11 @@ class EmbyClient:
             tag: Optional image tag for cache busting.
 
         Returns:
-            Full URL to the image with authentication.
+            Full Emby URL to the image. Carries no credentials; the caller
+            must send the key in the X-Emby-Token header.
         """
         url = f"{self.base_url}/Items/{item_id}/Images/{image_type}"
-        params: list[str] = [f"api_key={self._api_key}"]
+        params: list[str] = []
 
         if tag is not None:
             params.append(f"tag={tag}")
@@ -850,7 +851,7 @@ class EmbyClient:
         if max_height is not None:
             params.append(f"maxHeight={max_height}")
 
-        return f"{url}?{'&'.join(params)}"
+        return f"{url}?{'&'.join(params)}" if params else url
 
     async def async_send_command(
         self,

@@ -529,3 +529,61 @@ class TestGetItemsNonListData:
         entity = EmbyNextUpImage(mock_hass, coordinator, "Emby Server")
 
         assert entity._get_items() == []
+
+
+class TestDiscoveryImageFetchAuth:
+    """Server-side discovery image fetch must not put the key in the URL."""
+
+    @pytest.mark.asyncio
+    async def test_async_image_sends_token_header_not_query_key(
+        self,
+        mock_hass: MagicMock,
+    ) -> None:
+        """The upstream fetch uses X-Emby-Token and the URL has no api_key."""
+        from unittest.mock import AsyncMock, patch
+
+        from custom_components.embymedia.image_discovery import EmbyNextUpImage
+
+        coordinator = MagicMock(spec=EmbyDiscoveryCoordinator)
+        coordinator.server_id = "server123"
+        coordinator.user_id = "user456"
+        coordinator.client = MagicMock()
+        coordinator.client.base_url = "http://emby.local:8096"
+        coordinator.client.api_key = "super-secret-key"
+        coordinator.data = EmbyDiscoveryData(
+            next_up=[
+                {
+                    "Id": "episode1",
+                    "Name": "Ep",
+                    "Type": "Episode",
+                    "SeriesId": "series1",
+                    "ImageTags": {"Primary": "tag1"},
+                }
+            ],
+            continue_watching=[],
+            recently_added=[],
+            suggestions=[],
+        )
+        image = EmbyNextUpImage(mock_hass, coordinator, "Emby Server")
+
+        mock_response = AsyncMock()
+        mock_response.status = 200
+        mock_response.headers = {"Content-Type": "image/png"}
+        mock_response.read = AsyncMock(return_value=b"x")
+        mock_context = AsyncMock()
+        mock_context.__aenter__ = AsyncMock(return_value=mock_response)
+        mock_context.__aexit__ = AsyncMock(return_value=None)
+        mock_session = MagicMock()
+        mock_session.get = MagicMock(return_value=mock_context)
+
+        with patch(
+            "custom_components.embymedia.image_discovery.async_get_clientsession",
+            return_value=mock_session,
+        ):
+            await image.async_image()
+
+        args, kwargs = mock_session.get.call_args
+        url = args[0]
+        assert "api_key" not in url
+        assert "super-secret-key" not in url
+        assert kwargs["headers"]["X-Emby-Token"] == "super-secret-key"
