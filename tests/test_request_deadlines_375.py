@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -271,6 +272,11 @@ class TestOutageFlagClearedOnAnyContact:
         coordinator.server_name = "Test Server"
         coordinator._outage_logged = False
         coordinator._on_websocket_error = MagicMock()
+        # Issue #373: the poll path reconciles playback bookkeeping, so the
+        # bypassed object needs the same (empty) playback state __init__ creates.
+        coordinator._playback_sessions = {}
+        coordinator._device_index = {}
+        coordinator._monotonic = time.monotonic
         return coordinator
 
     @pytest.mark.asyncio
