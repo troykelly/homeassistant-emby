@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.7] - 2026-12-06
+
+### Performance
+- **Library change bursts coalesce into one flush per burst** (#364, partial; PR #411). A burst of library changes schedules one entry-owned flush: one timer, one browse-cache clear and O(users) invalidation per flush, and one follow-up if changes arrive during a refresh. Documented latency bound is 5 s plus one refresh. The external library event still fires per frame.
+  - Not yet covered (issue #364 stays open): the timer-boundary test is tracked in #412.
+
+- **Sensor and discovery families are fetched only for enabled consumers** (#366, partial; PR #413). Disabled optional sensor and discovery families are not fetched. Enabling an entity reloads the entry. Disabling an entity does not reload the entry, so a disabled family keeps polling until the next setup.
+  - Not yet covered (issue #366 stays open): acceptance measurements and concurrency.
+
 ## [0.8.6] - 2026-12-05
 
 ### Changed
