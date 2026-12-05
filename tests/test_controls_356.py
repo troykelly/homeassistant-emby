@@ -91,6 +91,7 @@ class TestFeaturesFromSupportedCommands:
         assert not features & MediaPlayerEntityFeature.REPEAT_SET
         assert not features & MediaPlayerEntityFeature.CLEAR_PLAYLIST
 
+    # REGRESSION ANCHOR: passes on pre-change code too (guards behaviour that already held).
     def test_full_commands_advertise_shuffle_and_repeat(self) -> None:
         """A client listing SetShuffleQueue and SetRepeatMode advertises both."""
         player, _ = _player(_frame(FULL_COMMANDS, queue_ids=["a", "b", "c"]))
@@ -159,6 +160,7 @@ class TestReportedRepeatAndShuffleState:
 
         assert player.repeat == ha_mode
 
+    # REGRESSION ANCHOR: passes on pre-change code too (guards behaviour that already held).
     def test_unknown_repeat_mode_is_unreported(self) -> None:
         """An unrecognised repeat string is reported as unknown, not guessed."""
         play_state = cast("EmbyPlayState", {"RepeatMode": "RepeatSomethingNew"})
@@ -166,6 +168,7 @@ class TestReportedRepeatAndShuffleState:
 
         assert player.repeat is None
 
+    # REGRESSION ANCHOR: passes on pre-change code too (guards behaviour that already held).
     def test_no_play_state_reports_unknown_shuffle_and_repeat(self) -> None:
         """With no PlayState, shuffle and repeat are unknown."""
         player, _ = _player(_frame(FULL_COMMANDS))
@@ -173,12 +176,14 @@ class TestReportedRepeatAndShuffleState:
         assert player.shuffle is None
         assert player.repeat is None
 
+    # REGRESSION ANCHOR: passes on pre-change code too (guards behaviour that already held).
     def test_play_state_without_repeat_reports_unknown_repeat(self) -> None:
         """PlayState lacking RepeatMode leaves repeat unknown."""
         player, _ = _player(_frame(FULL_COMMANDS, play_state={"IsPaused": False}))
 
         assert player.repeat is None
 
+    # REGRESSION ANCHOR: passes on pre-change code too (guards behaviour that already held).
     def test_no_session_reports_unknown_shuffle_and_repeat(self) -> None:
         """With no session at all, shuffle and repeat are unknown."""
         coordinator = MagicMock()
@@ -218,3 +223,23 @@ class TestClearWithoutVerifiedContract:
             await player.async_clear_playlist()
 
         client.async_stop_playback.assert_not_called()
+
+
+class TestDefensiveShuffleParse:
+    """Shuffle passes through only when it is a real bool (issue #356)."""
+
+    @pytest.mark.parametrize("bad_value", ["true", 1, 0, "false"])
+    def test_non_bool_shuffle_parses_to_none(self, bad_value: object) -> None:
+        """A string or number Shuffle value is unreported (None), not coerced or raised."""
+        from custom_components.embymedia.models import parse_play_state
+
+        state = parse_play_state(cast("EmbyPlayState", {"Shuffle": bad_value}))
+
+        assert state.shuffle is None
+
+    def test_bool_shuffle_passes_through(self) -> None:
+        """A real bool Shuffle is kept as-is."""
+        from custom_components.embymedia.models import parse_play_state
+
+        assert parse_play_state({"Shuffle": True}).shuffle is True
+        assert parse_play_state({"Shuffle": False}).shuffle is False

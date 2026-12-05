@@ -1210,9 +1210,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(f"Failed to shutdown server: {err}") from err
 
     async def async_clear_queue(call: ServiceCall) -> None:
-        """Clear the playback queue for an Emby session.
+        """Stop playback for an Emby session (does not clear the queue; #425).
 
-        This stops playback and clears the current queue.
+        Sends Stop, which does not establish that the client removed its queue.
         """
         entity_ids = _get_entity_ids_from_call(hass, call)
 

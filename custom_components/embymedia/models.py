@@ -368,6 +368,24 @@ def parse_media_item(data: EmbyNowPlayingItem) -> EmbyMediaItem:
     )
 
 
+def _parse_shuffle(value: object) -> bool | None:
+    """Return the reported shuffle flag only when it is a real bool.
+
+    Non-bool values (for example the strings "true" or numbers) are treated as
+    unreported rather than coerced, so a malformed client payload cannot
+    produce a wrong shuffle state (issue #356).
+
+    Args:
+        value: Raw Shuffle value from the PlayState payload.
+
+    Returns:
+        The bool value, or None if the value is missing or not a bool.
+    """
+    if isinstance(value, bool):
+        return value
+    return None
+
+
 def parse_play_state(data: EmbyPlayState) -> EmbyPlaybackState:
     """Parse API response into EmbyPlaybackState.
 
@@ -387,7 +405,7 @@ def parse_play_state(data: EmbyPlayState) -> EmbyPlaybackState:
         is_muted=data.get("IsMuted", False),
         volume_level=volume / 100.0 if volume is not None else None,
         play_method=data.get("PlayMethod"),
-        shuffle=data.get("Shuffle"),
+        shuffle=_parse_shuffle(data.get("Shuffle")),
         repeat_mode=data.get("RepeatMode"),
     )
 
