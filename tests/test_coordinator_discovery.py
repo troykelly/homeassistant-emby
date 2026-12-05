@@ -17,7 +17,7 @@ from custom_components.embymedia.coordinator_discovery import (
     EmbyDiscoveryCoordinator,
     EmbyDiscoveryData,
 )
-from custom_components.embymedia.exceptions import EmbyConnectionError, EmbyError
+from custom_components.embymedia.exceptions import EmbyConnectionError, EmbyError, EmbyServerError
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -371,3 +371,140 @@ class TestEmbyDiscoveryCoordinatorParallelExecution:
         mock_client.async_get_suggestions.assert_called_once_with(user_id="user456")
         # Batch user counts replaces 4 individual calls (#291)
         mock_client.async_get_all_user_counts.assert_called_once_with(user_id="user456")
+
+
+class TestEmbyDiscoveryCoordinatorPartialFailure:
+    """Test a server error on one discovery section does not fail the whole refresh (#332).
+
+    On Emby 4.9.x servers some discovery endpoints (e.g. Suggestions and the
+    IsFavorite/IsPlayed/IsResumable item-count queries) return HTTP 500 while
+    others succeed. A single failing section must not make the whole entry
+    fail its first refresh and retry setup forever.
+    """
+
+    async def test_server_error_on_one_section_keeps_other_sections(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A 500 from suggestions returns the other sections instead of raising."""
+        mock_client.async_get_next_up = AsyncMock(
+            return_value=[{"Id": "episode1", "Name": "Next", "Type": "Episode"}]
+        )
+        mock_client.async_get_suggestions = AsyncMock(
+            side_effect=EmbyServerError("Server error: 500 Internal Server Error")
+        )
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        data = await coordinator._async_update_data()
+
+        assert data["suggestions"] == []
+        assert len(data["next_up"]) == 1
+        assert data["next_up"][0]["Id"] == "episode1"
+
+    async def test_server_error_on_user_counts_defaults_counts(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A 500 from the user counts batch defaults counts to zero instead of raising."""
+        mock_client.async_get_all_user_counts = AsyncMock(
+            side_effect=EmbyServerError("Server error: 500 Internal Server Error")
+        )
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        data = await coordinator._async_update_data()
+
+        assert data["user_counts"] == {
+            "favorites_count": 0,
+            "played_count": 0,
+            "resumable_count": 0,
+            "playlist_count": 0,
+        }
+
+    async def test_first_refresh_succeeds_when_discovery_section_returns_500(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """Setup-style refresh marks the coordinator successful (no ConfigEntryNotReady)."""
+        mock_client.async_get_resumable_items = AsyncMock(
+            side_effect=EmbyServerError("Server error: 500 Internal Server Error")
+        )
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        await coordinator.async_refresh()
+
+        assert coordinator.last_update_success is True
+        assert coordinator.data is not None
+        assert coordinator.data["continue_watching"] == []
+
+    async def test_partial_result_is_not_cached(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A partial result is not cached, so the failed section is retried next poll."""
+        mock_client.async_get_suggestions = AsyncMock(
+            side_effect=EmbyServerError("Server error: 500 Internal Server Error")
+        )
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        await coordinator._async_update_data()
+        await coordinator._async_update_data()
+
+        assert mock_client.async_get_suggestions.await_count == 2
+
+    async def test_connection_error_still_fails_refresh(
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A connection failure is still fatal so setup retries when the server is down."""
+        mock_client.async_get_next_up = AsyncMock(
+            side_effect=EmbyConnectionError("Connection failed")
+        )
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
