@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Remote command sequences and notifications now raise an error on delivery failure** (#346, PR #419). This is a **breaking change for automations that relied on continue-on-error behaviour**.
+  - A remote `send_command` sequence or repeat stops at the first failed command. The remaining commands are not sent and a `HomeAssistantError` is raised, for example "after 1 of 2 commands".
+  - A failed notification (`notify` / `async_send_message`) raises a `HomeAssistantError` instead of logging and returning. Successful sends and successful sequences are unchanged.
+  - **Migration:** automations that should keep running after a failed command or notification must opt in explicitly. Set `continue_on_error: true` on the action, or handle the failure with an error-handling step. Automations that relied on the old silent behaviour will now fail visibly.
+
 ## [0.8.8] - 2026-12-06
 
 ### Fixed

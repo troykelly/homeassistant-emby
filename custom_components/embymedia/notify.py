@@ -10,6 +10,7 @@ from homeassistant.components.notify import (
     NotifyEntityFeature,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -145,12 +146,25 @@ class EmbyNotifyEntity(EmbyEntity, NotifyEntity):
                 self._device_id,
                 err,
             )
+            raise HomeAssistantError(
+                f"Failed to send notification to {self._notify_name()}: connection error"
+            ) from err
         except EmbyError as err:
             _LOGGER.error(
                 "Failed to send notification to %s: %s",
                 self._device_id,
                 err,
             )
+            raise HomeAssistantError(
+                f"Failed to send notification to {self._notify_name()}"
+            ) from err
+
+    def _notify_name(self) -> str:
+        """Return the user-facing device name used in failure messages (no URLs/secrets)."""
+        session = self.session
+        if session is not None and session.device_name:
+            return session.device_name
+        return self._device_id
 
 
 __all__ = ["EmbyNotifyEntity", "async_setup_entry"]

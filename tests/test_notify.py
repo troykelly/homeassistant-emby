@@ -15,7 +15,7 @@ from custom_components.embymedia.exceptions import EmbyError
 from custom_components.embymedia.models import EmbySession
 
 if TYPE_CHECKING:
-    pass
+    from custom_components.embymedia.notify import EmbyNotifyEntity
 
 
 @pytest.fixture
@@ -328,8 +328,11 @@ class TestNotifySendMessage:
 
         entity = EmbyNotifyEntity(mock_coordinator, "device-1")
 
-        # Should not raise, just log error
-        await entity.async_send_message(message="Test notification")
+        # Issue #346: failure is surfaced to the caller as HomeAssistantError
+        from homeassistant.exceptions import HomeAssistantError
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_send_message(message="Test notification")
 
         # API was called (and failed)
         mock_client.async_send_message.assert_called_once()
@@ -477,3 +480,115 @@ class TestAsyncSetupEntry:
 
         mock_coordinator.async_add_listener.assert_called_once()
         mock_entry.async_on_unload.assert_called_once()
+
+
+class TestNotifyDeliveryFailure346:
+    """Issue #346: a failed notification must raise a translated service failure."""
+
+    @staticmethod
+    def _make_entity(send_side_effect: object) -> tuple[MagicMock, EmbyNotifyEntity]:
+        from custom_components.embymedia.notify import EmbyNotifyEntity
+
+        mock_session = EmbySession(
+            session_id="session-1",
+            device_id="device-1",
+            device_name="Living Room TV",
+            client_name="Emby Theater",
+            supports_remote_control=True,
+        )
+
+        mock_client = MagicMock()
+        mock_client.async_send_message = AsyncMock(side_effect=send_side_effect)
+
+        mock_coordinator = MagicMock()
+        mock_coordinator.server_id = "server-123"
+        mock_coordinator.server_name = "Test Server"
+        mock_coordinator.data = {"device-1": mock_session}
+        mock_coordinator.client = mock_client
+        mock_coordinator.last_update_success = True
+        mock_coordinator.async_add_listener = MagicMock(return_value=MagicMock())
+        mock_coordinator.get_session = MagicMock(return_value=mock_session)
+
+        return mock_client, EmbyNotifyEntity(mock_coordinator, "device-1")
+
+    @pytest.mark.asyncio
+    async def test_api_error_raises_translated_home_assistant_error(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A generic upstream EmbyError raises HomeAssistantError naming the device."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        _, entity = self._make_entity(EmbyError("API Error"))
+
+        with pytest.raises(HomeAssistantError, match="Living Room TV"):
+            await entity.async_send_message(message="Test notification")
+
+    @pytest.mark.asyncio
+    async def test_connection_error_raises_translated_home_assistant_error(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A connection error raises HomeAssistantError without leaking upstream details."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyConnectionError
+
+        _, entity = self._make_entity(
+            EmbyConnectionError("https://user:[PASSWORD]@emby.local:8096/Sessions")
+        )
+
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_send_message(message="Test notification")
+
+        message = str(excinfo.value)
+        assert "Living Room TV" in message
+        assert "SECRETKEY" not in message
+        assert "emby.local" not in message
+        assert "http" not in message
+
+    @pytest.mark.asyncio
+    async def test_successful_send_returns_normally(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A successful send still returns normally and sends the expected payload."""
+        mock_client, entity = self._make_entity(None)
+
+        result = await entity.async_send_message(message="Hello", title="Title")
+
+        assert result is None
+        mock_client.async_send_message.assert_called_once_with(
+            session_id="session-1",
+            text="Hello",
+            header="Title",
+            timeout_ms=5000,
+        )
+
+    @pytest.mark.asyncio
+    async def test_failure_falls_back_to_device_id_when_name_empty(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """With no device name, the failure message falls back to the device id."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyError
+        from custom_components.embymedia.notify import EmbyNotifyEntity
+
+        unnamed = EmbySession(
+            session_id="session-1",
+            device_id="device-1",
+            device_name="",
+            client_name="Emby Theater",
+            supports_remote_control=True,
+        )
+        mock_client = MagicMock()
+        mock_client.async_send_message = AsyncMock(side_effect=EmbyError("API Error"))
+        mock_coordinator = MagicMock()
+        mock_coordinator.client = mock_client
+        mock_coordinator.get_session = MagicMock(return_value=unnamed)
+        entity = EmbyNotifyEntity(mock_coordinator, "device-1")
+
+        with pytest.raises(HomeAssistantError, match="device-1"):
+            await entity.async_send_message(message="Test notification")
