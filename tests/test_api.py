@@ -1047,10 +1047,11 @@ class TestSendCommand:
             )
             await client.async_send_command("session-123", "Mute")
 
-            # Verify POST was called with correct endpoint
+            # Documented shape: generic command route, name in the JSON envelope
             mock_session.post.assert_called_once()
             call_args = mock_session.post.call_args
-            assert "/Sessions/session-123/Command/Mute" in str(call_args)
+            assert call_args.args[0].endswith("/Sessions/session-123/Command")
+            assert call_args.kwargs.get("json") == {"Name": "Mute"}
             await client.close()
 
     @pytest.mark.asyncio
@@ -1080,11 +1081,15 @@ class TestSendCommand:
                 {"Volume": 50},
             )
 
-            # Verify POST was called
+            # Documented shape: SetVolume is a GeneralCommand envelope on the
+            # generic /Command route, with the value under Arguments.
             mock_session.post.assert_called_once()
             call_args = mock_session.post.call_args
-            # Verify JSON body contains the volume
-            assert call_args.kwargs.get("json") == {"Volume": 50}
+            assert call_args.args[0].endswith("/Sessions/session-123/Command")
+            assert call_args.kwargs.get("json") == {
+                "Name": "SetVolume",
+                "Arguments": {"Volume": 50},
+            }
             await client.close()
 
     @pytest.mark.asyncio
@@ -2092,9 +2097,11 @@ class TestPlayItems:
             )
             await client.async_play_items("session-123", ["movie-1", "movie-2", "movie-3"])
 
+            # Documented shape: ItemIds is a query parameter, not a JSON body.
             call_args = mock_session.post.call_args
-            json_body = call_args.kwargs.get("json", {})
-            assert "movie-1,movie-2,movie-3" in json_body.get("ItemIds", "")
+            params = call_args.kwargs.get("params") or {}
+            assert params.get("ItemIds") == "movie-1,movie-2,movie-3"
+            assert call_args.kwargs.get("json") is None
             await client.close()
 
 
