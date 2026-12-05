@@ -27,7 +27,7 @@ from .const import (
     SuggestionItem,
     UserCountsResult,
 )
-from .exceptions import EmbyConnectionError, EmbyError
+from .exceptions import EmbyConnectionError, EmbyError, EmbyServerError
 
 if TYPE_CHECKING:
     from .api import EmbyClient
@@ -198,6 +198,13 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         )
         self._discovery_cache.clear()
 
+    @staticmethod
+    def _section[T](result: T | BaseException, default: T) -> T:
+        """Return a section's value, or the default when it failed with a server error."""
+        if isinstance(result, BaseException):
+            return default
+        return result
+
     async def async_force_refresh(self) -> EmbyDiscoveryData:
         """Force a refresh of discovery data, bypassing cache.
 
@@ -244,28 +251,51 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         )
 
         try:
-            # Fetch all discovery data in parallel using asyncio.gather()
-            # Uses async_get_all_user_counts batch method to consolidate
-            # 4 user count API calls into a single parallel operation (#291)
+            # Fetch all discovery sections in parallel. A server error (HTTP 5xx)
+            # on one section (seen on Emby 4.9.x for Suggestions and some item
+            # count queries, #332) must not fail the whole refresh, so each
+            # section is gathered with return_exceptions and a failed section
+            # degrades to empty data. Connection and other errors stay fatal.
             results: tuple[
-                list[NextUpItem],
-                list[ResumableItem],
-                list[LatestMediaItem],
-                list[SuggestionItem],
-                UserCountsResult,
+                list[NextUpItem] | BaseException,
+                list[ResumableItem] | BaseException,
+                list[LatestMediaItem] | BaseException,
+                list[SuggestionItem] | BaseException,
+                UserCountsResult | BaseException,
             ] = await asyncio.gather(
                 self.client.async_get_next_up(user_id=self._user_id),
                 self.client.async_get_resumable_items(user_id=self._user_id),
                 self.client.async_get_latest_media(user_id=self._user_id),
                 self.client.async_get_suggestions(user_id=self._user_id),
                 self.client.async_get_all_user_counts(user_id=self._user_id),
+                return_exceptions=True,
             )
 
-            next_up = results[0]
-            continue_watching = results[1]
-            recently_added = results[2]
-            suggestions = results[3]
-            user_counts_result = results[4]
+            degraded = False
+            for result in results:
+                if isinstance(result, EmbyServerError):
+                    degraded = True
+                    _LOGGER.warning(
+                        "Discovery section unavailable for user %s (server error): %s",
+                        self._user_name,
+                        result,
+                    )
+                elif isinstance(result, BaseException):
+                    raise result
+
+            next_up = self._section(results[0], [])
+            continue_watching = self._section(results[1], [])
+            recently_added = self._section(results[2], [])
+            suggestions = self._section(results[3], [])
+            user_counts_result = self._section(
+                results[4],
+                UserCountsResult(
+                    favorites_count=0,
+                    played_count=0,
+                    resumable_count=0,
+                    playlist_count=0,
+                ),
+            )
 
             user_counts = EmbyUserCounts(
                 favorites_count=user_counts_result["favorites_count"],
@@ -282,8 +312,9 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 user_counts=user_counts,
             )
 
-            # Store in cache
-            self._discovery_cache.set(cache_key, data)
+            # Do not cache a partial result; retry the degraded sections next poll.
+            if not degraded:
+                self._discovery_cache.set(cache_key, data)
 
             return data
 
