@@ -242,10 +242,18 @@ class TestExternalEventsNotCoalesced:
         loop = asyncio.get_running_loop()
         all_delivered: asyncio.Future[None] = loop.create_future()
 
-        def _on_event(event: object) -> None:
-            events.append(event)
-            if len(events) >= 50 and not all_delivered.done():
+        def _resolve_delivered() -> None:
+            # Runs on the loop thread (scheduled via call_soon_threadsafe). Guard
+            # so the future resolves at most once.
+            if not all_delivered.done():
                 all_delivered.set_result(None)
+
+        def _on_event(event: object) -> None:
+            # HA runs plain def listeners on an executor thread, so the future
+            # must only be resolved from the loop thread.
+            events.append(event)
+            if len(events) >= 50:
+                loop.call_soon_threadsafe(_resolve_delivered)
 
         unsub = hass.bus.async_listen("embymedia_library_updated", _on_event)
         try:
