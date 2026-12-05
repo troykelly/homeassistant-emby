@@ -26,11 +26,16 @@ VIEWS_A = [
 ]
 
 
-def _make_entry(hass: HomeAssistant, data: dict[str, str]) -> MockConfigEntry:
-    """Create a config entry with the given extra data (user selection)."""
+def _make_entry(
+    hass: HomeAssistant,
+    data: dict[str, str],
+    options: dict[str, str] | None = None,
+) -> MockConfigEntry:
+    """Create a config entry with the given data and options (user selection)."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         title="Test Emby Server",
+        options=options or {},
         data={
             "host": "emby.local",
             "port": 8096,
@@ -200,3 +205,76 @@ class TestConfiguredUserVerification340:
             await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
 
         coordinator.client.async_get_user_views.assert_not_called()
+
+
+class TestConfiguredUserSourceConsistency340Media:
+    """media_source reads the configured user from data, then options."""
+
+    @pytest.mark.asyncio
+    async def test_options_stored_user_is_honoured_for_browse(self, hass: HomeAssistant) -> None:
+        """A user stored only in options is the configured user for browse."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {}, options={CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={USER_A: VIEWS_A},
+            users=[{"Id": USER_A, "Name": "Alice"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
+        )
+
+        coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
+        assert [child.title for child in result.children] == ["A Movies"]
+
+
+class TestAudioUnscopedRequest340:
+    """Unscoped audio resolution must not send a user identity."""
+
+    @pytest.mark.asyncio
+    async def test_unscoped_audio_request_has_no_user_id(self, hass: HomeAssistant) -> None:
+        """Unscoped entry -> the universal audio URL carries no UserId."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={},
+            users=[],
+        )
+        coordinator.get_stream_url = MagicMock(return_value="/stream")
+
+        media_source = EmbyMediaSource(hass)
+        media_source.register_session = MagicMock()  # type: ignore[method-assign]
+        item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/track/track-1", None)
+        await media_source.async_resolve_media(item)
+
+        params = coordinator.get_stream_url.call_args.args[2]
+        assert params["UserId"] == ""
+
+    @pytest.mark.asyncio
+    async def test_configured_user_resolve_uses_a_while_b_active(self, hass: HomeAssistant) -> None:
+        """AC: configured A resolves audio as A while B is the active session."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={},
+            users=[{"Id": USER_A, "Name": "A"}],
+        )
+        coordinator.get_stream_url = MagicMock(return_value="/stream")
+
+        media_source = EmbyMediaSource(hass)
+        media_source.register_session = MagicMock()  # type: ignore[method-assign]
+        item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/track/track-1", None)
+        await media_source.async_resolve_media(item)
+
+        params = coordinator.get_stream_url.call_args.args[2]
+        assert params["UserId"] == USER_A

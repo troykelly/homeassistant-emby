@@ -80,7 +80,9 @@ class TestBrowseMediaSource:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = MagicMock()
         mock_coordinator.data = {}
-        mock_coordinator.config_entry = MagicMock(data={})  # unscoped: no configured user
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -204,7 +206,7 @@ class TestResolveMedia:
             return_value="/api/embymedia/stream/s/audio/track-456?authSig=x"
         )
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {}  # unscoped: no configured user        mock_coordinator.config_entry.options = {}  # unscoped
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -611,7 +613,9 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.client = MagicMock()
         # Empty data means no sessions, no user ID
         mock_coordinator.data = {}
-        mock_coordinator.config_entry = MagicMock(data={})  # unscoped: no configured user
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -2281,7 +2285,9 @@ class TestMediaSourceMusicBrowsing:
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.data = {}  # No sessions
-        mock_coordinator.config_entry = MagicMock(data={})  # unscoped: no configured user
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.add_to_hass(hass)
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
@@ -2645,7 +2651,9 @@ class TestBrowseArtistAlbums:
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.data = {}  # No sessions, so no user_id
-        mock_coordinator.config_entry = MagicMock(data={})  # unscoped: no configured user
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         mock_coordinator.client = MagicMock()
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)

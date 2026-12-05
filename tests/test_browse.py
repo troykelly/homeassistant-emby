@@ -201,9 +201,12 @@ def mock_coordinator_for_browse(hass: HomeAssistant) -> MagicMock:
     coordinator.data = {}
     coordinator.get_session = MagicMock(return_value=None)
     coordinator.async_add_listener = MagicMock(return_value=MagicMock())
+    # Configured user for the entry (issue #340): browse uses this, not a session.
+    coordinator.config_entry = MagicMock(data={"user_id": "user-xyz-789"}, options={})
 
     # Mock the client
     client = MagicMock()
+    client.async_get_users = AsyncMock(return_value=[{"Id": "user-xyz-789", "Name": "Test"}])
     client.async_get_user_views = AsyncMock()
     client.async_get_items = AsyncMock()
     client.async_get_seasons = AsyncMock()
@@ -270,7 +273,6 @@ class TestBrowseMediaRoot:
         mock_coordinator_for_browse: MagicMock,
     ) -> None:
         """Test root browse when no session returns empty root."""
-        from homeassistant.components.media_player.errors import BrowseError
 
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
@@ -278,9 +280,14 @@ class TestBrowseMediaRoot:
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-xyz")
 
-        # When no session, we have no user_id, so browsing should raise BrowseError
-        with pytest.raises(BrowseError):
-            await player.async_browse_media()
+        # Issue #340: browse uses the configured user, not the session. With no
+        # active session the configured user is still browsed.
+        mock_coordinator_for_browse.client.async_get_user_views.return_value = []
+        result = await player.async_browse_media()
+        mock_coordinator_for_browse.client.async_get_user_views.assert_awaited_once_with(
+            "user-xyz-789"
+        )
+        assert result is not None
 
 
 class TestBrowseMediaLibrary:
@@ -1131,16 +1138,21 @@ class TestQueueMultipleItems:
         hass: HomeAssistant,
         mock_coordinator_for_browse: MagicMock,
     ) -> None:
-        """Test _resolve_play_media_ids when no session returns original ids."""
+        """Issue #340: with no active session, resolve uses the configured user."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         mock_coordinator_for_browse.get_session.return_value = None
+        mock_coordinator_for_browse.client.async_get_album_tracks = AsyncMock(
+            return_value=[{"Id": "track-1"}]
+        )
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = await player._resolve_play_media_ids("album", ["album-123"])
 
-        # Should return original ids unchanged
-        assert result == ["album-123"]
+        mock_coordinator_for_browse.client.async_get_album_tracks.assert_awaited_once_with(
+            "user-xyz-789", "album-123"
+        )
+        assert result == ["track-1"]
 
     @pytest.mark.asyncio
     async def test_resolve_play_media_ids_empty_ids(

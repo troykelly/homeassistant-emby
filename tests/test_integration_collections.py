@@ -48,9 +48,11 @@ def mock_coordinator(hass: HomeAssistant) -> MagicMock:
     coordinator.data = {}
     coordinator.get_session = MagicMock(return_value=None)
     coordinator.async_add_listener = MagicMock(return_value=MagicMock())
+    coordinator.config_entry = MagicMock(data={"user_id": "user-xyz-789"}, options={})
 
     # Mock client
     client = MagicMock()
+    client.async_get_users = AsyncMock(return_value=[{"Id": "user-xyz-789", "Name": "Test"}])
     coordinator.client = client
 
     return coordinator

@@ -40,7 +40,7 @@ from .models import MediaType as EmbyMediaType
 if TYPE_CHECKING:
     from .const import EmbyConfigEntry, EmbyLibraryItem, EmbyPerson
 
-from .const import EmbyBrowseItem
+from .const import EmbyBrowseItem, get_configured_user_id
 from .coordinator import EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -557,8 +557,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if self._similar_items_item_id == current_item_id:
             return
 
-        # Fetch similar items from API
-        user_id = session.user_id
+        # Fetch similar items from API (configured user only, issue #340)
+        user_id = get_configured_user_id(self.coordinator.config_entry)
         if user_id is None:
             self._similar_items_cache = None
             self._similar_items_item_id = None
@@ -803,11 +803,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             List of playable item IDs.
         """
-        session = self.session
-        if session is None or session.user_id is None:
+        user_id = get_configured_user_id(self.coordinator.config_entry)
+        if user_id is None:
             return ids
 
-        user_id = session.user_id
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
@@ -849,11 +848,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             SearchMedia with list of matching BrowseMedia results.
         """
-        session = self.session
-        if session is None or session.user_id is None:
+        user_id = get_configured_user_id(self.coordinator.config_entry)
+        if user_id is None:
             return SearchMedia(result=[])
 
-        user_id = session.user_id
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
@@ -883,6 +881,25 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         return SearchMedia(result=results)
 
+    async def _async_ensure_user_exists(self, user_id: str) -> None:
+        """Raise BrowseError if the configured user no longer exists (issue #340).
+
+        Args:
+            user_id: The configured Emby user ID.
+
+        Raises:
+            BrowseError: If the user is not on the server or cannot be verified.
+        """
+        try:
+            users = await self.coordinator.client.async_get_users()
+        except EmbyError as err:
+            raise BrowseError(f"Could not verify configured Emby user {user_id}: {err}") from err
+        if not any(str(user.get("Id", "")) == user_id for user in users):
+            raise BrowseError(
+                f"Configured Emby user {user_id} no longer exists. "
+                "Reconfigure the Emby integration to select an existing user."
+            )
+
     async def async_browse_media(
         self,
         media_content_type: MediaType | str | None = None,
@@ -900,11 +917,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Raises:
             BrowseError: If browsing fails (e.g., no session/user).
         """
-        session = self.session
-        if session is None or session.user_id is None:
-            raise BrowseError("No active session to browse media")
-
-        user_id = session.user_id
+        user_id = get_configured_user_id(self.coordinator.config_entry)
+        if user_id is None:
+            raise BrowseError(
+                "No Emby user is configured for this entry; select a user in the integration options"
+            )
+        await self._async_ensure_user_exists(user_id)
 
         # Root level - show libraries
         if media_content_id is None:

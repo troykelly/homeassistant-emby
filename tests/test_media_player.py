@@ -2039,6 +2039,9 @@ class TestEmbyMediaPlayerSearchMedia:
 
         mock_coordinator.get_session.return_value = None
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(search_query="anything")
@@ -2067,6 +2070,9 @@ class TestEmbyMediaPlayerSearchMedia:
 
         mock_coordinator.get_session.return_value = session
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(search_query="anything")
@@ -2463,6 +2469,9 @@ class TestSimilarItemsAttribute:
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client.async_get_similar_items = AsyncMock()
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
         await player.async_update_similar_items()
 

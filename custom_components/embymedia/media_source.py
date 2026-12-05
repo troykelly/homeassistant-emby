@@ -19,13 +19,13 @@ from homeassistant.components.media_source import (
 )
 
 from .const import (
-    CONF_USER_ID,
     DOMAIN,
     MIME_TYPES,
     DeviceProfile,
     EmbyBrowseItem,
     MediaSourceInfo,
     generate_play_session_id,
+    get_configured_user_id,
     get_ha_device_id,
 )
 from .exceptions import EmbyError
@@ -236,8 +236,8 @@ class EmbyMediaSource(MediaSource):
         Raises:
             Unresolvable: If the configured user no longer exists on the server.
         """
-        configured = str(coordinator.config_entry.data.get(CONF_USER_ID) or "")
-        if not configured:
+        configured = get_configured_user_id(coordinator.config_entry)
+        if configured is None:
             return None
 
         try:
