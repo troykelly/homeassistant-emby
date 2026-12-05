@@ -7,9 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-05
+
 ### Fixed
 - **Configured polling intervals and WebSocket option are honoured at setup** (#344). Setup passed literal default server and library intervals to their coordinators, so the chosen values were ignored. Setup now uses the effective entry settings (options override data, then defaults). Disabling WebSocket also no longer starts a connection or retry task; polling still updates sessions. Re-enabling it establishes one connection.
 - **Adaptive polling (documented behaviour, not overridden):** while the WebSocket is connected, the session coordinator polls every `WEBSOCKET_POLL_INTERVAL` (60 s) and the library coordinator every `WEBSOCKET_LIBRARY_SCAN_INTERVAL` (6 h), instead of the configured scan and library intervals. Real-time events drive refreshes in that state. On disconnect, both coordinators return to the configured intervals. The configured values are the polling fallback and apply whenever the WebSocket is off or disconnected.
+- **Playback and volume requests use the documented Emby shape** (#349). Play, queue and resume commands send their parameters as query parameters on `POST /Sessions/{id}/Playing`. Volume, mute and remote commands use the GeneralCommand envelope on `POST /Sessions/{id}/Command`. SetVolume and other GeneralCommand arguments are sent as strings. Not verified against a live server.
+- Setup tolerates server errors in discovery sections so it does not retry (#332). This shipped in 0.8.0; it is listed here for traceability.
 
 ## [0.8.0] - 2026-12-05
 
