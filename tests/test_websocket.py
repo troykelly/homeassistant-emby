@@ -1267,3 +1267,28 @@ class TestWebSocketSanitizedConnectError:
         assert "401" in message
         assert excinfo.value.__cause__ is None
         assert excinfo.value.__suppress_context__ is True
+
+
+class TestEmbyWebSocketNonObjectEnvelope:
+    """A valid JSON message that is not an object must not kill the receive loop."""
+
+    @pytest.mark.parametrize("text", ["[]", "null", '"UserDeleted"', "42"])
+    def test_non_object_envelope_is_logged_and_skipped(self, text: str) -> None:
+        """Non-object envelopes are ignored: no exception, no callback, socket keeps running."""
+        ws = EmbyWebSocket(
+            host="emby.local",
+            port=8096,
+            api_key="test-key",
+            ssl=False,
+            device_id="device-1",
+            session=MagicMock(),
+        )
+        callback = MagicMock()
+        ws.set_message_callback(callback)
+
+        mock_msg = MagicMock()
+        mock_msg.type = aiohttp.WSMsgType.TEXT
+        mock_msg.data = text
+
+        assert ws._process_message(mock_msg) is True
+        callback.assert_not_called()

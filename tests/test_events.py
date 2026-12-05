@@ -24,6 +24,7 @@ from custom_components.embymedia.const import (
 
 if TYPE_CHECKING:
     from custom_components.embymedia.const import EmbyConfigEntry
+    from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
 
 @pytest.fixture
@@ -879,3 +880,387 @@ class TestLibraryCoordinatorRefresh:
         await hass.async_block_till_done()
 
         assert len(events) == 1
+
+
+def _make_user_event_coordinator(
+    hass: HomeAssistant,
+    client: MagicMock,
+    config_entry: EmbyConfigEntry,
+) -> EmbyDataUpdateCoordinator:
+    """Build a coordinator wired to a runtime_data with per-user discovery coordinators."""
+    from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+    return EmbyDataUpdateCoordinator(
+        hass=hass,
+        client=client,
+        server_id="server-123",
+        server_name="Test Server",
+        config_entry=config_entry,
+    )
+
+
+class TestUserDataChangedDocumentedShape:
+    """UserDataChanged per https://dev.emby.media/doc/restapi/Web-Socket.html.
+
+    Documented Data = {UserId, UserDataList}; items do not carry UserId.
+    """
+
+    @pytest.mark.asyncio
+    async def test_envelope_user_id_applies_to_items_and_scopes_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Top-level UserId + two items without nested UserId: two events, only user A invalidated."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_a = MagicMock()
+        coord_b = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(
+            discovery_coordinators={"userA": coord_a, "userB": coord_b}
+        )
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {
+                "UserId": "userA",
+                "UserDataList": [
+                    {"ItemId": "item1", "IsFavorite": True},
+                    {"ItemId": "item2", "Played": True},
+                ],
+            },
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 2
+        assert [e.data["item_id"] for e in events] == ["item1", "item2"]
+        assert all(e.data["user_id"] == "userA" for e in events)
+        coord_a.invalidate_cache_for_user.assert_called_once_with("userA")
+        coord_b.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_envelope_user_id_skips_non_dict_items(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Non-object entries in UserDataList are skipped without raising."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": "userA", "UserDataList": ["junk", None, {"ItemId": "item1"}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 1
+        assert events[0].data["item_id"] == "item1"
+        assert events[0].data["user_id"] == "userA"
+
+    @pytest.mark.asyncio
+    async def test_envelope_without_item_user_id_skips_item_when_envelope_blank(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Blank or non-string envelope UserId and no nested UserId: no event, no invalidation."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={"": coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": "", "UserDataList": [{"ItemId": "item1"}]},
+        )
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": 42, "UserDataList": [{"ItemId": "item2"}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+
+class TestUserDataChangedLegacyShape:
+    """Legacy shape: UserId nested on each item, no envelope UserId. Must keep working."""
+
+    @pytest.mark.asyncio
+    async def test_nested_user_ids_still_fire_and_invalidate_each_user(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Nested UserId per item fires per-item events and invalidates each affected user."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_a = MagicMock()
+        coord_b = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(
+            discovery_coordinators={"userA": coord_a, "userB": coord_b}
+        )
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {
+                "UserDataList": [
+                    {"ItemId": "item1", "UserId": "userA"},
+                    {"ItemId": "item2", "UserId": "userB"},
+                ]
+            },
+        )
+        await hass.async_block_till_done()
+
+        assert [e.data["user_id"] for e in events] == ["userA", "userB"]
+        coord_a.invalidate_cache_for_user.assert_called_once_with("userA")
+        coord_b.invalidate_cache_for_user.assert_called_once_with("userB")
+
+    @pytest.mark.asyncio
+    async def test_nested_user_id_overrides_envelope_when_both_present(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """An item's own UserId is honoured when an envelope is also present (explicit beats inferred)."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_a = MagicMock()
+        coord_b = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(
+            discovery_coordinators={"userA": coord_a, "userB": coord_b}
+        )
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {
+                "UserId": "userA",
+                "UserDataList": [{"ItemId": "item1", "UserId": "userB"}],
+            },
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 1
+        assert events[0].data["user_id"] == "userB"
+        coord_b.invalidate_cache_for_user.assert_called_once_with("userB")
+        coord_a.invalidate_cache_for_user.assert_not_called()
+
+
+class TestUserDataChangedMalformed:
+    """Malformed UserDataChanged payloads are logged and ignored; they never raise."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            None,
+            [],
+            "not-a-dict",
+            42,
+            {"UserId": "userA"},
+            {"UserId": "userA", "UserDataList": "not-a-list"},
+            {"UserId": "userA", "UserDataList": None},
+            {"UserDataList": [{"ItemId": "item1"}]},
+        ],
+    )
+    async def test_malformed_payload_is_non_fatal(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        payload: object,
+    ) -> None:
+        """Malformed payloads fire no events and do not raise."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={"userA": coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message("UserDataChanged", payload)
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+
+class TestUserDeletedPayloadShapes:
+    """UserDeleted: documented Data is the user id string; legacy is {UserId}."""
+
+    @pytest.mark.asyncio
+    async def test_documented_string_payload_fires_deleted_event(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Documented UserDeleted Data = user id string produces a deleted event."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", "userA")
+        await hass.async_block_till_done()
+
+        assert len(events) == 1
+        assert events[0].data["user_id"] == "userA"
+        assert events[0].data["change_type"] == "deleted"
+        assert events[0].data["user_name"] is None
+
+    @pytest.mark.asyncio
+    async def test_legacy_dict_payload_still_fires_deleted_event(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Compatible legacy UserDeleted Data = {UserId} still produces a deleted event."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", {"UserId": "userA"})
+        await hass.async_block_till_done()
+
+        assert len(events) == 1
+        assert events[0].data["user_id"] == "userA"
+        assert events[0].data["change_type"] == "deleted"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("payload", ["", None, 123, ["userA"], {"UserId": ""}, {}])
+    async def test_malformed_deleted_payload_is_non_fatal(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        payload: object,
+    ) -> None:
+        """Malformed UserDeleted payloads fire no event and do not raise."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", payload)
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+
+
+BLANK_IDS = ["", "   ", "\t\n"]
+
+
+class TestBlankIdentifiersRejected:
+    """Empty or whitespace-only ids are treated as missing: no event, no invalidation."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_user_deleted_id_is_ignored(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """UserDeleted with a blank string id, or a blank legacy UserId, fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", blank)
+        coordinator._handle_websocket_message("UserDeleted", {"UserId": blank})
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_envelope_user_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank envelope UserId with items lacking their own UserId fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(
+            discovery_coordinators={blank: coord, "   ": coord}
+        )
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": blank, "UserDataList": [{"ItemId": "item1"}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_item_user_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank item UserId with no usable envelope id fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={blank: coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserDataList": [{"ItemId": "item1", "UserId": blank}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_item_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank ItemId fires no event and does not invalidate the user's cache."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={"userA": coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": "userA", "UserDataList": [{"ItemId": blank}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
