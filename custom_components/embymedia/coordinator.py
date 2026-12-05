@@ -854,6 +854,10 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             if self._health_check_task is not None:
                 self._health_check_task.cancel()
                 self._health_check_task = None
+            # Re-arm the poll timer (#326). Assigning update_interval does not
+            # schedule anything; without this the fallback poll never runs and
+            # entities keep the stale snapshot after the server returns.
+            self._schedule_refresh()
 
         # Notify library coordinator of WebSocket status change (#289)
         # When WebSocket is active, LibraryChanged events trigger immediate refreshes,
