@@ -400,8 +400,15 @@ remove_from_collection:
 
 run_scheduled_task:
   name: Run Scheduled Task
-  description: Trigger a scheduled task to run immediately on the Emby server.
+  description: Trigger a scheduled task to run immediately on an Emby server. Requires administrator privileges. Choose the Emby server explicitly; there is no implicit default.
   fields:
+    config_entry:
+      name: Emby server
+      description: The Emby server to act on. Required; there is no implicit single-server fallback.
+      required: true
+      selector:
+        config_entry:
+          integration: embymedia
     task_id:
       name: Task ID
       description: The ID of the scheduled task to run (get task IDs from the server coordinator's scheduled_tasks attribute).
@@ -412,11 +419,27 @@ run_scheduled_task:
 
 restart_server:
   name: Restart Server
-  description: Restart the Emby server. Requires administrator privileges.
+  description: Restart an Emby server. Requires administrator privileges. Choose the Emby server explicitly; there is no implicit default.
+  fields:
+    config_entry:
+      name: Emby server
+      description: The Emby server to restart. Required; there is no implicit single-server fallback.
+      required: true
+      selector:
+        config_entry:
+          integration: embymedia
 
 shutdown_server:
   name: Shutdown Server
-  description: Shutdown the Emby server. Requires administrator privileges.
+  description: Shut down an Emby server. Requires administrator privileges. Choose the Emby server explicitly; there is no implicit default.
+  fields:
+    config_entry:
+      name: Emby server
+      description: The Emby server to shut down. Required; there is no implicit single-server fallback.
+      required: true
+      selector:
+        config_entry:
+          integration: embymedia
 
 clear_queue:
   name: Clear Queue

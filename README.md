@@ -372,9 +372,9 @@ Standard `media_player.*` services work as expected: play, pause, stop, seek, vo
 
 | Service | What it does |
 |---------|--------------|
-| `embymedia.run_scheduled_task` | Run any scheduled task |
-| `embymedia.restart_server` | Restart Emby server ⚠️ |
-| `embymedia.shutdown_server` | Shutdown Emby server ⚠️ |
+| `embymedia.run_scheduled_task` | Run any scheduled task on an explicit Emby server (admin only; `config_entry` required) |
+| `embymedia.restart_server` | Restart an explicit Emby server ⚠️ (admin only; `config_entry` required) |
+| `embymedia.shutdown_server` | Shut down an explicit Emby server ⚠️ (admin only; `config_entry` required) |
 
 <p align="center">
   <strong><a href="docs/SERVICES.md">📖 Complete Services Reference →</a></strong>
