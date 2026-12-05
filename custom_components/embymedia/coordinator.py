@@ -143,6 +143,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Resilience tracking
         self._consecutive_failures: int = 0
         self._max_consecutive_failures: int = 5
+        # #375: one outage log per transition into outage, not one per poll.
+        self._outage_logged: bool = False
         # Debouncing for WebSocket-triggered refreshes
         # Monotonic seconds of the last debounced WebSocket refresh (Issue #365).
         self._last_websocket_refresh: float | None = None
@@ -336,13 +338,19 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         try:
             await self.client.async_ping()
+            self._outage_logged = False
             _LOGGER.debug("Health check passed for %s", self.server_name)
         except EmbyConnectionError as err:
-            _LOGGER.warning(
-                "Health check failed for %s: %s - re-enabling polling",
-                self.server_name,
-                err,
-            )
+            # #375: log the transition into outage once, not on every failed poll.
+            if not self._outage_logged:
+                self._outage_logged = True
+                _LOGGER.warning(
+                    "Health check failed for %s: %s - re-enabling polling",
+                    self.server_name,
+                    err,
+                )
+            else:
+                _LOGGER.debug("Health check still failing for %s: %s", self.server_name, err)
             self._on_websocket_error()
         except EmbyError as err:
             _LOGGER.warning(
