@@ -37,6 +37,7 @@ from .const import (
 from .exceptions import EmbyConnectionError, EmbyError
 from .image_proxy import async_sign_image_path
 from .models import EmbySession, parse_session
+from .stream_proxy import async_sign_stream_path
 from .websocket import EmbyWebSocket
 
 if TYPE_CHECKING:
@@ -645,6 +646,24 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if max_height is not None:
             params["maxHeight"] = str(max_height)
         return async_sign_image_path(self.hass, self.server_id, item_id, image_type, params)
+
+    def get_stream_url(
+        self,
+        kind: str,
+        item_id: str,
+        params: dict[str, str],
+    ) -> str:
+        """Return a HA-signed proxy path for an item stream (no server key).
+
+        Args:
+            kind: Stream kind ("video" or "audio").
+            item_id: The item ID.
+            params: Stream query parameters to forward (allowlisted).
+
+        Returns:
+            Signed relative path to the HA stream proxy.
+        """
+        return async_sign_stream_path(self.hass, self.server_id, kind, item_id, params)
 
     def get_session(self, device_id: str) -> EmbySession | None:
         """Get a specific session by device ID.

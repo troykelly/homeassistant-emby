@@ -230,7 +230,8 @@ class TestGetUniversalAudioUrl:
         assert "/Audio/audio-123/universal" in url
         assert "UserId=user-456" in url
         assert "DeviceId=device-789" in url
-        assert "api_key=test-api-key" in url
+        assert "api_key" not in url
+        assert "test-api-key" not in url
 
     def test_get_universal_audio_url_with_all_params(self, emby_client: EmbyClient) -> None:
         """Test generating universal audio URL with all parameters."""

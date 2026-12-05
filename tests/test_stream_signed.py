@@ -1,0 +1,589 @@
+"""Tests for HA-signed Emby stream URLs and the signed stream proxy (#342)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import timedelta
+from http import HTTPStatus
+from typing import TYPE_CHECKING
+from unittest.mock import AsyncMock, MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from aiohttp import web
+from homeassistant.components.http.auth import SIGN_QUERY_PARAM
+from homeassistant.helpers.http import request_handler_factory
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.embymedia.const import DOMAIN
+from custom_components.embymedia.stream_proxy import (
+    STREAM_SIGN_EXPIRY,
+    EmbyStreamProxyView,
+    async_setup_stream_proxy,
+    async_sign_stream_path,
+)
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+SERVER_ID = "server-123"
+SECRET_KEY = "super-secret-key"
+
+
+def _upstream(
+    status: int = HTTPStatus.OK,
+    headers: dict[str, str] | None = None,
+    chunks: list[bytes] | None = None,
+) -> MagicMock:
+    """Build a mock upstream aiohttp response."""
+    response = MagicMock()
+    response.status = status
+    response.headers = headers if headers is not None else {"Content-Type": "video/mp4"}
+    body = chunks if chunks is not None else [b"abc"]
+
+    async def iter_chunked(chunk_size: int) -> AsyncIterator[bytes]:
+        for chunk in body:
+            yield chunk
+
+    response.content = MagicMock()
+    response.content.iter_chunked = iter_chunked
+    return response
+
+
+def _session_returning(
+    response: MagicMock,
+) -> tuple[MagicMock, list[tuple[str, dict[str, object]]]]:
+    """Return a mock client session and a log of (url, kwargs) GET calls."""
+    calls: list[tuple[str, dict[str, object]]] = []
+    context = MagicMock()
+    context.__aenter__ = AsyncMock(return_value=response)
+    context.__aexit__ = AsyncMock(return_value=None)
+
+    def get(url: str, **kwargs: object) -> MagicMock:
+        calls.append((url, kwargs))
+        return context
+
+    session = MagicMock()
+    session.get = get
+    return session, calls
+
+
+def _request(query: dict[str, str] | None = None, range_header: str | None = None) -> MagicMock:
+    """Build a mock aiohttp request with the given query and Range header."""
+    request = MagicMock(spec=web.Request)
+    request.query = query or {}
+    request.headers = {"Range": range_header} if range_header is not None else {}
+    return request
+
+
+@pytest.fixture
+def coordinator() -> MagicMock:
+    """Return a mock coordinator bound to SERVER_ID."""
+    coord = MagicMock()
+    coord.server_id = SERVER_ID
+    coord.client = MagicMock()
+    coord.client.base_url = "http://emby.local:8096"
+    coord.client.api_key = SECRET_KEY
+    return coord
+
+
+@pytest.fixture
+def _seed_content_token(hass: HomeAssistant) -> None:
+    """Seed the HA content-user refresh token that async_setup_auth normally sets."""
+    hass.data["http.auth"] = "content-refresh-token-id"
+
+
+@pytest.fixture
+def entry(
+    hass: HomeAssistant, coordinator: MagicMock, _seed_content_token: None
+) -> MockConfigEntry:
+    """Return a loaded-like entry whose runtime_data points at coordinator."""
+    config_entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "emby.local", "port": 8096, "api_key": SECRET_KEY},
+        unique_id=SERVER_ID,
+    )
+    config_entry.add_to_hass(hass)
+    config_entry.runtime_data = MagicMock(session_coordinator=coordinator)
+    return config_entry
+
+
+class TestSignedStreamPath:
+    """The signed path handed to clients must never contain the server key."""
+
+    def test_signed_path_has_no_api_key(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        """A signed stream path must not leak api_key or the key value."""
+        path = async_sign_stream_path(
+            hass,
+            SERVER_ID,
+            "video",
+            "item-1",
+            {"Container": "mp4", "Static": "true"},
+        )
+        assert "api_key" not in path
+        assert SECRET_KEY not in path
+        assert SIGN_QUERY_PARAM in parse_qs(urlsplit(path).query)
+
+    def test_signed_path_is_item_and_kind_bound(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """The path identifies the server, stream kind and item it was signed for."""
+        path = async_sign_stream_path(hass, SERVER_ID, "audio", "track-9", {})
+        assert urlsplit(path).path == f"/api/embymedia/stream/{SERVER_ID}/audio/track-9"
+
+    def test_signed_path_expiry_is_24_hours(self) -> None:
+        """Signed stream URLs live for 24 hours (players seek over long sessions)."""
+        assert timedelta(hours=24) == STREAM_SIGN_EXPIRY
+
+    def test_signed_path_query_params_preserved(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """Stream parameters survive signing so the proxy can forward them."""
+        path = async_sign_stream_path(
+            hass,
+            SERVER_ID,
+            "video",
+            "item-1",
+            {"Container": "mkv", "Static": "false", "MaxWidth": "1920"},
+        )
+        query = parse_qs(urlsplit(path).query)
+        assert query["Container"] == ["mkv"]
+        assert query["Static"] == ["false"]
+        assert query["MaxWidth"] == ["1920"]
+
+    def test_signed_path_drops_unknown_query_params(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """Only allowlisted stream parameters are kept in the signed path."""
+        path = async_sign_stream_path(
+            hass,
+            SERVER_ID,
+            "video",
+            "item-1",
+            {"Container": "mp4", "api_key": SECRET_KEY, "evil": "1"},
+        )
+        query = parse_qs(urlsplit(path).query)
+        assert "api_key" not in query
+        assert "evil" not in query
+        assert SECRET_KEY not in path
+
+
+class TestProxyRejectsUnsigned:
+    """Unsigned requests to the stream proxy must be rejected."""
+
+    def test_view_requires_auth(self) -> None:
+        """The view requires HA auth, which accepts a valid signature only."""
+        assert EmbyStreamProxyView.requires_auth is True
+
+    async def test_unsigned_request_rejected_by_ha_http(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """HA's http stack returns 401 to an unsigned stream request."""
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        handler = request_handler_factory(hass, view, view.get)
+        request = MagicMock(spec=web.Request)
+        request.get = MagicMock(return_value=False)
+        request.path = f"/api/embymedia/stream/{SERVER_ID}/video/item-1"
+        request.query = {}
+        with pytest.raises(web.HTTPUnauthorized):
+            await handler(request)
+
+    async def test_wrong_item_signature_rejected_by_ha_http(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A signature for item-1 does not authorise item-2 (path-bound)."""
+        from custom_components.embymedia.stream_proxy import async_sign_stream_path as sign
+
+        signed = sign(hass, SERVER_ID, "video", "item-1", {})
+        signed_query = parse_qs(urlsplit(signed).query)
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        handler = request_handler_factory(hass, view, view.get)
+        request = MagicMock(spec=web.Request)
+        request.get = MagicMock(return_value=False)
+        request.path = f"/api/embymedia/stream/{SERVER_ID}/video/item-2"
+        request.query = {SIGN_QUERY_PARAM: signed_query[SIGN_QUERY_PARAM][0]}
+        with pytest.raises(web.HTTPUnauthorized):
+            await handler(request)
+
+
+class TestProxyValidation:
+    """Path parameters must be allowlisted before any upstream call."""
+
+    @pytest.mark.parametrize(
+        "item_id",
+        ["item?x=1", "a/b", "a&b", "a#b", "..", "a..b", "", "a b"],
+    )
+    async def test_bad_item_id_rejected(
+        self, hass: HomeAssistant, entry: MockConfigEntry, item_id: str
+    ) -> None:
+        """Item ids outside the allowlist get 400 and no upstream fetch."""
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession"
+        ) as session_factory:
+            response = await view.get(_request(), SERVER_ID, "video", item_id)
+        assert response.status == HTTPStatus.BAD_REQUEST
+        session_factory.assert_not_called()
+
+    @pytest.mark.parametrize("kind", ["hls", "../video", "video?x=1", "", "VIDEO/x"])
+    async def test_unknown_kind_rejected(
+        self, hass: HomeAssistant, entry: MockConfigEntry, kind: str
+    ) -> None:
+        """Only the known stream kinds are accepted."""
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession"
+        ) as session_factory:
+            response = await view.get(_request(), SERVER_ID, kind, "item-1")
+        assert response.status == HTTPStatus.BAD_REQUEST
+        session_factory.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "query",
+        [
+            {"Container": "mp4?x=1"},
+            {"Container": "mp4&api_key=x"},
+            {"Container": "../mp4"},
+            {"Static": "tr#ue"},
+            {"MaxWidth": "1920 "},
+        ],
+    )
+    async def test_bad_stream_param_rejected(
+        self, hass: HomeAssistant, entry: MockConfigEntry, query: dict[str, str]
+    ) -> None:
+        """Stream parameter values with unexpected characters get 400."""
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession"
+        ) as session_factory:
+            response = await view.get(_request(query), SERVER_ID, "video", "item-1")
+        assert response.status == HTTPStatus.BAD_REQUEST
+        session_factory.assert_not_called()
+
+    async def test_unknown_query_param_not_forwarded(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """Client-supplied keys outside the allowlist never reach the upstream URL."""
+        session, calls = _session_returning(_upstream())
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(
+                _request({"api_key": "attacker", "Container": "mp4"}), SERVER_ID, "video", "item-1"
+            )
+        url, _ = calls[0]
+        assert "attacker" not in url
+        assert "api_key" not in url
+        assert "Container=mp4" in url
+
+
+class TestProxyUpstream:
+    """The server key goes in a header, never a URL; redirects are not relayed."""
+
+    async def test_upstream_uses_token_header_not_query_key(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """The upstream URL carries no api_key; the key is in X-Emby-Token only."""
+        session, calls = _session_returning(_upstream())
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(
+                _request({"Container": "mp4", "Static": "true"}), SERVER_ID, "video", "item-1"
+            )
+
+        url, kwargs = calls[0]
+        assert "api_key" not in url
+        assert SECRET_KEY not in url
+        assert url == ("http://emby.local:8096/Videos/item-1/stream?Container=mp4&Static=true")
+        headers = kwargs["headers"]
+        assert isinstance(headers, dict)
+        assert headers["X-Emby-Token"] == SECRET_KEY
+
+    async def test_audio_kind_maps_to_audio_upstream(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """The audio kind maps to Emby's /Audio/{id}/universal endpoint."""
+        session, calls = _session_returning(_upstream(headers={"Content-Type": "audio/mpeg"}))
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(_request(), SERVER_ID, "audio", "track-1")
+        url, _ = calls[0]
+        assert url == "http://emby.local:8096/Audio/track-1/universal"
+
+    async def test_range_request_forwarded_and_206_returned(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A client Range header is forwarded upstream and the 206 is relayed."""
+        upstream = _upstream(
+            status=HTTPStatus.PARTIAL_CONTENT,
+            headers={
+                "Content-Type": "video/mp4",
+                "Content-Range": "bytes 100-199/1000",
+                "Content-Length": "100",
+                "Accept-Ranges": "bytes",
+            },
+            chunks=[b"x" * 100],
+        )
+        session, calls = _session_returning(upstream)
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        written: list[bytes] = []
+
+        async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
+            written.append(data)
+
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", capture_write),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            result = await view.get(
+                _request(range_header="bytes=100-199"), SERVER_ID, "video", "item-1"
+            )
+
+        _, kwargs = calls[0]
+        headers = kwargs["headers"]
+        assert isinstance(headers, dict)
+        assert headers["Range"] == "bytes=100-199"
+        assert headers["X-Emby-Token"] == SECRET_KEY
+        assert result.status == HTTPStatus.PARTIAL_CONTENT
+        assert result.headers["Content-Range"] == "bytes 100-199/1000"
+        assert result.headers["Accept-Ranges"] == "bytes"
+        assert b"".join(written) == b"x" * 100
+
+    async def test_body_is_streamed_in_chunks(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """The body is written chunk by chunk, not buffered in one read."""
+        upstream = _upstream(chunks=[b"aa", b"bb", b"cc"])
+        session, _ = _session_returning(upstream)
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        written: list[bytes] = []
+
+        async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
+            written.append(data)
+
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", capture_write),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(_request(), SERVER_ID, "video", "item-1")
+        assert written == [b"aa", b"bb", b"cc"]
+
+    async def test_upstream_redirect_not_relayed(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A 3xx from Emby is never forwarded; the client gets a fixed 502."""
+        upstream = _upstream(
+            status=HTTPStatus.FOUND,
+            headers={"Location": "http://evil.example/steal"},
+        )
+        session, calls = _session_returning(upstream)
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession",
+            return_value=session,
+        ):
+            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+
+        assert "Location" not in result.headers
+        assert result.status == HTTPStatus.BAD_GATEWAY
+        _, kwargs = calls[0]
+        assert kwargs["allow_redirects"] is False
+
+    async def test_upstream_error_status_passed_without_body(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A non-redirect upstream error is reported without relaying a body."""
+        session, _ = _session_returning(_upstream(status=HTTPStatus.NOT_FOUND))
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession",
+            return_value=session,
+        ):
+            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+        assert result.status == HTTPStatus.NOT_FOUND
+
+    async def test_unknown_server_returns_404(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A server id with no loaded coordinator returns 404."""
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        result = await view.get(_request(), "no-such-server", "video", "item-1")
+        assert result.status == HTTPStatus.NOT_FOUND
+
+    async def test_network_error_returns_502(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A client error talking to Emby returns 502."""
+        import aiohttp
+
+        session = MagicMock()
+        session.get = MagicMock(side_effect=aiohttp.ClientError("boom"))
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession",
+            return_value=session,
+        ):
+            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+        assert result.status == HTTPStatus.BAD_GATEWAY
+
+    async def test_timeout_returns_504(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        """A timeout talking to Emby returns 504."""
+        session = MagicMock()
+        session.get = MagicMock(side_effect=TimeoutError())
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession",
+            return_value=session,
+        ):
+            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+        assert result.status == HTTPStatus.GATEWAY_TIMEOUT
+
+    async def test_os_error_returns_502(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
+        """An OS-level error talking to Emby returns 502."""
+        session = MagicMock()
+        session.get = MagicMock(side_effect=OSError("socket"))
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession",
+            return_value=session,
+        ):
+            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+        assert result.status == HTTPStatus.BAD_GATEWAY
+
+
+class TestSetupRegistersStreamProxy:
+    """Setup registers the signed-capable stream view."""
+
+    async def test_setup_registers_view(self, hass: HomeAssistant) -> None:
+        """async_setup_stream_proxy registers EmbyStreamProxyView."""
+        hass.http = MagicMock()
+        await async_setup_stream_proxy(hass)
+        hass.http.register_view.assert_called_once()
+
+
+class TestCoordinatorStreamUrls:
+    """Coordinator hands out signed stream paths, never Emby URLs with a key."""
+
+    async def test_video_stream_url_is_signed_proxy_path(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """coordinator.get_stream_url('video') returns a signed proxy path."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coord = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coord.hass = hass
+        coord.server_id = SERVER_ID
+        url = EmbyDataUpdateCoordinator.get_stream_url(
+            coord, "video", "item-1", {"MaxWidth": "1280"}
+        )
+        assert "api_key" not in url
+        assert SECRET_KEY not in url
+        assert urlsplit(url).path == f"/api/embymedia/stream/{SERVER_ID}/video/item-1"
+        assert parse_qs(urlsplit(url).query)["MaxWidth"] == ["1280"]
+        assert SIGN_QUERY_PARAM in parse_qs(urlsplit(url).query)
+
+    async def test_audio_stream_url_is_signed_proxy_path(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """coordinator.get_stream_url('audio') signs the audio kind."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coord = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coord.hass = hass
+        coord.server_id = SERVER_ID
+        url = EmbyDataUpdateCoordinator.get_stream_url(coord, "audio", "track-1", {})
+        assert urlsplit(url).path == f"/api/embymedia/stream/{SERVER_ID}/audio/track-1"
+        assert "api_key" not in url
+
+
+class TestStreamParamValidation:
+    """Stream parameter values are validated before signing or forwarding."""
+
+    def test_validate_accepts_comma_list_container(self) -> None:
+        """Comma-separated container lists are a legitimate value."""
+        from custom_components.embymedia.stream_proxy import validate_stream_params
+
+        assert validate_stream_params({"Container": "mp3,aac,m4a"}) is True
+
+    @pytest.mark.parametrize("value", ["..", "a..b", "a/b", "a?b", "a&b", "a#b", "a b", ""])
+    def test_validate_rejects_unsafe_values(self, value: str) -> None:
+        """Values containing URL-structural or traversal characters are rejected."""
+        from custom_components.embymedia.stream_proxy import validate_stream_params
+
+        assert validate_stream_params({"Container": value}) is False
+
+    def test_validate_rejects_long_value(self) -> None:
+        """Values over the length bound are rejected."""
+        from custom_components.embymedia.stream_proxy import validate_stream_params
+
+        assert validate_stream_params({"Container": "a" * 257}) is False
+
+    def test_validate_ignores_unknown_keys_safely(self) -> None:
+        """Unknown keys are not forwarded, so their values are not validated."""
+        from custom_components.embymedia.stream_proxy import validate_stream_params
+
+        assert validate_stream_params({"api_key": "anything/goes"}) is True
+
+
+class TestFindCoordinatorFallback:
+    """_find_coordinator falls back to the config entry unique_id."""
+
+    async def test_resolves_by_unique_id_when_server_id_differs(
+        self, hass: HomeAssistant, entry: MockConfigEntry, coordinator: MagicMock
+    ) -> None:
+        """An entry whose unique_id matches the server id is found even when
+        the coordinator's server_id attribute differs."""
+        coordinator.server_id = "something-else"
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        found = view._find_coordinator(hass, SERVER_ID)
+        assert found is coordinator
