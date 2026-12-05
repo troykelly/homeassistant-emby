@@ -428,6 +428,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
     unload_ok: bool = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
+        # Issue #347: stop and release only this entry's transcode sessions.
+        await _async_cleanup_entry_transcode_sessions(hass, entry)
+
         # Unload services if this is the last config entry
         loaded_entries = [
             e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id
@@ -437,6 +440,43 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
         _LOGGER.info("Unloaded Emby integration for entry %s", entry.entry_id)
 
     return unload_ok
+
+
+_MEDIA_SOURCE_DATA_KEY: Final = "media_source"
+
+
+async def _async_cleanup_entry_transcode_sessions(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+) -> None:
+    """Stop and release one entry's transcode sessions (issue #347).
+
+    The media source is created lazily by Home Assistant. If it was never
+    created, no audio was resolved and there is nothing to clean up.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: Config entry being unloaded.
+    """
+    from .media_source import EmbyMediaSource
+
+    # Local key: avoids a private HA import that is removed in HA 2026.12.
+    # The value is HA's media_source domain key in hass.data.
+    source = hass.data.get(_MEDIA_SOURCE_DATA_KEY, {}).get(DOMAIN)
+    if not isinstance(source, EmbyMediaSource):
+        return
+    try:
+        await source.async_cleanup_entry_sessions(
+            entry.entry_id,
+            entry.runtime_data.session_coordinator,
+        )
+    except EmbyError:
+        # Cleanup is best effort: a stop failure must never leave the entry half-unloaded.
+        _LOGGER.warning(
+            "Transcode session cleanup failed for entry %s",
+            entry.entry_id,
+            exc_info=True,
+        )
 
 
 async def async_options_updated(hass: HomeAssistant, entry: EmbyConfigEntry) -> None:

@@ -7,6 +7,9 @@ to be played on any Home Assistant media player, not just Emby clients.
 from __future__ import annotations
 
 import logging
+from collections import OrderedDict
+from dataclasses import dataclass
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from homeassistant.components.media_player import MediaClass
@@ -37,6 +40,20 @@ if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Issue #347: bound the transcode session registry. A session is only tracked
+# until it expires (monotonic clock) or the per-entry cap evicts the oldest.
+# Expired sessions are not stopped on cleanup; the server reaps them itself.
+SESSION_TTL_SECONDS: float = 3600.0
+MAX_TRACKED_SESSIONS_PER_ENTRY: int = 50
+
+
+@dataclass(frozen=True)
+class _SessionRecord:
+    """A tracked transcode session owned by one config entry."""
+
+    device_id: str
+    registered_at: float
 
 
 async def async_get_media_source(hass: HomeAssistant) -> EmbyMediaSource:
@@ -113,72 +130,107 @@ class EmbyMediaSource(MediaSource):
         """
         super().__init__(DOMAIN)
         self.hass = hass
-        # Track active transcoding sessions: play_session_id -> device_id
-        self._active_sessions: dict[str, str] = {}
+        # Issue #347: tracked transcode sessions, keyed by owning config entry
+        # id -> (play_session_id -> record). Insertion order gives eviction order.
+        self._active_sessions: dict[str, OrderedDict[str, _SessionRecord]] = {}
 
-    def register_session(self, play_session_id: str, device_id: str) -> None:
-        """Register an active transcoding session.
+    def _entry_sessions(self, entry_id: str, now: float) -> OrderedDict[str, _SessionRecord]:
+        """Return the entry's session map, pruning expired records first.
 
         Args:
+            entry_id: The owning config entry id.
+            now: The monotonic reading for this operation.
+
+        Returns:
+            The entry's live session map (may be empty).
+        """
+        sessions = self._active_sessions.get(entry_id)
+        if sessions is None:
+            return OrderedDict()
+        for play_session_id, record in list(sessions.items()):
+            if now - record.registered_at >= SESSION_TTL_SECONDS:
+                del sessions[play_session_id]
+                _LOGGER.debug("Expired transcoding session %s", play_session_id)
+        if not sessions:
+            del self._active_sessions[entry_id]
+            return OrderedDict()
+        return sessions
+
+    def register_session(self, entry_id: str, play_session_id: str, device_id: str) -> None:
+        """Register an active transcoding session for one config entry.
+
+        Args:
+            entry_id: The owning config entry id.
             play_session_id: The play session ID from Emby.
             device_id: The device ID associated with the session.
         """
-        self._active_sessions[play_session_id] = device_id
+        now = monotonic()
+        sessions = self._entry_sessions(entry_id, now)
+        sessions[play_session_id] = _SessionRecord(
+            device_id=device_id,
+            registered_at=now,
+        )
+        sessions.move_to_end(play_session_id)
+        while len(sessions) > MAX_TRACKED_SESSIONS_PER_ENTRY:
+            evicted, _ = sessions.popitem(last=False)
+            _LOGGER.debug("Evicted transcoding session %s over cap", evicted)
+        self._active_sessions[entry_id] = sessions
         _LOGGER.debug(
             "Registered transcoding session %s for device %s",
             play_session_id,
             device_id,
         )
 
-    def unregister_session(self, play_session_id: str) -> None:
-        """Unregister a transcoding session.
+    def get_active_sessions(self, entry_id: str) -> dict[str, str]:
+        """Get a copy of one entry's live transcoding sessions.
 
         Args:
-            play_session_id: The play session ID to remove.
-        """
-        if play_session_id in self._active_sessions:
-            del self._active_sessions[play_session_id]
-            _LOGGER.debug("Unregistered transcoding session %s", play_session_id)
-
-    def get_active_sessions(self) -> dict[str, str]:
-        """Get a copy of active transcoding sessions.
+            entry_id: The owning config entry id.
 
         Returns:
             Dictionary mapping play_session_id to device_id.
         """
-        return dict(self._active_sessions)
+        return {
+            play_session_id: record.device_id
+            for play_session_id, record in self._entry_sessions(entry_id, monotonic()).items()
+        }
 
-    async def async_cleanup_sessions(
+    async def async_cleanup_entry_sessions(
         self,
+        entry_id: str,
         coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
-        """Clean up all active transcoding sessions.
+        """Stop and release every live session owned by one config entry.
 
-        Called when the integration is unloaded to stop any active
-        transcoding sessions on the server.
+        Called on that entry's unload. Only this entry's records are touched,
+        and stops go through the entry's own coordinator client. A failed stop
+        is logged and the record is still released.
 
         Args:
-            coordinator: The coordinator with the client to use.
+            entry_id: The config entry being unloaded.
+            coordinator: The unloading entry's coordinator (its client).
         """
-        if not self._active_sessions:
+        sessions = self._entry_sessions(entry_id, monotonic())
+        if not sessions:
+            self._active_sessions.pop(entry_id, None)
             return
 
         _LOGGER.debug(
-            "Cleaning up %d active transcoding sessions",
-            len(self._active_sessions),
+            "Cleaning up %d transcoding sessions for entry %s",
+            len(sessions),
+            entry_id,
         )
 
-        # Stop each transcoding session
-        for play_session_id, device_id in list(self._active_sessions.items()):
+        for play_session_id, record in list(sessions.items()):
             try:
                 await coordinator.client.async_stop_transcoding(
-                    device_id=device_id,
+                    device_id=record.device_id,
                     play_session_id=play_session_id,
                 )
                 _LOGGER.debug(
                     "Stopped transcoding session %s for device %s",
                     play_session_id,
-                    device_id,
+                    record.device_id,
                 )
             except Exception:
                 _LOGGER.warning(
@@ -187,8 +239,7 @@ class EmbyMediaSource(MediaSource):
                     exc_info=True,
                 )
 
-        # Clear all sessions
-        self._active_sessions.clear()
+        self._active_sessions.pop(entry_id, None)
 
     def _get_coordinators(self) -> dict[str, EmbyDataUpdateCoordinator]:
         """Get all configured Emby coordinators.
@@ -2173,8 +2224,8 @@ class EmbyMediaSource(MediaSource):
             url = coordinator.get_stream_url("audio", item_id, params)
             mime_type = "audio/mpeg"
 
-            # Register session for cleanup tracking
-            self.register_session(play_session_id, device_id)
+            # Register session for cleanup tracking, owned by this entry (#347)
+            self.register_session(coordinator.config_entry.entry_id, play_session_id, device_id)
         else:
             # Issue #401: scope video to the configured user, never a session user.
             video_params = {"Container": "mp4", "Static": "true"}
