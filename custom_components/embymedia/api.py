@@ -556,12 +556,14 @@ class EmbyClient:
         self,
         endpoint: str,
         data: dict[str, object] | None = None,
+        params: dict[str, str] | None = None,
     ) -> None:
         """Make a POST request to the Emby API.
 
         Args:
             endpoint: API endpoint path.
             data: Optional JSON body.
+            params: Optional query string parameters.
 
         Raises:
             EmbyConnectionError: Connection failed.
@@ -572,8 +574,9 @@ class EmbyClient:
         ssl_context = self._get_ssl_context()
 
         _LOGGER.debug(
-            "Emby API POST request: %s (data=%s)",
+            "Emby API POST request: %s (params=%s, data=%s)",
             endpoint,
+            params,
             data,
         )
 
@@ -585,6 +588,7 @@ class EmbyClient:
             async with session.post(
                 url,
                 headers=headers,
+                params=params,
                 json=data,
                 ssl=ssl_context,
             ) as response:
@@ -870,8 +874,14 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
-        endpoint = f"/Sessions/{session_id}/Command/{command}"
-        await self._request_post(endpoint, data=args)
+        # Documented placement: POST /Sessions/{Id}/Command with a GeneralCommand
+        # envelope ({Name, Arguments}); the command name is never in the path.
+        # See the postSessionsByIdCommand spec.
+        endpoint = f"/Sessions/{session_id}/Command"
+        body: dict[str, object] = {"Name": command}
+        if args:
+            body["Arguments"] = args
+        await self._request_post(endpoint, data=body)
 
     async def async_send_general_command(
         self,
@@ -1967,13 +1977,15 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
+        # Emby declares these as query parameters on POST /Sessions/{Id}/Playing
+        # (not a JSON body). See the postSessionsByIdPlaying spec.
         endpoint = f"/Sessions/{session_id}/Playing"
-        data: dict[str, object] = {
+        params: dict[str, str] = {
             "ItemIds": ",".join(item_ids),
-            "StartPositionTicks": start_position_ticks,
+            "StartPositionTicks": str(start_position_ticks),
             "PlayCommand": play_command,
         }
-        await self._request_post(endpoint, data=data)
+        await self._request_post(endpoint, params=params)
 
     def get_video_stream_url(
         self,

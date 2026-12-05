@@ -517,7 +517,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         await self.coordinator.client.async_send_command(
             session.session_id,
             "SetVolume",
-            {"Volume": volume_percent},
+            # GeneralCommand.Arguments is Dictionary<string,string> (SDK).
+            {"Volume": str(volume_percent)},
         )
 
     async def async_mute_volume(self, mute: bool) -> None:
