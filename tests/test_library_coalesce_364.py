@@ -174,6 +174,21 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
+async def _wait_for_count(events: list[object], expected: int) -> None:
+    """Yield to the loop until ``events`` reaches ``expected`` or the bound is hit.
+
+    A fixed number of ticks is timing-sensitive under full-suite load: bus
+    delivery can still be pending when a fixed settle ends. This waits for the
+    expected count with a bounded number of loop ticks and never hangs. It does
+    not assert: a dropped event leaves the count short, and the caller's exact
+    assertion then fails with the actual count.
+    """
+    for _ in range(1000):
+        if len(events) >= expected:
+            return
+        await asyncio.sleep(0)
+
+
 class TestBurstReplayCoalesces:
     """Acceptance 1: 1000-frame burst -> one pending wakeup, O(users) work per flush."""
 
@@ -243,7 +258,7 @@ class TestExternalEventsNotCoalesced:
 
         for index in range(50):
             coordinator._handle_websocket_message("LibraryChanged", _library_frame(index))
-        await _settle()
+        await _wait_for_count(events, 50)
 
         assert len(events) == 50
 
