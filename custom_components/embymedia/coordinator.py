@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -594,6 +595,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # This ensures events fire on both polling and WebSocket paths
         self._fire_session_change_events(sessions)
 
+        # Issue #363: keep the published mapping when nothing exposed changed so
+        # HA's own data comparison suppresses listener callbacks.
+        previous = self.data
+        if previous is not None and not self._has_publishable_change(previous, sessions):
+            return previous
+
         return sessions
 
     async def _attempt_recovery(self) -> None:
@@ -911,8 +918,40 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Fire events for session and playback changes using shared logic
         self._fire_session_change_events(sessions)
 
+        # Issue #363: identical healthy frames must not fan out to listeners.
+        if not self._has_publishable_change(self.data, sessions):
+            return
+
         # Update coordinator data and notify listeners
         self.async_set_updated_data(sessions)
+
+    def _has_publishable_change(
+        self,
+        previous: dict[str, EmbySession] | None,
+        sessions: dict[str, EmbySession],
+    ) -> bool:
+        """Return True when new sessions differ from the last published state.
+
+        A publication is required for: no previous data (first snapshot), a
+        coordinator recovering from a failed update (offline-to-healthy), a
+        changed device set, or any change to a session field. ``last_activity``
+        is excluded because no entity exposes it and it changes on every frame.
+
+        Args:
+            previous: Last published sessions, or None before the first snapshot.
+            sessions: Newly parsed sessions keyed by device_id.
+
+        Returns:
+            True if listeners must be notified.
+        """
+        if previous is None or not self.last_update_success:
+            return True
+        if previous.keys() != sessions.keys():
+            return True
+        return any(
+            replace(previous[device_id], last_activity=None) != replace(session, last_activity=None)
+            for device_id, session in sessions.items()
+        )
 
     def _fire_session_change_events(
         self,
