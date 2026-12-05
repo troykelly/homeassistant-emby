@@ -40,9 +40,13 @@ _LOGGER = logging.getLogger(__name__)
 # Chunk size for streaming media bodies (64KB)
 STREAM_CHUNK_SIZE = 65536
 
-# Timeout for stream requests (seconds). Media responses can be large, so the
-# total budget is generous; the connection is released as soon as the body ends.
-STREAM_FETCH_TIMEOUT = 60
+# Idle timeouts for stream requests (seconds). aiohttp's ``total`` covers the
+# whole body, so it would truncate any long film or episode mid-playback. Only
+# idle-based limits are used: a connect that stalls, or a read that produces no
+# bytes for this long, releases the connection, while a progressing stream
+# is never cut off.
+STREAM_CONNECT_TIMEOUT = 10
+STREAM_READ_IDLE_TIMEOUT = 30
 
 # Lifetime of a signed stream URL handed to clients.
 STREAM_SIGN_EXPIRY: Final = timedelta(hours=24)
@@ -209,7 +213,11 @@ class EmbyStreamProxyView(HomeAssistantView):
             headers["Range"] = range_header
 
         session = async_get_clientsession(hass)
-        timeout = aiohttp.ClientTimeout(total=STREAM_FETCH_TIMEOUT)
+        timeout = aiohttp.ClientTimeout(
+            total=None,
+            sock_connect=STREAM_CONNECT_TIMEOUT,
+            sock_read=STREAM_READ_IDLE_TIMEOUT,
+        )
         try:
             async with session.get(
                 emby_url,

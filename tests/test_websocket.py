@@ -1190,3 +1190,38 @@ class TestWebSocketFullLifecycle:
         assert handled_messages[3] == ("ServerRestarting", None)
 
         await ws.async_disconnect()
+
+
+class TestWebSocketLogRedaction:
+    """The connect debug log must not expose the API key in any encoding (#342)."""
+
+    async def test_connect_log_redacts_raw_and_encoded_key(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A key with reserved characters appears neither raw nor percent-encoded."""
+        import logging
+        from urllib.parse import quote
+
+        key = "k&ey/+=?#x"
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=aiohttp.ClientError("refused"))
+        ws = EmbyWebSocket(
+            host="emby.local",
+            port=8096,
+            api_key=key,
+            ssl=False,
+            device_id="dev-1",
+            session=session,
+        )
+
+        with (
+            caplog.at_level(logging.DEBUG, logger="custom_components.embymedia.websocket"),
+            pytest.raises(aiohttp.ClientError),
+        ):
+            await ws.async_connect()
+
+        logged = "\n".join(r.getMessage() for r in caplog.records)
+        assert "Connecting to WebSocket" in logged
+        assert key not in logged
+        assert quote(key, safe="") not in logged
+        assert "api_key" not in logged

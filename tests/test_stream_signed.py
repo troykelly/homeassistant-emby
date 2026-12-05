@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
 
+import aiohttp
 import pytest
 from aiohttp import web
 from homeassistant.components.http.auth import SIGN_QUERY_PARAM
@@ -587,3 +588,62 @@ class TestFindCoordinatorFallback:
         view.hass = hass
         found = view._find_coordinator(hass, SERVER_ID)
         assert found is coordinator
+
+
+class TestStreamTimeouts:
+    """Timeouts are idle-based so long media is not cut off mid-playback (B1)."""
+
+    async def test_timeout_has_no_total_budget(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """No total request budget: aiohttp total covers the whole body and
+        would truncate any stream longer than the budget."""
+        session, calls = _session_returning(_upstream())
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(_request(), SERVER_ID, "video", "item-1")
+
+        _, kwargs = calls[0]
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, aiohttp.ClientTimeout)
+        assert timeout.total is None
+        assert timeout.sock_connect is not None
+        assert timeout.sock_read is not None
+
+    async def test_long_stream_delivers_full_body(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A body that takes longer than the old 60s total budget is delivered
+        in full: the proxy streams chunk by chunk while progress continues."""
+        chunk = b"v" * 1024
+        # 200 chunks of progressing data; a 60s total budget would cut this off.
+        upstream = _upstream(chunks=[chunk] * 200)
+        session, _ = _session_returning(upstream)
+        view = EmbyStreamProxyView()
+        view.hass = hass
+        written: list[bytes] = []
+
+        async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
+            written.append(data)
+
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", capture_write),
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            await view.get(_request(), SERVER_ID, "video", "item-1")
+
+        assert b"".join(written) == chunk * 200

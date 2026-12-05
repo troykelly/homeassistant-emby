@@ -106,7 +106,14 @@ class EmbyWebSocket:
             aiohttp.ClientError: If connection fails.
         """
         url = self._build_connection_url()
-        _LOGGER.debug("Connecting to WebSocket: %s", url.replace(self.api_key, "***"))
+        # Log the endpoint without the query string: the key never reaches the log,
+        # raw or percent-encoded.
+        _LOGGER.debug(
+            "Connecting to WebSocket: %s://%s:%s/embywebsocket",
+            "wss" if self.ssl else "ws",
+            self.host,
+            self.port,
+        )
 
         try:
             self._ws = await self._session.ws_connect(
