@@ -98,7 +98,10 @@ class TestRunScheduledTaskService:
                 await hass.services.async_call(
                     DOMAIN,
                     "run_scheduled_task",
-                    {"task_id": "6330ee8fb4a957f33981f89aa78b030f"},
+                    {
+                        "task_id": "6330ee8fb4a957f33981f89aa78b030f",
+                        "config_entry": mock_config_entry.entry_id,
+                    },
                     blocking=True,
                 )
 
@@ -149,7 +152,10 @@ class TestRunScheduledTaskService:
                     await hass.services.async_call(
                         DOMAIN,
                         "run_scheduled_task",
-                        {"task_id": "non-existent-task"},
+                        {
+                            "task_id": "non-existent-task",
+                            "config_entry": mock_config_entry.entry_id,
+                        },
                         blocking=True,
                     )
 
@@ -194,7 +200,10 @@ class TestRunScheduledTaskService:
                     await hass.services.async_call(
                         DOMAIN,
                         "run_scheduled_task",
-                        {"task_id": "invalid;task&id"},
+                        {
+                            "task_id": "invalid;task&id",
+                            "config_entry": mock_config_entry.entry_id,
+                        },
                         blocking=True,
                     )
 
@@ -240,7 +249,10 @@ class TestRunScheduledTaskService:
                     await hass.services.async_call(
                         DOMAIN,
                         "run_scheduled_task",
-                        {"task_id": "6330ee8fb4a957f33981f89aa78b030f"},
+                        {
+                            "task_id": "6330ee8fb4a957f33981f89aa78b030f",
+                            "config_entry": mock_config_entry.entry_id,
+                        },
                         blocking=True,
                     )
 
@@ -288,7 +300,10 @@ class TestRunScheduledTaskService:
                     await hass.services.async_call(
                         DOMAIN,
                         "run_scheduled_task",
-                        {"task_id": "6330ee8fb4a957f33981f89aa78b030f"},
+                        {
+                            "task_id": "6330ee8fb4a957f33981f89aa78b030f",
+                            "config_entry": mock_config_entry.entry_id,
+                        },
                         blocking=True,
                     )
 
@@ -351,7 +366,7 @@ class TestRestartServerService:
                 await hass.services.async_call(
                     DOMAIN,
                     "restart_server",
-                    {},
+                    {"config_entry": mock_config_entry.entry_id},
                     blocking=True,
                 )
 
@@ -400,7 +415,7 @@ class TestRestartServerService:
                     await hass.services.async_call(
                         DOMAIN,
                         "restart_server",
-                        {},
+                        {"config_entry": mock_config_entry.entry_id},
                         blocking=True,
                     )
 
@@ -446,7 +461,7 @@ class TestRestartServerService:
                     await hass.services.async_call(
                         DOMAIN,
                         "restart_server",
-                        {},
+                        {"config_entry": mock_config_entry.entry_id},
                         blocking=True,
                     )
 
@@ -509,7 +524,7 @@ class TestShutdownServerService:
                 await hass.services.async_call(
                     DOMAIN,
                     "shutdown_server",
-                    {},
+                    {"config_entry": mock_config_entry.entry_id},
                     blocking=True,
                 )
 
@@ -558,7 +573,7 @@ class TestShutdownServerService:
                     await hass.services.async_call(
                         DOMAIN,
                         "shutdown_server",
-                        {},
+                        {"config_entry": mock_config_entry.entry_id},
                         blocking=True,
                     )
 
@@ -604,7 +619,7 @@ class TestShutdownServerService:
                     await hass.services.async_call(
                         DOMAIN,
                         "shutdown_server",
-                        {},
+                        {"config_entry": mock_config_entry.entry_id},
                         blocking=True,
                     )
 
@@ -632,7 +647,7 @@ class TestNoConfigEntry:
                 blocking=True,
             )
 
-        assert "no emby" in str(exc_info.value).lower()
+        assert "explicit emby server" in str(exc_info.value).lower()
 
     async def test_restart_server_no_entry(
         self,
@@ -651,7 +666,7 @@ class TestNoConfigEntry:
                 blocking=True,
             )
 
-        assert "no emby" in str(exc_info.value).lower()
+        assert "explicit emby server" in str(exc_info.value).lower()
 
     async def test_shutdown_server_no_entry(
         self,
@@ -670,4 +685,4 @@ class TestNoConfigEntry:
                 blocking=True,
             )
 
-        assert "no emby" in str(exc_info.value).lower()
+        assert "explicit emby server" in str(exc_info.value).lower()

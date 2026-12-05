@@ -8,12 +8,14 @@ from collections.abc import Awaitable
 from typing import TYPE_CHECKING
 
 import voluptuous as vol
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import ATTR_DEVICE_ID, ATTR_ENTITY_ID
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN, MAX_SEARCH_TERM_LENGTH
 from .exceptions import EmbyConnectionError, EmbyError, EmbyNotFoundError
@@ -77,6 +79,7 @@ ATTR_COLLECTION_NAME = "collection_name"
 ATTR_COLLECTION_ID = "collection_id"
 # Server admin service attributes (Phase 20)
 ATTR_TASK_ID = "task_id"
+ATTR_CONFIG_ENTRY = "config_entry"
 
 # Service schemas - support both entity_id and device_id targeting
 SEND_MESSAGE_SCHEMA = vol.Schema(
@@ -217,15 +220,19 @@ REMOVE_FROM_COLLECTION_SCHEMA = vol.Schema(
 
 # Server administration service schemas (Phase 20)
 # These services don't require entity targeting - they operate on the server
+# config_entry is schema-optional so a missing target raises the actionable
+# ServiceValidationError (listing configured entries) rather than a bare
+# voluptuous error. The target is mandatory at call time (#341).
 RUN_SCHEDULED_TASK_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_TASK_ID): cv.string,
+        vol.Optional(ATTR_CONFIG_ENTRY): cv.string,
     }
 )
 
-RESTART_SERVER_SCHEMA = vol.Schema({})
+RESTART_SERVER_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY): cv.string})
 
-SHUTDOWN_SERVER_SCHEMA = vol.Schema({})
+SHUTDOWN_SERVER_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY): cv.string})
 
 # Queue management service schemas (Phase 14)
 CLEAR_QUEUE_SCHEMA = vol.Schema(
@@ -314,31 +321,61 @@ def _get_entity_ids_from_call(hass: HomeAssistant, call: ServiceCall) -> list[st
     return entity_ids
 
 
-def _get_any_coordinator(
-    hass: HomeAssistant,
-) -> EmbyDataUpdateCoordinator:
-    """Get any Emby coordinator for server-level operations.
+def _describe_configured_entries(hass: HomeAssistant) -> str:
+    """Return a human-readable list of configured Emby entries for error messages."""
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if not entries:
+        return "No Emby config entries are configured."
+    lines = [f"- {entry.title} (config_entry: {entry.entry_id})" for entry in entries]
+    return "Configured Emby entries:\n" + "\n".join(lines)
 
-    Used for services that operate on the server itself, not on specific entities.
+
+def _get_admin_coordinator(
+    hass: HomeAssistant,
+    call: ServiceCall,
+) -> EmbyDataUpdateCoordinator:
+    """Resolve the explicit Emby server targeted by an admin service call.
+
+    Admin actions (restart, shutdown, run scheduled task) must name the server
+    they act on. There is no implicit single-server fallback and no fallback to
+    an arbitrary loaded entry (#341). Every rejection is raised here, before any
+    Emby call is made.
 
     Args:
         hass: Home Assistant instance.
+        call: Service call; ``config_entry`` selects the target entry ID.
 
     Returns:
-        The first available Emby coordinator.
+        The session coordinator of the explicitly targeted, loaded entry.
 
     Raises:
-        HomeAssistantError: If no Emby config entries are loaded.
+        ServiceValidationError: If the target is missing, unknown, belongs to
+            another integration, or is not loaded (disabled, setup-retry,
+            unloaded, or otherwise not ready).
     """
-    entries = hass.config_entries.async_entries(DOMAIN)
-    for entry in entries:
-        if hasattr(entry, "runtime_data") and entry.runtime_data is not None:
-            coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
-            return coordinator
+    target_id = call.data.get(ATTR_CONFIG_ENTRY)
+    if not target_id:
+        raise ServiceValidationError(
+            "This action requires an explicit Emby server. Set config_entry to the "
+            "entry ID of the server to act on. " + _describe_configured_entries(hass)
+        )
 
-    raise HomeAssistantError(
-        "No Emby integration configured. Please add an Emby integration first."
-    )
+    entry = hass.config_entries.async_get_entry(target_id)
+    if entry is None or entry.domain != DOMAIN:
+        raise ServiceValidationError(
+            f"config_entry {target_id} is not a configured Emby server. "
+            + _describe_configured_entries(hass)
+        )
+
+    if entry.disabled_by is not None or entry.state is not ConfigEntryState.LOADED:
+        state = "disabled" if entry.disabled_by is not None else entry.state.value
+        raise ServiceValidationError(
+            f"Emby server {entry.title} ({target_id}) is not loaded (state: {state}). "
+            "Load or enable it before running this action. " + _describe_configured_entries(hass)
+        )
+
+    coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
+    return coordinator
 
 
 async def _execute_parallel(
@@ -1139,7 +1176,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         # Validate task_id
         _validate_emby_id(task_id, "task_id")
 
-        coordinator = _get_any_coordinator(hass)
+        coordinator = _get_admin_coordinator(hass, call)
 
         try:
             await coordinator.client.async_run_scheduled_task(task_id=task_id)
@@ -1151,8 +1188,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(f"Failed to run scheduled task: {err}") from err
 
     async def async_restart_server(call: ServiceCall) -> None:
-        """Restart the Emby server."""
-        coordinator = _get_any_coordinator(hass)
+        """Restart the explicitly targeted Emby server."""
+        coordinator = _get_admin_coordinator(hass, call)
 
         try:
             await coordinator.client.async_restart_server()
@@ -1162,8 +1199,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             raise HomeAssistantError(f"Failed to restart server: {err}") from err
 
     async def async_shutdown_server(call: ServiceCall) -> None:
-        """Shutdown the Emby server."""
-        coordinator = _get_any_coordinator(hass)
+        """Shutdown the explicitly targeted Emby server."""
+        coordinator = _get_admin_coordinator(hass, call)
 
         try:
             await coordinator.client.async_shutdown_server()
@@ -1321,19 +1358,23 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         schema=REMOVE_FROM_COLLECTION_SCHEMA,
     )
     # Server administration services (Phase 20)
-    hass.services.async_register(
+    # Admin-required: Home Assistant enforces admin before the handler runs (#341).
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_RUN_SCHEDULED_TASK,
         async_run_scheduled_task,
         schema=RUN_SCHEDULED_TASK_SCHEMA,
     )
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_RESTART_SERVER,
         async_restart_server,
         schema=RESTART_SERVER_SCHEMA,
     )
-    hass.services.async_register(
+    async_register_admin_service(
+        hass,
         DOMAIN,
         SERVICE_SHUTDOWN_SERVER,
         async_shutdown_server,
@@ -1380,11 +1421,10 @@ async def async_unload_services(hass: HomeAssistant) -> None:
     hass.services.async_remove(DOMAIN, SERVICE_CREATE_COLLECTION)
     hass.services.async_remove(DOMAIN, SERVICE_ADD_TO_COLLECTION)
     hass.services.async_remove(DOMAIN, SERVICE_REMOVE_FROM_COLLECTION)
-    # Server administration services (Phase 20)
-    hass.services.async_remove(DOMAIN, SERVICE_RUN_SCHEDULED_TASK)
-    hass.services.async_remove(DOMAIN, SERVICE_RESTART_SERVER)
-    hass.services.async_remove(DOMAIN, SERVICE_SHUTDOWN_SERVER)
-    # Queue management services (Phase 14)
+    # Admin actions (run_scheduled_task, restart_server, shutdown_server) are
+    # intentionally NOT removed here: they stay registered after the last entry
+    # unloads so a call returns the actionable "not loaded" error, not
+    # service_not_found (#341). Queue management services (Phase 14)
     hass.services.async_remove(DOMAIN, SERVICE_CLEAR_QUEUE)
 
     _LOGGER.debug("Emby services unregistered")

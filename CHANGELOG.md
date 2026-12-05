@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (BREAKING)
+- **Admin actions require an explicit Emby server and administrator access** (#341). `restart_server`, `shutdown_server` and `run_scheduled_task` previously acted on the first loaded Emby server. They now require a `config_entry` target, and Home Assistant registers them as admin-required services.
+  - There is **no implicit single-server fallback**. A call without a target fails, even when only one Emby server is configured.
+  - A missing, unknown, other-integration, disabled, setup-retry or unloaded target fails with an error that lists the configured Emby servers, before any call is sent to Emby.
+  - Non-admin and unknown Home Assistant users are rejected by Home Assistant. Automations and system-initiated calls with no user context are still allowed.
+  - **Migration:** in the UI, select the Emby server in the action's "Emby server" field. In YAML, set `data.config_entry` to the Emby server's config entry ID (shown in the integration's device page or the error message), for example `data: { config_entry: 01J... , task_id: RefreshGuideTask }`.
+  - After upgrading, check the traces of any automation or script that calls these actions. Calls without a target now fail.
+
 ## [0.7.1] - 2026-12-05
 
 ### Fixed
