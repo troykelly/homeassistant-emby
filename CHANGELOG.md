@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-05
+
+### Fixed
+- **Entity state resumes after the Emby server restarts** (#326). Entity state refreshes after the Emby server returns, and the refresh timer is re-armed after a WebSocket drop.
+  - Known limitation: verified against a mock server, not a live server restart.
+
+- **Single-flight GET cancellation is isolated and shared results always settle** (#369). Cancelling one caller of a shared in-flight GET no longer cancels the request for the other callers. Shared results always settle, and pending requests are drained when the client closes.
+
 ### Changed
 - **BREAKING (behaviour): library browsing, search and playback resolution use the configured Emby user only** (#340). Previously the integration used the user of whichever client was active first. Artwork and video stream resolution are not yet scoped and are tracked in #401.
   - An entry with **no configured user** (admin context) now shows **no libraries** in the media browser, and does not use the first active session's user. Migration: remove and re-add the Emby integration entry, choosing the Emby user whose libraries should be shown during setup.
