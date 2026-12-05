@@ -428,6 +428,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
     unload_ok: bool = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
+        # Issue #347: stop and release only this entry's transcode sessions.
+        await _async_cleanup_entry_transcode_sessions(hass, entry)
+
         # Unload services if this is the last config entry
         loaded_entries = [
             e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id
@@ -437,6 +440,32 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
         _LOGGER.info("Unloaded Emby integration for entry %s", entry.entry_id)
 
     return unload_ok
+
+
+async def _async_cleanup_entry_transcode_sessions(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+) -> None:
+    """Stop and release one entry's transcode sessions (issue #347).
+
+    The media source is created lazily by Home Assistant. If it was never
+    created, no audio was resolved and there is nothing to clean up.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: Config entry being unloaded.
+    """
+    from homeassistant.components.media_source.const import MEDIA_SOURCE_DATA
+
+    from .media_source import EmbyMediaSource
+
+    source = hass.data.get(MEDIA_SOURCE_DATA, {}).get(DOMAIN)
+    if not isinstance(source, EmbyMediaSource):
+        return
+    await source.async_cleanup_entry_sessions(
+        entry.entry_id,
+        entry.runtime_data.session_coordinator,
+    )
 
 
 async def async_options_updated(hass: HomeAssistant, entry: EmbyConfigEntry) -> None:
