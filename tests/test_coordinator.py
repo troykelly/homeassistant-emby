@@ -834,6 +834,7 @@ class TestCoordinatorWebSocket:
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Test WebSocket disconnect callback logs warning."""
@@ -880,6 +881,7 @@ class TestCoordinatorWebSocket:
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Test receive loop handles exceptions from websocket."""
