@@ -230,7 +230,7 @@ class TestConditionFromConfig:
                 await hass.async_block_till_done()
 
             # Verify entity state
-            state = hass.states.get("media_player.test_player")
+            state = hass.states.get("media_player.test_player_test_player")
             assert state is not None
             assert state.state == STATE_PLAYING
 
@@ -239,7 +239,7 @@ class TestConditionFromConfig:
             )
 
             condition_config = {
-                "entity_id": "media_player.test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "is_playing",
             }
 
@@ -318,7 +318,7 @@ class TestConditionFromConfig:
                 await hass.async_block_till_done()
 
             # Verify entity state
-            state = hass.states.get("media_player.test_player")
+            state = hass.states.get("media_player.test_player_test_player")
             assert state is not None
             assert state.state == STATE_PAUSED
 
@@ -327,7 +327,7 @@ class TestConditionFromConfig:
             )
 
             condition_config = {
-                "entity_id": "media_player.test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "is_paused",
             }
 
@@ -394,7 +394,7 @@ class TestConditionFromConfig:
                 await hass.async_block_till_done()
 
             # Verify entity state
-            state = hass.states.get("media_player.test_player")
+            state = hass.states.get("media_player.test_player_test_player")
             assert state is not None
             assert state.state == STATE_IDLE
 
@@ -403,7 +403,7 @@ class TestConditionFromConfig:
             )
 
             condition_config = {
-                "entity_id": "media_player.test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "is_idle",
             }
 
@@ -486,7 +486,7 @@ class TestConditionFromConfig:
             )
 
             condition_config = {
-                "entity_id": "media_player.test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "has_media",
             }
 
@@ -555,7 +555,7 @@ class TestConditionFromConfig:
 
             # Entity is idle, but we check for playing
             condition_config = {
-                "entity_id": "media_player.emby_test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "is_playing",
             }
 
@@ -618,10 +618,10 @@ class TestConditionFromConfig:
         )
 
         # Set up a state
-        hass.states.async_set("media_player.test_player", STATE_PLAYING)
+        hass.states.async_set("media_player.test_player_test_player", STATE_PLAYING)
 
         condition_config = {
-            "entity_id": "media_player.test_player",
+            "entity_id": "media_player.test_player_test_player",
             "type": "unknown_type",
         }
 

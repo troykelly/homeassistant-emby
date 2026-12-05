@@ -90,7 +90,10 @@ class EmbyDiscoveryImageBase(
         """
         if self.coordinator.data is None:
             return []
-        items: list[dict[str, Any]] = self.coordinator.data.get(self._discovery_key, [])
+        raw: object = self.coordinator.data.get(self._discovery_key, [])
+        if not isinstance(raw, list):
+            return []
+        items: list[dict[str, Any]] = raw
         return items
 
     def _get_image_info(self) -> tuple[str | None, str | None]:

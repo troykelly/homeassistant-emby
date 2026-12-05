@@ -220,7 +220,7 @@ class TestAttachTrigger:
             assert device is not None
 
             entity_registry = er.async_get(hass)
-            entity_entry = entity_registry.async_get("media_player.test_player")
+            entity_entry = entity_registry.async_get("media_player.test_player_test_player")
             assert entity_entry is not None
 
             # Setup automation component
@@ -239,7 +239,7 @@ class TestAttachTrigger:
                 "platform": "device",
                 "domain": DOMAIN,
                 "device_id": device.id,
-                "entity_id": "media_player.test_player",
+                "entity_id": "media_player.test_player_test_player",
                 "type": "playback_started",
             }
 
@@ -260,7 +260,7 @@ class TestAttachTrigger:
             hass.bus.async_fire(
                 f"{DOMAIN}_event",
                 {
-                    "entity_id": "media_player.test_player",
+                    "entity_id": "media_player.test_player_test_player",
                     "type": "playback_started",
                     "media_content_id": "item-123",
                 },

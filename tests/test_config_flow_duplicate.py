@@ -258,10 +258,16 @@ class TestDuplicateUniqueIdPrevention:
             assert result["type"] is FlowResultType.CREATE_ENTRY
 
             # No duplicate-related warnings should be logged
+            # Scope to the integration and config-entry loggers so asyncio's
+            # slow-callback notices (which mention the test's own task name)
+            # are not mistaken for duplicate-unique-id warnings.
             duplicate_warnings = [
                 r
                 for r in caplog.records
-                if "duplicate" in r.message.lower() or "unique" in r.message.lower()
+                if r.name.startswith(
+                    ("custom_components.embymedia", "homeassistant.config_entries")
+                )
+                and ("duplicate" in r.getMessage().lower() or "unique" in r.getMessage().lower())
             ]
             assert len(duplicate_warnings) == 0
 
