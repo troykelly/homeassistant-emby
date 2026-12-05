@@ -197,3 +197,56 @@ class TestNamedCommandEnvelope:
         assert path == f"{BASE_PATH}/Command"
         assert params == {}
         assert body == {"Name": "Mute"}
+
+
+async def _set_volume_via_media_player(volume: float) -> tuple[str, str, dict[str, str], object]:
+    """Drive EmbyMediaPlayer.async_set_volume_level through a real EmbyClient.
+
+    Only aiohttp.ClientSession is mocked, so the body captured is what the
+    integration hands to the HTTP layer for the HA volume value.
+    """
+    from custom_components.embymedia.media_player import EmbyMediaPlayer
+
+    coordinator = MagicMock()
+    coordinator.get_session.return_value = MagicMock(session_id=SESSION_ID)
+    with patch("aiohttp.ClientSession") as mock_session_class:
+        mock_session = _make_mock_session()
+        mock_session_class.return_value = mock_session
+        client = EmbyClient(host="emby.local", port=8096, api_key="test-key")
+        coordinator.client = client
+        player = EmbyMediaPlayer(coordinator, "device-abc")
+        try:
+            await player.async_set_volume_level(volume)
+        finally:
+            await client.close()
+
+    mock_session.post.assert_called_once()
+    call = mock_session.post.call_args
+    url: str = call.args[0]
+    path = url.removeprefix("http://emby.local:8096")
+    params: dict[str, str] = dict(call.kwargs.get("params") or {})
+    return "POST", path, params, call.kwargs.get("json")
+
+
+class TestVolumeArgumentsAreStrings:
+    """GeneralCommand.Arguments is Dictionary<string,string> (SDK), so volume is a string."""
+
+    @pytest.mark.asyncio
+    async def test_media_player_set_volume_zero_sends_string_argument(self) -> None:
+        """HA volume 0.0 reaches the wire as Arguments.Volume == "0" (string)."""
+        method, path, params, body = await _set_volume_via_media_player(0.0)
+
+        assert method == "POST"
+        assert path == f"{BASE_PATH}/Command"
+        assert params == {}
+        assert body == {"Name": "SetVolume", "Arguments": {"Volume": "0"}}
+
+    @pytest.mark.asyncio
+    async def test_media_player_set_volume_hundred_sends_string_argument(self) -> None:
+        """HA volume 1.0 reaches the wire as Arguments.Volume == "100" (string)."""
+        method, path, params, body = await _set_volume_via_media_player(1.0)
+
+        assert method == "POST"
+        assert path == f"{BASE_PATH}/Command"
+        assert params == {}
+        assert body == {"Name": "SetVolume", "Arguments": {"Volume": "100"}}

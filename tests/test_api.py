@@ -1078,7 +1078,7 @@ class TestSendCommand:
             await client.async_send_command(
                 "session-123",
                 "SetVolume",
-                {"Volume": 50},
+                {"Volume": "50"},
             )
 
             # Documented shape: SetVolume is a GeneralCommand envelope on the
@@ -1088,7 +1088,7 @@ class TestSendCommand:
             assert call_args.args[0].endswith("/Sessions/session-123/Command")
             assert call_args.kwargs.get("json") == {
                 "Name": "SetVolume",
-                "Arguments": {"Volume": 50},
+                "Arguments": {"Volume": "50"},
             }
             await client.close()
 

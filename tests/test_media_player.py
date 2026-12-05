@@ -1227,7 +1227,7 @@ class TestVolumeServices:
         mock_coordinator.client.async_send_command.assert_called_once_with(
             "session-xyz",
             "SetVolume",
-            {"Volume": 75},
+            {"Volume": "75"},
         )
 
     @pytest.mark.asyncio
@@ -1253,7 +1253,7 @@ class TestVolumeServices:
         mock_coordinator.client.async_send_command.assert_called_once_with(
             "session-xyz",
             "SetVolume",
-            {"Volume": 33},
+            {"Volume": "33"},
         )
 
     @pytest.mark.asyncio
