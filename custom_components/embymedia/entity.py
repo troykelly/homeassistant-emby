@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -104,7 +104,7 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
             **self._via_server_device(),
         )
 
-    def _via_server_device(self) -> dict[str, Any]:
+    def _via_server_device(self) -> DeviceInfo:
         """Link the client device to the Emby server device.
 
         Home Assistant 2026.8 deprecates ``via_device`` (removed in 2027.8) in favor
@@ -117,13 +117,17 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         if get_device_id is None:
             return {"via_device": server_identifier}
         try:
-            return {
-                "via_device_id": get_device_id(
-                    self.coordinator.hass,
-                    server_identifier,
-                    config_entry_id=self.coordinator.config_entry.entry_id,
-                )
-            }
+            # ``via_device_id`` is newer than the pinned HA DeviceInfo TypedDict.
+            return cast(
+                "DeviceInfo",
+                {
+                    "via_device_id": get_device_id(
+                        self.coordinator.hass,
+                        server_identifier,
+                        config_entry_id=self.coordinator.config_entry.entry_id,
+                    )
+                },
+            )
         except ValueError:
             return {}
 
