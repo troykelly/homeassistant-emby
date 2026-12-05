@@ -206,7 +206,8 @@ class TestResolveMedia:
             return_value="/api/embymedia/stream/s/audio/track-456?authSig=x"
         )
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user        mock_coordinator.config_entry.options = {}  # unscoped
+        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.options = {}
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 

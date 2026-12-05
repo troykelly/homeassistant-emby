@@ -32,3 +32,8 @@ def test_unscoped_returns_none() -> None:
 
 def test_empty_string_is_unscoped() -> None:
     assert get_configured_user_id(_entry({CONF_USER_ID: ""}, {})) is None
+
+
+def test_empty_data_is_unscoped_even_if_options_set() -> None:
+    """F5: a present-but-empty data value means unscoped; options do not override it."""
+    assert get_configured_user_id(_entry({CONF_USER_ID: ""}, {CONF_USER_ID: "b"})) is None

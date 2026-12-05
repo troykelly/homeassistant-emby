@@ -1456,9 +1456,10 @@ def normalize_host(host: str) -> str:
 def get_configured_user_id(entry: ConfigEntry) -> str | None:
     """Return the Emby user this config entry is scoped to (issue #340).
 
-    The configured user is read from the entry data first, then options, so
-    the integration setup and every entity/media-source path share one rule.
-    Session order is never consulted.
+    Rule (one for every path): if the entry data contains the user key, that
+    value is authoritative. An empty value in data means unscoped, and options
+    are NOT consulted. Only when the data key is absent is the options value
+    used. Session order is never consulted.
 
     Args:
         entry: The config entry.
@@ -1466,7 +1467,10 @@ def get_configured_user_id(entry: ConfigEntry) -> str | None:
     Returns:
         The configured user ID, or None for an unscoped entry.
     """
-    user_id = str(entry.data.get(CONF_USER_ID) or entry.options.get(CONF_USER_ID) or "")
+    if CONF_USER_ID in entry.data:
+        user_id = str(entry.data.get(CONF_USER_ID) or "")
+    else:
+        user_id = str(entry.options.get(CONF_USER_ID) or "")
     return user_id or None
 
 

@@ -210,7 +210,7 @@ If your Emby server has multiple users:
 2. This affects which libraries are visible
 3. User-specific restrictions apply
 
-Media browsing, the media player's browse and search, and media-source audio resolution use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to reconfigure the integration; it does not fall back to another user. Video artwork and other resolution paths are not yet scoped to the configured user (follow-up issue #401).
+Media browsing, the media player's browse and search, and media-source audio resolution use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to reconfigure the integration; it does not fall back to another user. Video stream resolution and artwork are not yet scoped to the configured user (follow-up issue #401). Service calls that omit an explicit user ID also still use the entity's session user (#401).
 
 ---
 

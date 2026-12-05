@@ -8,10 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **BREAKING (behaviour): library browsing, search, artwork and playback use the configured Emby user only** (#340). Previously the integration used the user of whichever client was active first.
+- **BREAKING (behaviour): library browsing, search and playback resolution use the configured Emby user only** (#340). Previously the integration used the user of whichever client was active first. Artwork and video stream resolution are not yet scoped and are tracked in #401.
   - An entry with **no configured user** (admin context) now shows **no libraries** in the media browser, and does not use the first active session's user. Migration: open the integration's options and select the Emby user whose libraries should be shown.
   - A configured user that is **deleted** on the server now returns an actionable error asking you to reconfigure the integration. It does not fall back to another user. Migration: select an existing user in the integration options.
-  - The configured user is read from the entry data, then options, in every path.
+  - The configured user is read from the entry data, then options. If the data key is present (even empty), options are not consulted.
+  - Service calls that omit an explicit `user_id` still use the entity's session user (unscoped service identity, tracked in #401).
 
 ## [0.8.3] - 2026-12-05
 

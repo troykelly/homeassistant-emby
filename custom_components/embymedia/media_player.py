@@ -565,6 +565,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             return
 
         try:
+            await self._async_ensure_user_exists(user_id)
+        except BrowseError as err:
+            _LOGGER.warning("Similar items unavailable: %s", err)
+            self._similar_items_cache = None
+            self._similar_items_item_id = None
+            return
+
+        try:
             similar_items = await self.coordinator.client.async_get_similar_items(
                 user_id=user_id,
                 item_id=current_item_id,
@@ -806,6 +814,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         user_id = get_configured_user_id(self.coordinator.config_entry)
         if user_id is None:
             return ids
+        await self._async_ensure_user_exists(user_id)
 
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
@@ -851,6 +860,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         user_id = get_configured_user_id(self.coordinator.config_entry)
         if user_id is None:
             return SearchMedia(result=[])
+        await self._async_ensure_user_exists(user_id)
 
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
@@ -883,6 +893,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
     async def _async_ensure_user_exists(self, user_id: str) -> None:
         """Raise BrowseError if the configured user no longer exists (issue #340).
+
+        Shared by browse, search and resolve so a deleted configured user fails
+        closed before any upstream item call.
 
         Args:
             user_id: The configured Emby user ID.

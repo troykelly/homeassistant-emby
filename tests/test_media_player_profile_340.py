@@ -218,3 +218,96 @@ class TestEntityUnscopedAndLookupFailure340:
             await player.async_browse_media()
 
         coordinator.client.async_get_user_views.assert_not_called()
+
+
+def _deleted_a_coordinator(item_mocks: dict[str, AsyncMock]) -> MagicMock:
+    """A coordinator whose configured user A has been deleted; B is active."""
+    coordinator = _coordinator({CONF_USER_ID: USER_A}, {}, _session_b_first())
+    coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": USER_B, "Name": "B"}])
+    for name, mock in item_mocks.items():
+        setattr(coordinator.client, name, mock)
+    return coordinator
+
+
+class TestDeletedConfiguredUserFailsClosed340:
+    """F1: a deleted configured user raises before any upstream item call."""
+
+    @pytest.mark.asyncio
+    async def test_search_deleted_user_raises_and_makes_no_item_call(self) -> None:
+        """Search with A deleted -> actionable error, zero search calls."""
+        from homeassistant.components.media_player import BrowseError
+
+        search = AsyncMock(return_value=[])
+        coordinator = _deleted_a_coordinator({"async_search_items": search})
+        player = EmbyMediaPlayer(coordinator, DEVICE_ID)
+
+        with pytest.raises(BrowseError, match=USER_A):
+            await player.async_search_media(SearchMediaQuery(search_query="x"))
+
+        search.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_resolve_deleted_user_raises_and_makes_no_item_call(self) -> None:
+        """Resolve with A deleted -> actionable error, zero album-track calls."""
+        from homeassistant.components.media_player import BrowseError
+
+        tracks = AsyncMock(return_value=[{"Id": "t1"}])
+        coordinator = _deleted_a_coordinator({"async_get_album_tracks": tracks})
+        player = EmbyMediaPlayer(coordinator, DEVICE_ID)
+
+        with pytest.raises(BrowseError, match=USER_A):
+            await player._resolve_play_media_ids("album", ["album-1"])
+
+        tracks.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_similar_items_deleted_user_warns_and_makes_no_item_call(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Similar items with A deleted -> warning naming A; zero similar calls."""
+        import logging
+
+        similar = AsyncMock(return_value=[])
+        coordinator = _deleted_a_coordinator({"async_get_similar_items": similar})
+        now_playing = MagicMock()
+        now_playing.item_id = "item-1"
+        session = _session(USER_B)
+        session.now_playing = now_playing
+        coordinator.get_session.return_value = session
+        player = EmbyMediaPlayer(coordinator, DEVICE_ID)
+
+        with caplog.at_level(logging.WARNING):
+            await player.async_update_similar_items()
+
+        similar.assert_not_called()
+        assert any(
+            USER_A in rec.getMessage() and rec.levelno == logging.WARNING for rec in caplog.records
+        )
+
+
+class TestSimilarItemsNonIdentityErrors340:
+    """F1: only identity failures are promoted; other API errors stay quiet."""
+
+    @pytest.mark.asyncio
+    async def test_similar_items_api_error_is_swallowed_quietly(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A non-identity EmbyError keeps the debug swallow and clears the cache."""
+        import logging
+
+        from custom_components.embymedia.exceptions import EmbyConnectionError
+
+        coordinator = _coordinator({CONF_USER_ID: USER_A}, {}, _session(USER_A))
+        now_playing = MagicMock()
+        now_playing.item_id = "item-1"
+        coordinator.get_session.return_value.now_playing = now_playing
+        coordinator.client.async_get_similar_items = AsyncMock(
+            side_effect=EmbyConnectionError("down")
+        )
+        player = EmbyMediaPlayer(coordinator, DEVICE_ID)
+
+        with caplog.at_level(logging.DEBUG):
+            await player.async_update_similar_items()
+
+        assert player._similar_items_cache is None
+        assert not any(rec.levelno >= logging.WARNING for rec in caplog.records)
