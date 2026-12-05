@@ -18,6 +18,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
 from .coordinator_discovery import EmbyDiscoveryCoordinator
+from .image_proxy import IMAGE_FETCH_TIMEOUT
 
 if TYPE_CHECKING:
     from typing import Any
@@ -153,8 +154,10 @@ class EmbyDiscoveryImageBase(
         # Fetch the image server-side; the key travels in the header only
         session = async_get_clientsession(self.hass)
         headers = {HEADER_AUTHORIZATION: self.coordinator.client.api_key}
+        # #375: artwork keeps its own explicit limit, never the shared session's.
+        timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT)
         try:
-            async with session.get(image_url, headers=headers) as response:
+            async with session.get(image_url, headers=headers, timeout=timeout) as response:
                 if response.status == 200:
                     content_type = response.headers.get("Content-Type", "image/jpeg")
                     self._attr_content_type = content_type

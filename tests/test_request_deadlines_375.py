@@ -17,7 +17,7 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
@@ -254,3 +254,176 @@ class TestOutageLogsBoundedPerTransition:
 
         warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert len(warnings) == 2
+
+
+class TestOutageFlagClearedOnAnyContact:
+    """A second outage logs again after ANY successful contact, not only a ping (#375 review).
+
+    Recovery observed through a successful poll, a WebSocket connect, or
+    re-enabled polling must reset the outage flag, so the next outage logs once.
+    """
+
+    @staticmethod
+    def _coordinator(ping: AsyncMock) -> EmbyDataUpdateCoordinator:
+        coordinator = object.__new__(EmbyDataUpdateCoordinator)
+        coordinator.client = MagicMock()
+        coordinator.client.async_ping = ping
+        coordinator.server_name = "Test Server"
+        coordinator._outage_logged = False
+        coordinator._on_websocket_error = MagicMock()
+        return coordinator
+
+    @pytest.mark.asyncio
+    async def test_outage_after_recovery_by_successful_poll_logs_again(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Fail, recover via a successful poll (no ping), fail again: second outage logs."""
+        ping = AsyncMock(side_effect=EmbyConnectionError("down"))
+        coordinator = self._coordinator(ping)
+        coordinator.client.async_get_sessions = AsyncMock(return_value=[])
+        coordinator._consecutive_failures = 0
+        coordinator.data = None
+        coordinator._fire_session_change_events = MagicMock()
+        coordinator._has_publishable_change = MagicMock(return_value=True)
+        coordinator.config_entry = MagicMock(options={})
+        coordinator._previous_sessions = set()
+
+        with caplog.at_level(logging.WARNING):
+            await coordinator.async_health_check()  # first outage: logs
+            await coordinator.async_health_check()  # same outage: silent
+            await coordinator._async_update_data()  # recovered via poll
+            await coordinator.async_health_check()  # second outage: must log
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 2
+
+    @pytest.mark.asyncio
+    async def test_outage_after_websocket_reconnect_logs_again(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """A WebSocket reconnect is successful contact and re-arms the outage log."""
+        ping = AsyncMock(side_effect=EmbyConnectionError("down"))
+        coordinator = self._coordinator(ping)
+        coordinator.config_entry = MagicMock(options={})
+
+        with caplog.at_level(logging.WARNING):
+            await coordinator.async_health_check()
+            coordinator._handle_websocket_connection(True)
+            await coordinator.async_health_check()
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 2
+
+    @pytest.mark.asyncio
+    async def test_outage_after_enable_polling_logs_again(
+        self,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """Re-enabling polling is treated as contact and re-arms the outage log."""
+        ping = AsyncMock(side_effect=EmbyConnectionError("down"))
+        coordinator = self._coordinator(ping)
+        coordinator._configured_scan_interval = 30
+        coordinator._health_check_task = None
+
+        with caplog.at_level(logging.WARNING):
+            await coordinator.async_health_check()
+            coordinator._enable_polling()
+            await coordinator.async_health_check()
+
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 2
+
+
+class TestStreamingAndArtworkKeepOwnDeadline:
+    """Streaming and artwork keep their own limits, never the 10 s integration total (#375).
+
+    The integration's ordinary request deadline (DEFAULT_TIMEOUT, 10 s) must not
+    cap a long stream or be inherited by artwork fetches.
+    """
+
+    def test_stream_limits_are_idle_based_not_integration_total(self) -> None:
+        """Streams use an idle read limit and no total cap, so long streams survive."""
+        from custom_components.embymedia.const import DEFAULT_TIMEOUT
+        from custom_components.embymedia.stream_proxy import (
+            STREAM_CONNECT_TIMEOUT,
+            STREAM_READ_IDLE_TIMEOUT,
+        )
+
+        # The idle read limit must exceed the integration total so an open stream
+        # is never cut at 10 s; the connect limit is its own constant.
+        assert STREAM_READ_IDLE_TIMEOUT > DEFAULT_TIMEOUT
+        assert STREAM_CONNECT_TIMEOUT == DEFAULT_TIMEOUT  # same value, independent constant
+        # The stream timeout built in the proxy sets total=None (no total cap).
+        stream_timeout = aiohttp.ClientTimeout(
+            total=None,
+            sock_connect=STREAM_CONNECT_TIMEOUT,
+            sock_read=STREAM_READ_IDLE_TIMEOUT,
+        )
+        assert stream_timeout.total is None
+        assert stream_timeout.sock_read == STREAM_READ_IDLE_TIMEOUT
+
+    def test_artwork_limit_is_its_own_constant_not_shared_client_timeout(self) -> None:
+        """Artwork fetch has its own explicit total, defined independently of the client."""
+        from custom_components.embymedia.const import DEFAULT_TIMEOUT
+        from custom_components.embymedia.image_proxy import IMAGE_FETCH_TIMEOUT
+
+        # Its own documented artwork limit; the value is pinned separately so a
+        # change to DEFAULT_TIMEOUT cannot silently alter artwork behaviour.
+        assert IMAGE_FETCH_TIMEOUT == 10
+        assert DEFAULT_TIMEOUT == 10  # coincidental equality documented, not coupled
+
+    @pytest.mark.asyncio
+    async def test_image_discovery_fetch_passes_explicit_artwork_deadline(self) -> None:
+        """Discovery artwork fetch must pass an explicit timeout, not inherit the shared one."""
+        from custom_components.embymedia.coordinator_discovery import (
+            EmbyDiscoveryCoordinator,
+            EmbyDiscoveryData,
+        )
+        from custom_components.embymedia.image_discovery import EmbyNextUpImage
+        from custom_components.embymedia.image_proxy import IMAGE_FETCH_TIMEOUT
+
+        coordinator = MagicMock(spec=EmbyDiscoveryCoordinator)
+        coordinator.server_id = "server123"
+        coordinator.user_id = "user456"
+        coordinator.client = MagicMock()
+        coordinator.client.base_url = "http://emby.local:8096"
+        coordinator.client.api_key = "super-secret-key"
+        coordinator.data = EmbyDiscoveryData(
+            next_up=[
+                {
+                    "Id": "episode1",
+                    "Name": "Ep",
+                    "Type": "Episode",
+                    "SeriesId": "series1",
+                    "ImageTags": {"Primary": "tag1"},
+                }
+            ],
+            continue_watching=[],
+            recently_added=[],
+            suggestions=[],
+        )
+        image = EmbyNextUpImage(MagicMock(), coordinator, "Emby Server")
+
+        response = MagicMock()
+        response.status = 200
+        response.headers = {"Content-Type": "image/png"}
+        response.read = AsyncMock(return_value=b"x")
+        context = MagicMock()
+        context.__aenter__ = AsyncMock(return_value=response)
+        context.__aexit__ = AsyncMock(return_value=None)
+        session = MagicMock()
+        session.get = MagicMock(return_value=context)
+
+        with patch(
+            "custom_components.embymedia.image_discovery.async_get_clientsession",
+            return_value=session,
+        ):
+            await image.async_image()
+
+        _args, kwargs = session.get.call_args
+        timeout = kwargs.get("timeout")
+        assert isinstance(timeout, aiohttp.ClientTimeout)
+        # Wired to the artwork constant, not left to the shared session (None).
+        assert timeout.total == IMAGE_FETCH_TIMEOUT

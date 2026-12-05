@@ -299,6 +299,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 If False (default), use the configured scan interval.
         """
         self._polling_disabled = False
+        # #375: re-enabling polling follows a failure; re-arm the outage log.
+        self._outage_logged = False
         if use_websocket_interval:
             self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
         else:
@@ -588,6 +590,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
             # Success - reset failure counter
             self._consecutive_failures = 0
+            # #375: any successful contact ends the outage (re-arms its one log).
+            self._outage_logged = False
         except EmbyConnectionError as err:
             self._consecutive_failures += 1
             # Check if recovery is needed
@@ -984,6 +988,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             connected: True if connected, False if disconnected.
         """
         if connected:
+            # #375: a live WebSocket is successful contact; re-arm the outage log.
+            self._outage_logged = False
             _LOGGER.info(
                 "WebSocket connected, reducing poll interval to %d seconds",
                 WEBSOCKET_POLL_INTERVAL,
