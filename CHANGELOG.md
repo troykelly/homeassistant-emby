@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Button Entity IDs Doubled Server Name** (#376)
+  - Button entity IDs for **new** registrations are now `button.<server>_refresh_library` (prefix off) and `button.<server>_emby_refresh_library` (prefix on)
+  - The previous IDs were doubled, e.g. `button.<server>_emby_<server>_refresh_library`
+  - Existing entities keep their stored entity IDs on upgrade. Users who have the doubled IDs must rename them manually (Settings → Entities) if they want the new form
+  - On Home Assistant 2025.x (the `hacs.json` minimum), the prefix-on case may still differ for new registrations
+  - Media player entity IDs are unchanged
+
 ## [0.6.0] - 2026-01-11
 
 ### Fixed
