@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-05
+
+### Added
+- **Media stream codec, channel layout and display title are exposed as media player attributes** (#334). While playing, the media player state includes the stream codec, channel layout and display title from Emby's MediaStreams. Malformed MediaStreams payloads are skipped.
+  - Known limitations: these attributes are recorded in recorder history; the field names have not been verified against a live Emby server. Follow-ups are tracked in #394, #395, #396 and #397.
+
 ## [0.8.2] - 2026-12-05
 
 ### Fixed
