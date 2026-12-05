@@ -46,6 +46,10 @@ if TYPE_CHECKING:
 # Minimum time between WebSocket-triggered refreshes (debouncing)
 WEBSOCKET_REFRESH_DEBOUNCE = timedelta(seconds=2)
 
+# Issue #365: a pushed Sessions snapshot is fresh for this many seconds. The
+# default subscription sends Sessions every 1.5 s, so 5 s allows for jitter.
+WEBSOCKET_PUSH_FRESHNESS = 5
+
 # Emby uses ticks (100 nanoseconds) for time tracking
 EMBY_TICKS_PER_SECOND = 10_000_000
 
@@ -128,6 +132,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._max_consecutive_failures: int = 5
         # Debouncing for WebSocket-triggered refreshes
         self._last_websocket_refresh: datetime | None = None
+        # Issue #365: single in-flight reconciliation gate. At most one refresh
+        # runs and one trailing refresh is kept when a trigger arrives meanwhile.
+        self._reconcile_task: asyncio.Task[None] | None = None
+        self._reconcile_dirty: bool = False
+        # Monotonic time of the last pushed Sessions frame (healthy-push freshness).
+        self._last_sessions_push: datetime | None = None
         # Playback tracking (Phase 18) - per user
         # Key is "{user_id}:{session_id}" to track per-user sessions
         self._playback_sessions: dict[str, dict[str, int | str]] = {}
@@ -766,6 +776,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
     async def async_shutdown_websocket(self) -> None:
         """Shut down WebSocket connection."""
+        self._cancel_reconciliation()
         # Cancel the receive loop task first
         if self._websocket_receive_task is not None:
             self._websocket_receive_task.cancel()
@@ -795,12 +806,15 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         if message_type == "Sessions":
             # Direct session update from WebSocket
+            self._last_sessions_push = datetime.now()
             self._process_sessions_data(data)
         elif message_type == "PlaybackProgress":
             # Track playback progress for watch time statistics (Phase 18)
             self._track_playback_progress(data)
-            # Also trigger a refresh to get latest session state
-            self._trigger_debounced_refresh()
+            # Issue #365: a healthy push already carries session state, so only
+            # reconcile over REST when the pushed snapshot is absent or stale.
+            if not self._push_is_healthy():
+                self._trigger_reconciliation()
         elif message_type == "PlaybackStarted":
             # Trigger a refresh to get latest session state (with debouncing)
             self._trigger_debounced_refresh()
@@ -836,7 +850,48 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             or now - self._last_websocket_refresh > WEBSOCKET_REFRESH_DEBOUNCE
         ):
             self._last_websocket_refresh = now
-            self.hass.async_create_task(self.async_refresh())
+            self._trigger_reconciliation()
+
+    def _push_is_healthy(self) -> bool:
+        """Return True when a connected WebSocket delivered a fresh Sessions snapshot.
+
+        Issue #365: progress frames skip REST only in this state. The snapshot is
+        fresh when it arrived within the subscription interval, scaled for slack.
+        """
+        if not self._websocket_enabled or self._last_sessions_push is None:
+            return False
+        age = datetime.now() - self._last_sessions_push
+        return age <= timedelta(seconds=WEBSOCKET_PUSH_FRESHNESS)
+
+    def _trigger_reconciliation(self) -> None:
+        """Request a REST reconciliation through the single in-flight gate.
+
+        If a refresh is already running, mark the gate dirty so exactly one
+        trailing refresh runs after it. Repeated triggers while dirty coalesce.
+        """
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            self._reconcile_dirty = True
+            return
+        self._reconcile_dirty = False
+        self._reconcile_task = self.hass.async_create_task(self._run_reconciliation())
+
+    async def _run_reconciliation(self) -> None:
+        """Run one refresh, then at most one trailing refresh if marked dirty."""
+        try:
+            while True:
+                self._reconcile_dirty = False
+                await self.async_refresh()
+                if not self._reconcile_dirty:
+                    return
+        finally:
+            self._reconcile_dirty = False
+
+    def _cancel_reconciliation(self) -> None:
+        """Cancel in-flight reconciliation and drop any trailing refresh."""
+        self._reconcile_dirty = False
+        if self._reconcile_task is not None:
+            self._reconcile_task.cancel()
+            self._reconcile_task = None
 
     def _handle_websocket_connection(self, connected: bool) -> None:
         """Handle WebSocket connection state changes.
