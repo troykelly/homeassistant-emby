@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-05
+
+### Fixed
+- **Startup blocked by long-running coordinator loops**: health check and websocket receive loops now run as Home Assistant background tasks (#323, #331; PR #378)
+- **CI test environment pinned to Home Assistant 2026.2.3**: test stubs matched to the pinned version; manifest no longer lists aiohttp (Hassfest) (PR #376)
+
+### Technical
+- Test suite and coverage gate green (100%)
+
+### Known issues
+- Entity IDs for media players and buttons are doubled on Home Assistant 2026.2 and later; the fix is deferred and tracked in #377.
+
 ## [0.6.0] - 2026-01-11
 
 ### Fixed
