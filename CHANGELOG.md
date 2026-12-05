@@ -7,9 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
 ### Changed (BREAKING behaviour)
 - **Media player clear is no longer advertised and raises an error without sending Stop** (#356, PR #424). `media_player.clear_playlist` now raises `HomeAssistantError` and sends no command, so the queue is preserved. Previously it sent Stop, which does not establish that the client removed its queue. Migration: use `media_player.media_stop` to stop playback, and do not rely on a clear control. The public `embymedia.clear_queue` service still sends Stop and is documented as stopping playback, not clearing the queue; its removal or failure is tracked in #425.
 - **Shuffle and repeat controls are shown only when the client lists the command.** The media player advertises shuffle only when the session's `SupportedCommands` includes `SetShuffleQueue`, and repeat only when it includes `SetRepeatMode`. The reported repeat and shuffle state is exposed on the entity (`repeat` and `shuffle`, `None` when unreported).
+- **Video playback is negotiated through PlaybackInfo from the configured settings** (#345, PR #426). The configured direct play, bitrate and container now change the request. A PlaybackInfo call is made per video resolve. A playback that cannot be negotiated raises a named error instead of returning a static URL. Direct play serves the original file, so its MIME type follows the source container. A transcode serves the configured container.
+  - Not verified live: unscoped PlaybackInfo on a real server, and the `MaxAudioBitRate` and `MaxStreamingBitrate` stream parameters.
+  - **Migration:** check automations and dashboards that expect the old static video URL, because the resolved URL and its failure mode now differ. Review traces after upgrade.
+
+### Fixed
+- **Video playback negotiates through PlaybackInfo using the configured direct play, bitrate and container** (#345, PR #426). Unscoped entries omit `UserId`. An unknown or missing container logs a warning and falls back to `video/mp4`, with no URL or credential logged.
+- **Media player clear is partial: clear-as-queue-empty is not implemented** (#356, partial; PR #424). The clear control is removed and raises an error, so it does not empty the queue. The public `embymedia.clear_queue` service still sends Stop and is documented as stopping playback, not clearing the queue. Its removal or failure is tracked in #425. Issue #356 stays open. It is not closed.
 
 ## [0.8.9] - 2026-12-06
 
