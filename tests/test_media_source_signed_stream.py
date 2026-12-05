@@ -28,6 +28,7 @@ def _coordinator() -> MagicMock:
     coordinator = MagicMock()
     coordinator.server_id = SERVER_ID
     coordinator.config_entry.options = {}
+    coordinator.config_entry.data = {}  # unscoped: no configured user
     coordinator.client.api_key = "super-secret-key"
     coordinator.client.base_url = "http://emby.local:8096"
     coordinator.get_stream_url = MagicMock(

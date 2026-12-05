@@ -210,7 +210,7 @@ If your Emby server has multiple users:
 2. This affects which libraries are visible
 3. User-specific restrictions apply
 
-If no user is selected, API key permissions apply.
+Browsing, search, artwork and playback use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to reconfigure the integration; it does not fall back to another user.
 
 ---
 

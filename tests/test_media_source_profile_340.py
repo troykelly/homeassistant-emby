@@ -1,0 +1,202 @@
+"""Tests for issue #340: browse the configured Emby profile, not the first session.
+
+Acceptance criteria:
+1. With user A configured and user B active first, browse requests only A's views.
+2. With no active clients, A still has the same library.
+3. A missing/deleted configured user never silently switches to B.
+"""
+
+from __future__ import annotations
+
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from homeassistant.components.media_source import MediaSourceItem, Unresolvable
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
+
+USER_A = "user-a"
+USER_B = "user-b"
+SERVER_ID = "test-server-id-12345"
+
+VIEWS_A = [
+    {"Id": "lib-a-movies", "Name": "A Movies", "CollectionType": "movies"},
+]
+
+
+def _make_entry(hass: HomeAssistant, data: dict[str, str]) -> MockConfigEntry:
+    """Create a config entry with the given extra data (user selection)."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Test Emby Server",
+        data={
+            "host": "emby.local",
+            "port": 8096,
+            "ssl": False,
+            "api_key": "test-api-key-12345",
+            "verify_ssl": True,
+            **data,
+        },
+        unique_id=SERVER_ID,
+        version=1,
+    )
+    entry.add_to_hass(hass)
+    return entry
+
+
+def _make_coordinator(
+    entry: MockConfigEntry,
+    sessions: dict[str, MagicMock],
+    views_by_user: dict[str, list[dict[str, str]]],
+    users: list[dict[str, str]],
+) -> MagicMock:
+    """Build a coordinator stub backed by a client that serves views per user."""
+    client = MagicMock()
+
+    async def _views(user_id: str) -> list[dict[str, str]]:
+        return views_by_user.get(user_id, [])
+
+    client.async_get_user_views = AsyncMock(side_effect=_views)
+    client.async_get_users = AsyncMock(return_value=users)
+
+    coordinator = MagicMock()
+    coordinator.server_id = SERVER_ID
+    coordinator.server_name = "Test Emby Server"
+    coordinator.client = client
+    coordinator.config_entry = entry
+    coordinator.data = sessions
+    coordinator.get_image_url = MagicMock(return_value="http://emby/image")
+    entry.runtime_data = MagicMock(session_coordinator=coordinator)
+    return coordinator
+
+
+class TestProfileScopedBrowse340:
+    """Browse must use the configured profile for the entry, not session order."""
+
+    @pytest.mark.asyncio
+    async def test_configured_user_views_only_when_other_user_active_first(
+        self, hass: HomeAssistant
+    ) -> None:
+        """AC1: A configured, B active first -> only A's views are requested."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        # B's session is first in iteration order; A's is second.
+        sessions = {
+            "dev-b": MagicMock(user_id=USER_B),
+            "dev-a": MagicMock(user_id=USER_A),
+        }
+        coordinator = _make_coordinator(
+            entry,
+            sessions,
+            views_by_user={
+                USER_A: VIEWS_A,
+                USER_B: [{"Id": "b", "Name": "B", "CollectionType": "movies"}],
+            },
+            users=[{"Id": USER_A, "Name": "Alice"}, {"Id": USER_B, "Name": "Bob"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
+        )
+
+        requested = [c.args[0] for c in coordinator.client.async_get_user_views.call_args_list]
+        assert requested == [USER_A]
+        assert [child.title for child in result.children] == ["A Movies"]
+
+    @pytest.mark.asyncio
+    async def test_no_active_clients_still_returns_configured_library(
+        self, hass: HomeAssistant
+    ) -> None:
+        """AC2: no clients connected -> A still gets the same library."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={},
+            views_by_user={USER_A: VIEWS_A},
+            users=[{"Id": USER_A, "Name": "Alice"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
+        )
+
+        coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
+        assert [child.title for child in result.children] == ["A Movies"]
+
+    @pytest.mark.asyncio
+    async def test_deleted_configured_user_does_not_fall_back_to_active_user(
+        self, hass: HomeAssistant
+    ) -> None:
+        """AC3: A deleted, B active -> no B library; actionable error."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={USER_B: [{"Id": "b", "Name": "B", "CollectionType": "movies"}]},
+            # A has been deleted from Emby; only B remains.
+            users=[{"Id": USER_B, "Name": "Bob"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        with pytest.raises(Unresolvable) as excinfo:
+            await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
+
+        coordinator.client.async_get_user_views.assert_not_called()
+        assert USER_A in str(excinfo.value)
+
+    @pytest.mark.asyncio
+    async def test_unscoped_entry_does_not_use_session_user(self, hass: HomeAssistant) -> None:
+        """Unscoped entry (admin context) never borrows a session's identity."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={USER_B: [{"Id": "b", "Name": "B", "CollectionType": "movies"}]},
+            users=[{"Id": USER_B, "Name": "Bob"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
+        )
+
+        coordinator.client.async_get_user_views.assert_not_called()
+        assert result.children == []
+
+
+class TestConfiguredUserVerification340:
+    """Verifying the configured user fails closed, never falling back."""
+
+    @pytest.mark.asyncio
+    async def test_user_lookup_error_is_unresolvable_not_fallback(
+        self, hass: HomeAssistant
+    ) -> None:
+        """An error verifying A raises Unresolvable and never browses B."""
+        from custom_components.embymedia.exceptions import EmbyConnectionError
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={USER_B: [{"Id": "b", "Name": "B", "CollectionType": "movies"}]},
+            users=[],
+        )
+        coordinator.client.async_get_users = AsyncMock(side_effect=EmbyConnectionError("down"))
+
+        media_source = EmbyMediaSource(hass)
+        with pytest.raises(Unresolvable, match="Could not verify"):
+            await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
+
+        coordinator.client.async_get_user_views.assert_not_called()

@@ -12,6 +12,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
+    CONF_USER_ID,
     CONF_VERIFY_SSL,
     DOMAIN,
 )
@@ -317,3 +318,26 @@ def mock_server_coordinator() -> MagicMock:
 def mock_library_coordinator() -> MagicMock:
     """Create a mock library coordinator fixture."""
     return create_mock_library_coordinator()
+
+
+def scope_coordinator_to_user(
+    coordinator: MagicMock,
+    user_id: str = "user-123",
+) -> MagicMock:
+    """Scope a mock coordinator to a configured Emby user (issue #340).
+
+    Media source identity comes from the config entry's configured user, so
+    mock coordinators must carry one. The user is also registered as an
+    existing server user so the configured-user check passes.
+
+    Args:
+        coordinator: The mock coordinator to scope.
+        user_id: The configured Emby user ID.
+
+    Returns:
+        The same coordinator, for chaining.
+    """
+    coordinator.config_entry = MagicMock()
+    coordinator.config_entry.data = {CONF_USER_ID: user_id}
+    coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": user_id, "Name": "Test"}])
+    return coordinator
