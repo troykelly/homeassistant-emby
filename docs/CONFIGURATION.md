@@ -154,7 +154,7 @@ your settings, then requests the stream to match:
 
 | Direct Play | Item can direct play within the Max Video Bitrate | Request | Returned MIME |
 |-------------|---------------------------------------------------|---------|---------------|
-| on | yes | Direct stream of the original file (`Static=true`) | the file's container (mp4 for mp4 sources) |
+| on | yes | Direct stream of the original file (`Static=true`); the Video Container setting does not change the file | the source file's container: `video/mp4` for mp4, `video/x-matroska` for mkv, `video/webm` for webm |
 | on | no (or too high a bitrate) | Transcode to the Video Container, capped at Max Video Bitrate (`Static=false`, `MaxStreamingBitrate`) | `video/mp4`, `video/x-matroska` (mkv) or `video/webm` for the chosen container |
 | off | — | Always transcode to the Video Container, capped at Max Video Bitrate | as above |
 

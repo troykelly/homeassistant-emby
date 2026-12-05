@@ -2086,9 +2086,11 @@ class EmbyClient:
 
         # Build request body
         body: dict[str, object] = {
-            "UserId": user_id,
             "DeviceProfile": device_profile if device_profile else UNIVERSAL_PROFILE,
         }
+        # Issue #345 review: never send an empty UserId; omit it for an unscoped entry.
+        if user_id:
+            body["UserId"] = user_id
 
         if max_streaming_bitrate is not None:
             body["MaxStreamingBitrate"] = max_streaming_bitrate

@@ -2264,7 +2264,7 @@ class EmbyMediaSource(MediaSource):
             container = str(options.get(CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER))
             max_video_bitrate = options.get(CONF_MAX_VIDEO_BITRATE)
 
-            _source, video_session_id, direct = await self._async_negotiate_video(
+            source, video_session_id, direct = await self._async_negotiate_video(
                 coordinator,
                 item_id,
                 configured_user_id or "",
@@ -2291,7 +2291,12 @@ class EmbyMediaSource(MediaSource):
                 )
 
             url = coordinator.get_stream_url("video", item_id, video_params)
-            mime_type = _mime_for_container(container)
+            # Issue #345 review: a direct stream serves the original file, so its MIME
+            # follows the source container. A transcode serves the configured container.
+            if direct:
+                mime_type = _mime_for_container(str(source.get("Container") or container))
+            else:
+                mime_type = _mime_for_container(container)
 
         return PlayMedia(url=url, mime_type=mime_type)
 

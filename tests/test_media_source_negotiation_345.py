@@ -354,3 +354,108 @@ class TestAudioBitrateSetting:
 
         params = coordinator.get_stream_url.call_args.args[2]
         assert "MaxAudioBitRate" not in params
+
+
+MKV_DIRECT_SOURCE: dict[str, Any] = {
+    "Id": "src-mkv-direct",
+    "Container": "mkv",
+    "Bitrate": 6_000_000,
+    "SupportsDirectPlay": True,
+    "SupportsDirectStream": True,
+    "SupportsTranscoding": True,
+}
+
+WEBM_DIRECT_SOURCE: dict[str, Any] = {
+    "Id": "src-webm-direct",
+    "Container": "webm",
+    "Bitrate": 3_000_000,
+    "SupportsDirectPlay": True,
+    "SupportsDirectStream": True,
+    "SupportsTranscoding": True,
+}
+
+
+class TestMimeMatchesServedStream:
+    """REQUIRED 1 (#345 review): the MIME must match the stream actually served."""
+
+    @pytest.mark.asyncio
+    async def test_direct_mkv_source_returns_matroska_mime(self) -> None:
+        """Direct-played mkv source (Static=true, direct play on) is video/x-matroska."""
+        coordinator = _coordinator({}, _playback_info(MKV_DIRECT_SOURCE))
+
+        result = await _resolve_video(coordinator)
+
+        assert _stream_params(coordinator)["Static"] == "true"
+        assert result.mime_type == "video/x-matroska"
+
+    @pytest.mark.asyncio
+    async def test_direct_webm_source_returns_webm_mime(self) -> None:
+        """Direct-played webm source (Static=true, direct play on) is video/webm."""
+        coordinator = _coordinator({}, _playback_info(WEBM_DIRECT_SOURCE))
+
+        result = await _resolve_video(coordinator)
+
+        assert _stream_params(coordinator)["Static"] == "true"
+        assert result.mime_type == "video/webm"
+
+    @pytest.mark.asyncio
+    async def test_transcode_to_mkv_container_returns_matroska_mime(self) -> None:
+        """A configured mkv transcode of a transcode-only source is video/x-matroska."""
+        coordinator = _coordinator({"video_container": "mkv"}, _playback_info(TRANSCODE_SOURCE))
+
+        result = await _resolve_video(coordinator)
+
+        assert _stream_params(coordinator)["Static"] == "false"
+        assert _stream_params(coordinator)["Container"] == "mkv"
+        assert result.mime_type == "video/x-matroska"
+
+
+class TestUnscopedUserIdOmitted:
+    """REQUIRED 2 (#345 review): an unscoped entry must not send an empty UserId."""
+
+    @pytest.mark.asyncio
+    async def test_unscoped_resolve_still_negotiates_via_playback_info(self) -> None:
+        """Unscoped entry still calls PlaybackInfo and resolves the direct stream."""
+        coordinator = _coordinator({}, _playback_info(DIRECT_SOURCE))
+
+        result = await _resolve_video(coordinator)
+
+        coordinator.client.async_get_playback_info.assert_awaited_once()
+        assert result.mime_type == "video/mp4"
+        assert "UserId" not in _stream_params(coordinator)
+
+    @pytest.mark.asyncio
+    async def test_empty_user_id_is_omitted_from_playback_info_body(self) -> None:
+        """The API layer never sends an empty UserId in the PlaybackInfo body."""
+        from custom_components.embymedia.api import EmbyClient
+
+        client = EmbyClient.__new__(EmbyClient)
+        posted: dict[str, Any] = {}
+
+        async def _fake_post(endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
+            posted["body"] = body
+            return {"MediaSources": []}
+
+        client._request_post_json = AsyncMock(side_effect=_fake_post)  # type: ignore[method-assign]
+
+        await client.async_get_playback_info("movie-345", "")
+
+        assert "UserId" not in posted["body"]
+
+    @pytest.mark.asyncio
+    async def test_configured_user_id_is_sent_in_playback_info_body(self) -> None:
+        """A configured user is still sent in the PlaybackInfo body."""
+        from custom_components.embymedia.api import EmbyClient
+
+        client = EmbyClient.__new__(EmbyClient)
+        posted: dict[str, Any] = {}
+
+        async def _fake_post(endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
+            posted["body"] = body
+            return {"MediaSources": []}
+
+        client._request_post_json = AsyncMock(side_effect=_fake_post)  # type: ignore[method-assign]
+
+        await client.async_get_playback_info("movie-345", USER_A)
+
+        assert posted["body"]["UserId"] == USER_A
