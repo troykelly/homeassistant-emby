@@ -13,6 +13,77 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     pass
 
+# Emby path segments that are followed by a dynamic identifier (user, session,
+# item, playlist, collection, series, timer ...). A segment directly after one
+# of these is treated as an identifier only when it is identifier-shaped (see
+# _looks_like_id), so static action words such as "Counts" or "Stop" survive.
+_ID_PARENT_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "Users",
+        "Sessions",
+        "Items",
+        "Shows",
+        "Playlists",
+        "Collections",
+        "Artists",
+        "Persons",
+        "Studios",
+        "Genres",
+        "MusicGenres",
+        "Timers",
+        "SeriesTimers",
+        "PlayedItems",
+        "FavoriteItems",
+        "Running",
+        "Devices",
+    }
+)
+
+
+def _looks_like_id(segment: str) -> bool:
+    """Return True if a path segment is shaped like a dynamic identifier.
+
+    An identifier contains a digit, or is at least 8 characters of
+    alphanumerics, dashes or underscores. Pure words such as ``Counts``,
+    ``Stop`` or ``Info`` are not identifiers.
+
+    Args:
+        segment: One path segment.
+
+    Returns:
+        True when the segment should be masked.
+    """
+    if any(char.isdigit() for char in segment):
+        return True
+    return len(segment) >= 8 and all(char.isalnum() or char in "-_" for char in segment)
+
+
+def normalize_route(endpoint: str) -> str:
+    """Return a bounded route template for an API endpoint (issue #351).
+
+    Query strings (which carry search terms and credentials) are dropped, a
+    trailing slash is ignored, and the identifier segment that follows a
+    known Emby collection segment is replaced with ``{id}``. Static segments
+    such as ``Items`` or ``Playing`` are kept, so the result is stable across
+    users, items, sessions and search terms.
+
+    Args:
+        endpoint: Raw endpoint, possibly including a query string.
+
+    Returns:
+        Normalized route template, e.g. ``/Users/{id}/Items``.
+    """
+    path = endpoint.split("?", 1)[0].rstrip("/")
+    segments = path.split("/")
+    normalized: list[str] = []
+    for index, segment in enumerate(segments):
+        previous = segments[index - 1] if index > 0 else ""
+        if previous in _ID_PARENT_SEGMENTS and _looks_like_id(segment):
+            normalized.append("{id}")
+        else:
+            normalized.append(segment)
+    return "/".join(normalized) or "/"
+
 
 @dataclass
 class ApiMetrics:
@@ -21,8 +92,8 @@ class ApiMetrics:
     Tracks call count, total response time, and error count for an endpoint.
 
     Attributes:
-        endpoint: The API endpoint path.
-        call_count: Total number of calls to this endpoint.
+        endpoint: The bounded route template (see ``normalize_route``).
+        call_count: Total number of calls to this route.
         total_time_ms: Total response time in milliseconds.
         error_count: Number of calls that resulted in errors.
         last_call: Timestamp of the last call.
@@ -144,17 +215,20 @@ class MetricsCollector:
         duration_ms: float,
         error: bool = False,
     ) -> None:
-        """Record an API call.
+        """Record an API call under its bounded route template (issue #351).
 
         Args:
-            endpoint: The API endpoint that was called.
+            endpoint: The API endpoint that was called. It is normalized to a
+                route template before being stored, so user IDs, item IDs,
+                search terms and query strings never become metric keys.
             duration_ms: Response time in milliseconds.
             error: Whether the call resulted in an error.
         """
-        if endpoint not in self._api_metrics:
-            self._api_metrics[endpoint] = ApiMetrics(endpoint=endpoint)
+        route = normalize_route(endpoint)
+        if route not in self._api_metrics:
+            self._api_metrics[route] = ApiMetrics(endpoint=route)
 
-        metrics = self._api_metrics[endpoint]
+        metrics = self._api_metrics[route]
         metrics.call_count += 1
         metrics.total_time_ms += duration_ms
         metrics.last_call = datetime.now()
@@ -170,7 +244,7 @@ class MetricsCollector:
         Returns:
             ApiMetrics for the endpoint or None if not tracked.
         """
-        return self._api_metrics.get(endpoint)
+        return self._api_metrics.get(normalize_route(endpoint))
 
     def record_websocket_message(self, message_type: str) -> None:
         """Record a received WebSocket message.
@@ -273,4 +347,5 @@ __all__ = [
     "CoordinatorStats",
     "MetricsCollector",
     "WebSocketStats",
+    "normalize_route",
 ]

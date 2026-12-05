@@ -476,3 +476,119 @@ class TestApiClientInstrumentsMetrics:
         assert metrics.error_count == 1
 
         await client.close()
+
+
+def _api_calls(diagnostics: dict[str, object]) -> dict[str, dict[str, float]]:
+    """Narrow the exported api_calls section for typed assertions (issue #351)."""
+    api_calls = diagnostics["api_calls"]
+    assert isinstance(api_calls, dict)
+    return api_calls
+
+
+class TestMetricsRouteAggregation:
+    """Issue #351: aggregate diagnostics by bounded route, not users or searches."""
+
+    def test_thousand_searches_across_two_users_yield_one_bucket(self) -> None:
+        """1,000 distinct searches over two users collapse into one route bucket."""
+        from custom_components.embymedia.metrics import MetricsCollector
+
+        collector = MetricsCollector()
+        users = ["user-alpha-1111", "user-beta-2222"]
+        for index in range(1000):
+            user_id = users[index % 2]
+            endpoint = f"/Users/{user_id}/Items?SearchTerm=zq{index}term&Limit=50&Recursive=true"
+            collector.record_api_call(endpoint, 10.0)
+
+        result = collector.to_diagnostics()
+        api_calls = result["api_calls"]
+        assert isinstance(api_calls, dict)
+        assert len(api_calls) == 1
+        (bucket,) = api_calls.values()
+        assert isinstance(bucket, dict)
+        assert bucket["count"] == 1000
+
+    def test_exported_keys_contain_no_search_text_user_id_or_credential(self) -> None:
+        """Exported metric keys never leak search text, user IDs, or API keys."""
+        from custom_components.embymedia.metrics import MetricsCollector
+
+        collector = MetricsCollector()
+        secret_search = "super secret movie title"
+        user_id = "9f8e7d6c5b4a39281706"
+        api_key = "credential-XYZ-789"
+        collector.record_api_call(
+            f"/Users/{user_id}/Items?SearchTerm={secret_search}&api_key={api_key}",
+            12.0,
+        )
+        collector.record_api_call("/System/Info", 5.0)
+
+        exported = str(collector.to_diagnostics()["api_calls"])
+        assert secret_search not in exported
+        assert "super%20secret" not in exported
+        assert user_id not in exported
+        assert api_key not in exported
+        assert "SearchTerm" not in exported
+
+    def test_user_ids_and_item_ids_are_replaced_by_placeholders(self) -> None:
+        """Dynamic path identifiers collapse into bounded template placeholders."""
+        from custom_components.embymedia.metrics import MetricsCollector
+
+        collector = MetricsCollector()
+        collector.record_api_call("/Users/abc123/PlayedItems/item-9/", 1.0)
+        collector.record_api_call("/Users/def456/PlayedItems/item-7", 1.0)
+        collector.record_api_call("/Sessions/sess-1/Playing/Stop", 1.0)
+        collector.record_api_call("/Sessions/sess-2/Playing/Stop", 1.0)
+
+        keys = set(_api_calls(collector.to_diagnostics()))
+        assert keys == {"/Users/{id}/PlayedItems/{id}", "/Sessions/{id}/Playing/Stop"}
+
+    def test_route_bucket_keeps_latency_and_error_totals(self) -> None:
+        """Totals, latency averages and error counts stay useful per route."""
+        from custom_components.embymedia.metrics import MetricsCollector
+
+        collector = MetricsCollector()
+        collector.record_api_call("/Users/u1/Items?SearchTerm=a", 100.0)
+        collector.record_api_call("/Users/u2/Items?SearchTerm=b", 300.0, error=True)
+
+        bucket = _api_calls(collector.to_diagnostics())["/Users/{id}/Items"]
+        assert bucket == {"count": 2, "avg_ms": 200.0, "errors": 1}
+
+    def test_client_search_requests_share_one_bounded_bucket(self) -> None:
+        """Through the real client, searches for two users share one route bucket."""
+        import asyncio
+
+        import aiohttp
+        from aiohttp import ClientResponse
+
+        from custom_components.embymedia.api import EmbyClient
+
+        client = EmbyClient(host="test.local", port=8096, api_key="test-key-secret")
+        mock_response = MagicMock(spec=ClientResponse)
+        mock_response.status = 200
+        mock_response.reason = "OK"
+        mock_response.json = AsyncMock(return_value={"Items": []})
+        mock_session = MagicMock(spec=aiohttp.ClientSession)
+        mock_session.closed = False
+        mock_context_manager = MagicMock()
+        mock_context_manager.__aenter__ = AsyncMock(return_value=mock_response)
+        mock_context_manager.__aexit__ = AsyncMock(return_value=None)
+        mock_session.request = MagicMock(return_value=mock_context_manager)
+        client._session = mock_session
+        client._owns_session = False
+
+        async def run() -> None:
+            for index in range(1000):
+                user_id = "user-alpha" if index % 2 == 0 else "user-beta"
+                await client.async_search_items(user_id, f"term{index}")
+
+        asyncio.run(run())
+
+        exported = str(_api_calls(client.metrics.to_diagnostics()))
+        assert "term" not in exported
+        assert "user-alpha" not in exported
+        assert "user-beta" not in exported
+        assert "test-key-secret" not in exported
+        assert "{id}" in exported
+        route = client.metrics.get_api_metrics("/Users/{id}/Items")
+        assert route is not None
+        assert route.call_count == 1000
+        asyncio.run(client.close())
