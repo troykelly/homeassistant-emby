@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.6] - 2026-12-05
+
+### Changed
+- **Unchanged session frames are no longer re-published to every listener** (#363, partial; PR #408). Session state updates that did not change are no longer fanned out to every listener. In the mocked 100-frame replay, listener callbacks for unchanged frames dropped from 6,300 to 0.
+  - Not yet covered (issue #363 stays open): position interpolation, per-entity fan-out reduction, and per-client isolation.
+
+### Fixed
+- **Progress updates trigger REST reconciliation only when push is unhealthy** (#365, partial; PR #409). Progress reconciliation runs through the 2 s debounce only when the push channel is unhealthy. Data freshness is `max(5 s, 2 x interval)`, measured on a monotonic clock. The recovery path for #326 is unchanged.
+  - Not yet covered (issue #365 stays open): live-server and wire-level verification, and safe local progress deltas.
+
 ## [0.8.5] - 2026-12-05
 
 ### Changed (BREAKING behaviour)
