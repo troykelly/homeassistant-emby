@@ -27,6 +27,11 @@ _LOGGER = logging.getLogger(__name__)
 # =============================================================================
 
 
+def _as_str_or_none(value: object) -> str | None:
+    """Return value if it is a string, otherwise None."""
+    return value if isinstance(value, str) else None
+
+
 class EmbyDiscoverySensorBase(
     CoordinatorEntity[EmbyDiscoveryCoordinator],
     SensorEntity,
@@ -325,11 +330,11 @@ class EmbyRecentlyAddedSensor(EmbyDiscoverySensorBase):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
             image_tags = item.get("ImageTags", {})
-            series_primary_tag = item.get("SeriesPrimaryImageTag")
+            series_primary_tag = _as_str_or_none(item.get("SeriesPrimaryImageTag"))
             item_type = item.get("Type", "")
 
             # For episodes, prefer series image; for movies/music, use item image
-            if item_type == "Episode" and series_id:
+            if item_type == "Episode" and isinstance(series_id, str) and series_id:
                 image_url = self._get_series_image_url(series_id, series_primary_tag)
             else:
                 image_url = self._get_image_url(item_id, image_tags)
@@ -395,11 +400,11 @@ class EmbySuggestionsSensor(EmbyDiscoverySensorBase):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
             image_tags = item.get("ImageTags", {})
-            series_primary_tag = item.get("SeriesPrimaryImageTag")
+            series_primary_tag = _as_str_or_none(item.get("SeriesPrimaryImageTag"))
             item_type = item.get("Type", "")
 
             # For episodes/series content, prefer series image
-            if item_type in ("Episode", "Series") and series_id:
+            if item_type in ("Episode", "Series") and isinstance(series_id, str) and series_id:
                 image_url = self._get_series_image_url(series_id, series_primary_tag)
             elif item_type == "Series":
                 image_url = self._get_image_url(item_id, image_tags)

@@ -61,13 +61,15 @@ class TestCoordinatorWebSocketErrors:
             add_coordinator_mocks(client)
 
             with patch("custom_components.embymedia.coordinator.EmbyWebSocket") as mock_ws_class:
-                mock_ws = MagicMock()
+                mock_ws = AsyncMock()
                 mock_ws.async_connect = AsyncMock()
                 # Simulate subscription failure
                 mock_ws.async_subscribe_sessions = AsyncMock(
                     side_effect=RuntimeError("Subscription failed")
                 )
                 mock_ws.async_close = AsyncMock()
+                mock_ws.async_start_reconnect_loop = AsyncMock()
+                mock_ws.async_stop_reconnect_loop = AsyncMock()
                 mock_ws_class.return_value = mock_ws
 
                 await hass.config_entries.async_setup(mock_config_entry.entry_id)
@@ -103,10 +105,12 @@ class TestCoordinatorWebSocketErrors:
             receive_called = asyncio.Event()
 
             with patch("custom_components.embymedia.coordinator.EmbyWebSocket") as mock_ws_class:
-                mock_ws = MagicMock()
+                mock_ws = AsyncMock()
                 mock_ws.async_connect = AsyncMock()
                 mock_ws.async_subscribe_sessions = AsyncMock()
                 mock_ws.async_close = AsyncMock()
+                mock_ws.async_start_reconnect_loop = AsyncMock()
+                mock_ws.async_stop_reconnect_loop = AsyncMock()
 
                 # Make async_run_receive_loop raise ClientError after being called
                 async def mock_receive_loop():
@@ -147,12 +151,14 @@ class TestCoordinatorWebSocketErrors:
             add_coordinator_mocks(client)
 
             with patch("custom_components.embymedia.coordinator.EmbyWebSocket") as mock_ws_class:
-                mock_ws = MagicMock()
+                mock_ws = AsyncMock()
                 # Simulate connection failure
                 mock_ws.async_connect = AsyncMock(
                     side_effect=aiohttp.ClientError("Connection refused")
                 )
                 mock_ws.async_close = AsyncMock()
+                mock_ws.async_start_reconnect_loop = AsyncMock()
+                mock_ws.async_stop_reconnect_loop = AsyncMock()
                 mock_ws_class.return_value = mock_ws
 
                 await hass.config_entries.async_setup(mock_config_entry.entry_id)

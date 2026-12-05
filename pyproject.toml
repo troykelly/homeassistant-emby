@@ -51,14 +51,18 @@ warn_unused_ignores = true
 [[tool.mypy.overrides]]
 module = "homeassistant.*"
 ignore_missing_imports = true
-follow_imports = "skip"
+# Home Assistant ships typed sources; follow them (silently) so base classes
+# such as SensorEntity resolve instead of becoming Any under strict mode.
+follow_imports = "silent"
+# HA re-exports names from its component packages without __all__ entries.
+implicit_reexport = true
 
 [[tool.mypy.overrides]]
 module = "pytest_homeassistant_custom_component.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "voluptuous.*"
+module = "probatio.*"
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]

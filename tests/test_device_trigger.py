@@ -81,7 +81,9 @@ class TestGetTriggers:
 
             # Get device ID
             device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "device-123")})
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, "device-123"), mock_entry.entry_id
+            )
             assert device is not None
 
             # Import and call async_get_triggers
@@ -144,7 +146,9 @@ class TestGetTriggers:
 
             # Get the server device (not a media player device)
             device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "test-server-id")})
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, "test-server-id"), mock_entry.entry_id
+            )
             assert device is not None
 
             from custom_components.embymedia.device_trigger import async_get_triggers
@@ -216,7 +220,9 @@ class TestAttachTrigger:
 
             # Get device and entity IDs
             device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "device-123")})
+            device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, "device-123"), mock_entry.entry_id
+            )
             assert device is not None
 
             entity_registry = er.async_get(hass)

@@ -242,7 +242,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         periodic health checks instead.
         """
         self._polling_disabled = True
-        self.update_interval = None  # type: ignore[misc]
+        self.update_interval = None
         _LOGGER.info(
             "WebSocket stable after %d messages, disabling polling for %s",
             self._ws_consecutive_success,
@@ -262,9 +262,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         self._polling_disabled = False
         if use_websocket_interval:
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
+            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
         else:
-            self.update_interval = timedelta(seconds=self._configured_scan_interval)  # type: ignore[misc]
+            self.update_interval = timedelta(seconds=self._configured_scan_interval)
         _LOGGER.info(
             "Re-enabling polling for %s (interval: %s)",
             self.server_name,
@@ -669,7 +669,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 return
             self._websocket_enabled = True
             # Reduce polling interval since we have real-time updates
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
+            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
             _LOGGER.info("WebSocket connected to Emby server %s", self.server_name)
             # Notify library coordinator to extend its polling interval (#289)
             self._update_library_coordinator_websocket_status(True)
@@ -788,14 +788,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 "WebSocket connected, reducing poll interval to %d seconds",
                 WEBSOCKET_POLL_INTERVAL,
             )
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
+            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
         else:
             _LOGGER.warning("WebSocket disconnected from Emby server. Using polling fallback")
             # Reset WebSocket stability tracking (Issue #287)
             self._ws_consecutive_success = 0
             # Always restore configured polling interval on disconnect
             self._polling_disabled = False
-            self.update_interval = timedelta(seconds=self._configured_scan_interval)  # type: ignore[misc]
+            self.update_interval = timedelta(seconds=self._configured_scan_interval)
             # Cancel health check task if running
             if self._health_check_task is not None:
                 self._health_check_task.cancel()

@@ -63,11 +63,9 @@ def mock_coordinator_with_data() -> MagicMock:
     coordinator.last_update_success = True
     coordinator.client = MagicMock()
     coordinator.client.get_image_url = MagicMock(
-        side_effect=lambda item_id,
-        image_type="Primary",
-        max_width=None,
-        max_height=None,
-        tag=None: f"https://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
+        side_effect=lambda item_id, image_type="Primary", max_width=None, max_height=None, tag=None: (
+            f"https://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
+        )
     )
     coordinator.data = EmbyDiscoveryData(
         next_up=[
@@ -516,3 +514,18 @@ class TestHandleCoordinatorUpdate:
         # Timestamp should change and cached image should be cleared
         assert image._current_image_id == "newseries"
         assert image._attr_image_last_updated != old_timestamp
+
+
+class TestGetItemsNonListData:
+    """Non-list discovery data must yield no items instead of crashing."""
+
+    def test_non_list_value_returns_empty_items(self, mock_hass: MagicMock) -> None:
+        """A non-list value under the discovery key is treated as no items."""
+        coordinator = MagicMock(spec=EmbyDiscoveryCoordinator)
+        coordinator.server_id = "server-123"
+        coordinator.user_id = "user-1"
+        coordinator.user_name = "Test User"
+        coordinator.data = {"next_up": "unexpected-string"}
+        entity = EmbyNextUpImage(mock_hass, coordinator, "Emby Server")
+
+        assert entity._get_items() == []

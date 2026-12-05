@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
@@ -41,6 +43,15 @@ def mock_coordinator(hass: HomeAssistant, mock_session: MagicMock) -> MagicMock:
     mock_config_entry.options = {CONF_PREFIX_MEDIA_PLAYER: True}
     coordinator.config_entry = mock_config_entry
     return coordinator
+
+
+@contextmanager
+def _server_device_registry() -> Generator[None]:
+    """Patch the device registry so the server device resolves to a known id."""
+    registry = MagicMock()
+    registry.async_get_device_by_identifier.return_value = MagicMock(id="server-device-registry-id")
+    with patch("custom_components.embymedia.entity.dr.async_get", return_value=registry):
+        yield
 
 
 class TestEmbyEntityInit:
@@ -181,14 +192,15 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        with _server_device_registry():
+            device_info = entity.device_info
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Emby Living Room TV"  # Phase 11: Prefixed
         assert device_info["manufacturer"] == "Emby"
         assert device_info["model"] == "Emby Theater"
         assert device_info["sw_version"] == "4.9.2.0"
-        assert device_info["via_device"] == (DOMAIN, "server-123")
+        assert device_info["via_device_id"] == "server-device-registry-id"
 
     def test_device_info_with_session_and_prefix_disabled(
         self,
@@ -209,14 +221,15 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        with _server_device_registry():
+            device_info = entity.device_info
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Living Room TV"  # No prefix
         assert device_info["manufacturer"] == "Emby"
         assert device_info["model"] == "Emby Theater"
         assert device_info["sw_version"] == "4.9.2.0"
-        assert device_info["via_device"] == (DOMAIN, "server-123")
+        assert device_info["via_device_id"] == "server-device-registry-id"
 
     def test_device_info_without_session(
         self,
@@ -235,14 +248,15 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        with _server_device_registry():
+            device_info = entity.device_info
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Emby Client device-a"  # Fallback with prefix
         assert device_info["manufacturer"] == "Emby"
         assert "model" not in device_info
         assert "sw_version" not in device_info
-        assert device_info["via_device"] == (DOMAIN, "server-123")
+        assert device_info["via_device_id"] == "server-device-registry-id"
 
 
 class TestEmbyEntityUniqueId:
@@ -418,7 +432,7 @@ class TestEmbyEntitySuggestedObjectId:
         mock_coordinator: MagicMock,
         mock_session: MagicMock,
     ) -> None:
-        """Test suggested_object_id includes 'Emby' prefix when enabled."""
+        """Test suggested_object_id defers to Home Assistant (device name prefixed by HA)."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -430,7 +444,7 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Emby Living Room TV"
+        assert entity.suggested_object_id is None
 
     def test_suggested_object_id_with_prefix_disabled(
         self,
@@ -438,7 +452,7 @@ class TestEmbyEntitySuggestedObjectId:
         mock_coordinator: MagicMock,
         mock_session: MagicMock,
     ) -> None:
-        """Test suggested_object_id excludes prefix when disabled."""
+        """Test suggested_object_id defers to Home Assistant when prefix disabled."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -450,14 +464,14 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Living Room TV"
+        assert entity.suggested_object_id is None
 
     def test_suggested_object_id_fallback_when_session_none(
         self,
         hass: HomeAssistant,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test suggested_object_id uses fallback when session is None."""
+        """Test suggested_object_id defers to Home Assistant when session is None."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -469,4 +483,4 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Emby Client device-a"
+        assert entity.suggested_object_id is None

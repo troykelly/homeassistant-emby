@@ -502,8 +502,8 @@ class TestServerDeviceRegistration:
 
             # Verify server device was registered
             device_registry = dr.async_get(hass)
-            server_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, mock_server_info["Id"])}
+            server_device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, mock_server_info["Id"]), mock_config_entry.entry_id
             )
 
             assert server_device is not None
@@ -551,12 +551,12 @@ class TestServerDeviceRegistration:
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
             device_registry = dr.async_get(hass)
-            server_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, mock_server_info["Id"])}
+            server_device = device_registry.async_get_device_by_identifier(
+                (DOMAIN, mock_server_info["Id"]), mock_config_entry.entry_id
             )
 
             assert server_device is not None
-            assert mock_config_entry.entry_id in server_device.config_entries
+            assert server_device.config_entry_id == mock_config_entry.entry_id
 
 
 class TestWebSocketSetup:

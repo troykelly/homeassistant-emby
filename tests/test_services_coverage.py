@@ -98,7 +98,11 @@ class TestGetEntityIdsFromCall:
 
         result = _get_entity_ids_from_call(hass, call)
         assert len(result) == 1
-        assert "test_device_entity" in result[0]
+        # The entity ID is derived from the device name by Home Assistant.
+        assert result[0] == entity_reg.async_get_entity_id(
+            "media_player", DOMAIN, "test-device-entity"
+        )
+        assert result[0] == "media_player.test_device"
 
     @pytest.mark.asyncio
     async def test_device_id_not_found(self, hass: HomeAssistant) -> None:
