@@ -16,6 +16,7 @@ from homeassistant.const import (
     STATE_PAUSED,
     STATE_PLAYING,
 )
+from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.config_validation import DEVICE_CONDITION_BASE_SCHEMA
@@ -81,9 +82,8 @@ async def async_get_conditions(hass: HomeAssistant, device_id: str) -> list[dict
     return conditions
 
 
-async def async_condition_from_config(
-    hass: HomeAssistant, config: ConfigType
-) -> ConditionCheckerType:
+@callback
+def async_condition_from_config(hass: HomeAssistant, config: ConfigType) -> ConditionCheckerType:
     """Create a condition from config.
 
     Args:

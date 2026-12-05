@@ -243,7 +243,7 @@ class TestConditionFromConfig:
                 "type": "is_playing",
             }
 
-            condition_fn = await async_condition_from_config(hass, condition_config)
+            condition_fn = async_condition_from_config(hass, condition_config)
 
             # Should return True when playing
             assert condition_fn(hass) is True
@@ -331,7 +331,7 @@ class TestConditionFromConfig:
                 "type": "is_paused",
             }
 
-            condition_fn = await async_condition_from_config(hass, condition_config)
+            condition_fn = async_condition_from_config(hass, condition_config)
 
             # Should return True when paused
             assert condition_fn(hass) is True
@@ -407,7 +407,7 @@ class TestConditionFromConfig:
                 "type": "is_idle",
             }
 
-            condition_fn = await async_condition_from_config(hass, condition_config)
+            condition_fn = async_condition_from_config(hass, condition_config)
 
             # Should return True when idle
             assert condition_fn(hass) is True
@@ -490,7 +490,7 @@ class TestConditionFromConfig:
                 "type": "has_media",
             }
 
-            condition_fn = await async_condition_from_config(hass, condition_config)
+            condition_fn = async_condition_from_config(hass, condition_config)
 
             # Should return True when media is loaded
             assert condition_fn(hass) is True
@@ -559,7 +559,7 @@ class TestConditionFromConfig:
                 "type": "is_playing",
             }
 
-            condition_fn = await async_condition_from_config(hass, condition_config)
+            condition_fn = async_condition_from_config(hass, condition_config)
 
             # Should return False when not playing (entity exists but state doesn't match)
             assert condition_fn(hass) is False
@@ -579,7 +579,7 @@ class TestConditionFromConfig:
             "type": "is_playing",
         }
 
-        condition_fn = await async_condition_from_config(hass, condition_config)
+        condition_fn = async_condition_from_config(hass, condition_config)
 
         # Should return False when entity doesn't exist (condition can't be met)
         assert condition_fn(hass) is False
@@ -602,7 +602,7 @@ class TestConditionFromConfig:
             "type": "is_off",
         }
 
-        condition_fn = await async_condition_from_config(hass, condition_config)
+        condition_fn = async_condition_from_config(hass, condition_config)
 
         # Should return True when state is off
         assert condition_fn(hass) is True
@@ -625,7 +625,7 @@ class TestConditionFromConfig:
             "type": "unknown_type",
         }
 
-        condition_fn = await async_condition_from_config(hass, condition_config)
+        condition_fn = async_condition_from_config(hass, condition_config)
 
         # Unknown condition type should return False
         assert condition_fn(hass) is False
@@ -647,3 +647,72 @@ class TestConditionCapabilities:
         result = await async_get_condition_capabilities(hass, {})
 
         assert result == {}
+
+
+def _register_emby_device(hass: HomeAssistant) -> str:
+    """Register an Emby device in the device registry and return its id."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id="test-server-id")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        identifiers={(DOMAIN, "test-server-id")},
+        name="Emby Living Room",
+    )
+    return device.id
+
+
+class TestConditionThroughHomeAssistant:
+    """Evaluate device conditions through Home Assistant's real condition path.
+
+    Core stores the value returned by ``async_condition_from_config`` and calls
+    it as a plain checker (``checker(hass, variables)``) without awaiting it, so
+    these tests must not await the factory or call it directly.
+    """
+
+    @pytest.mark.asyncio
+    async def test_device_condition_loaded_by_ha_evaluates_both_branches(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A real Emby device condition loaded by HA reports playing and not playing."""
+        from homeassistant.helpers import condition as ha_condition
+
+        device_id = _register_emby_device(hass)
+        hass.states.async_set("media_player.emby_living_room", STATE_PLAYING)
+        config = {
+            "condition": "device",
+            "domain": DOMAIN,
+            "device_id": device_id,
+            "entity_id": "media_player.emby_living_room",
+            "type": "is_playing",
+        }
+        checker = await ha_condition.async_from_config(
+            hass, await ha_condition.async_validate_condition_config(hass, config)
+        )
+        assert checker is not None
+        assert checker(hass, None) is True
+
+        hass.states.async_set("media_player.emby_living_room", STATE_IDLE)
+        assert checker(hass, None) is False
+
+    @pytest.mark.asyncio
+    async def test_device_condition_unavailable_entity_is_false(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """An unknown (unavailable) entity makes the condition evaluate False."""
+        from homeassistant.helpers import condition as ha_condition
+
+        device_id = _register_emby_device(hass)
+        config = {
+            "condition": "device",
+            "domain": DOMAIN,
+            "device_id": device_id,
+            "entity_id": "media_player.emby_missing",
+            "type": "is_playing",
+        }
+        checker = await ha_condition.async_from_config(
+            hass, await ha_condition.async_validate_condition_config(hass, config)
+        )
+        assert checker is not None
+        assert checker(hass, None) is False
