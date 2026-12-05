@@ -12,6 +12,8 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 
+from .conftest import scope_coordinator_to_user
+
 
 class TestEmbyMediaSourceCreation:
     """Test EmbyMediaSource creation and properties."""
@@ -78,6 +80,9 @@ class TestBrowseMediaSource:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = MagicMock()
         mock_coordinator.data = {}
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -127,6 +132,7 @@ class TestBrowseMediaSource:
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -199,6 +205,8 @@ class TestResolveMedia:
         mock_coordinator.get_stream_url = MagicMock(
             return_value="/api/embymedia/stream/s/audio/track-456?authSig=x"
         )
+        mock_coordinator.config_entry.options = {}
+        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
         mock_coordinator.config_entry.options = {}
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
@@ -423,6 +431,7 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -464,6 +473,7 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -509,6 +519,7 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -553,6 +564,7 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.data = {
             "device-1": MagicMock(user_id="user-123"),
         }
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -602,6 +614,9 @@ class TestBrowseLibraryAndItem:
         mock_coordinator.client = MagicMock()
         # Empty data means no sessions, no user ID
         mock_coordinator.data = {}
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -817,6 +832,7 @@ class TestLiveTVLibraryBrowsing:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -859,6 +875,7 @@ class TestLiveTVLibraryBrowsing:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -892,6 +909,7 @@ class TestMovieLibraryBrowsingMediaSource:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
         return mock_coordinator
 
     @pytest.mark.asyncio
@@ -1329,6 +1347,7 @@ class TestTVLibraryBrowsingMediaSource:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
         return mock_coordinator
 
     @pytest.mark.asyncio
@@ -1777,6 +1796,8 @@ class TestMediaSourceMovieStudioBrowsing:
 
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
 
+        scope_coordinator_to_user(mock_coordinator)
+
         return mock_coordinator
 
     @pytest.mark.asyncio
@@ -1871,6 +1892,7 @@ class TestMediaSourceMusicBrowsing:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
         return mock_coordinator
 
     @pytest.mark.asyncio
@@ -2264,6 +2286,9 @@ class TestMediaSourceMusicBrowsing:
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.data = {}  # No sessions
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
 
         mock_config_entry.add_to_hass(hass)
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
@@ -2519,6 +2544,7 @@ class TestMediaSourceLibraryTypeRouting:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -2554,6 +2580,7 @@ class TestBrowseArtistAlbums:
         mock_coordinator.server_name = mock_server_info["ServerName"]
         mock_coordinator.client = mock_client
         mock_coordinator.data = {"device-1": MagicMock(user_id="user-123")}
+        scope_coordinator_to_user(mock_coordinator)
         return mock_coordinator
 
     @pytest.mark.asyncio
@@ -2625,6 +2652,9 @@ class TestBrowseArtistAlbums:
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
         mock_coordinator.data = {}  # No sessions, so no user_id
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         mock_coordinator.client = MagicMock()
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)

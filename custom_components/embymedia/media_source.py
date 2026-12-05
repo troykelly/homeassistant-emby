@@ -25,6 +25,7 @@ from .const import (
     EmbyBrowseItem,
     MediaSourceInfo,
     generate_play_session_id,
+    get_configured_user_id,
     get_ha_device_id,
 )
 from .exceptions import EmbyError
@@ -217,20 +218,41 @@ class EmbyMediaSource(MediaSource):
         """
         return self._get_coordinators().get(server_id)
 
-    def _get_user_id(self, coordinator: EmbyDataUpdateCoordinator) -> str | None:
-        """Get a user ID from the coordinator's sessions.
+    async def _async_get_user_id(self, coordinator: EmbyDataUpdateCoordinator) -> str | None:
+        """Return the Emby user this config entry is scoped to (issue #340).
+
+        Identity comes only from the entry's configured user, never from the
+        order of active sessions. Unscoped entries (no configured user, i.e.
+        admin context) have no user identity here and return None, so browse
+        returns no libraries rather than borrowing another user's.
 
         Args:
-            coordinator: The coordinator to get user ID from.
+            coordinator: The server's coordinator; its config entry holds the
+                configured user.
 
         Returns:
-            A user ID or None if no sessions available.
+            The configured user ID, or None for an unscoped entry.
+
+        Raises:
+            Unresolvable: If the configured user no longer exists on the server.
         """
-        for session in coordinator.data.values():
-            user_id: str | None = session.user_id
-            if user_id:
-                return user_id
-        return None
+        configured = get_configured_user_id(coordinator.config_entry)
+        if configured is None:
+            return None
+
+        try:
+            users = await coordinator.client.async_get_users()
+        except EmbyError as err:
+            raise Unresolvable(
+                f"Could not verify configured Emby user {configured}: {err}"
+            ) from err
+
+        if not any(str(user.get("Id", "")) == configured for user in users):
+            raise Unresolvable(
+                f"Configured Emby user {configured} no longer exists. "
+                "Remove and re-add the Emby integration entry, choosing an existing user during setup."
+            )
+        return configured
 
     async def async_browse_media(
         self,
@@ -409,7 +431,7 @@ class EmbyMediaSource(MediaSource):
             Browse result with library list.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             views = await coordinator.client.async_get_user_views(user_id)
@@ -483,7 +505,7 @@ class EmbyMediaSource(MediaSource):
             Browse result with library contents.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -520,7 +542,7 @@ class EmbyMediaSource(MediaSource):
             Browse result with Live TV channels.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             channels = await coordinator.client.async_get_live_tv_channels(user_id)
@@ -625,7 +647,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movies starting with a letter."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             name_filter = None if letter == "#" else letter
@@ -659,7 +681,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse available years for movies."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -707,7 +729,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movies from a specific year."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -796,7 +818,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movies from a specific decade."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             # Parse decade to get year range
@@ -833,7 +855,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movie genres."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             genres = await coordinator.client.async_get_genres(
@@ -877,7 +899,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movies in a specific genre."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -910,7 +932,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movie collections (BoxSets)."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -942,7 +964,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movie studios."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             studios = await coordinator.client.async_get_studios(
@@ -986,7 +1008,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse movies from a specific studio."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -1096,7 +1118,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV shows starting with a letter."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             name_filter = None if letter == "#" else letter
@@ -1132,7 +1154,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse available years for TV shows."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1180,7 +1202,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV shows from a specific year."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1266,7 +1288,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV shows from a specific decade."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             start_year = int(decade[:-1])
@@ -1304,7 +1326,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV show genres."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             genres = await coordinator.client.async_get_genres(
@@ -1348,7 +1370,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV shows in a specific genre."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -1383,7 +1405,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV studios/networks."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             studios = await coordinator.client.async_get_studios(
@@ -1427,7 +1449,7 @@ class EmbyMediaSource(MediaSource):
     ) -> BrowseMediaSource:
         """Browse TV shows from a specific studio/network."""
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             result = await coordinator.client.async_get_items(
@@ -1588,7 +1610,7 @@ class EmbyMediaSource(MediaSource):
             BrowseMediaSource with filtered artists as children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1674,7 +1696,7 @@ class EmbyMediaSource(MediaSource):
             BrowseMediaSource with filtered albums as children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1730,7 +1752,7 @@ class EmbyMediaSource(MediaSource):
             BrowseMediaSource with genres as children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1782,7 +1804,7 @@ class EmbyMediaSource(MediaSource):
             BrowseMediaSource with albums in the genre as children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1832,7 +1854,7 @@ class EmbyMediaSource(MediaSource):
             BrowseMediaSource with playlists as children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id:
             try:
@@ -1879,7 +1901,7 @@ class EmbyMediaSource(MediaSource):
             Browse result with item children.
         """
         children: list[BrowseMediaSource] = []
-        user_id = self._get_user_id(coordinator)
+        user_id = await self._async_get_user_id(coordinator)
 
         if user_id and item_id:
             if content_type == "series":
@@ -2138,7 +2160,7 @@ class EmbyMediaSource(MediaSource):
             # Use universal audio endpoint for better compatibility
             device_id = get_ha_device_id(self.hass)
             play_session_id = generate_play_session_id()
-            user_id = self._get_user_id(coordinator) or ""
+            user_id = await self._async_get_user_id(coordinator) or ""
 
             params = {
                 "UserId": user_id,

@@ -1453,6 +1453,27 @@ def normalize_host(host: str) -> str:
     return host.rstrip("/")
 
 
+def get_configured_user_id(entry: ConfigEntry) -> str | None:
+    """Return the Emby user this config entry is scoped to (issue #340).
+
+    Rule (one for every path): if the entry data contains the user key, that
+    value is authoritative. An empty value in data means unscoped, and options
+    are NOT consulted. Only when the data key is absent is the options value
+    used. Session order is never consulted.
+
+    Args:
+        entry: The config entry.
+
+    Returns:
+        The configured user ID, or None for an unscoped entry.
+    """
+    if CONF_USER_ID in entry.data:
+        user_id = str(entry.data.get(CONF_USER_ID) or "")
+    else:
+        user_id = str(entry.options.get(CONF_USER_ID) or "")
+    return user_id or None
+
+
 def get_ha_device_id(hass: object) -> str:
     """Get a stable device ID for the Home Assistant instance.
 

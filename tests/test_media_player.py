@@ -1971,6 +1971,11 @@ class TestEmbyMediaPlayerSearchMedia:
         )
         mock_coordinator.get_image_url = MagicMock(return_value="http://emby/image")
 
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-123"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Name": "Test"}]
+        )
+
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(search_query="X-Files Season 1 Episode 12")
@@ -2010,6 +2015,11 @@ class TestEmbyMediaPlayerSearchMedia:
         mock_coordinator.client.async_search_items = AsyncMock(return_value=[])
         mock_coordinator.get_image_url = MagicMock(return_value="http://emby/image")
 
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-123"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Name": "Test"}]
+        )
+
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(
@@ -2039,6 +2049,9 @@ class TestEmbyMediaPlayerSearchMedia:
 
         mock_coordinator.get_session.return_value = None
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(search_query="anything")
@@ -2067,6 +2080,9 @@ class TestEmbyMediaPlayerSearchMedia:
 
         mock_coordinator.get_session.return_value = session
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         query = SearchMediaQuery(search_query="anything")
@@ -2267,6 +2283,11 @@ class TestSimilarItemsAttribute:
             ]
         )
 
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-456"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-456", "Name": "Test"}]
+        )
+
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
         # Trigger similar items fetch
@@ -2345,6 +2366,11 @@ class TestSimilarItemsAttribute:
             return_value=[{"Id": "sim1", "Name": "Similar 1", "Type": "Movie"}]
         )
 
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-456"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-456", "Name": "Test"}]
+        )
+
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
         await player.async_update_similar_items()
 
@@ -2393,6 +2419,11 @@ class TestSimilarItemsAttribute:
             return_value=[{"Id": "sim1", "Name": "Similar 1", "Type": "Movie"}]
         )
 
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-456"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-456", "Name": "Test"}]
+        )
+
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
         await player.async_update_similar_items()
         await player.async_update_similar_items()  # Second call, same item
@@ -2423,6 +2454,11 @@ class TestSimilarItemsAttribute:
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client.async_get_similar_items = AsyncMock(
             return_value=[{"Id": "sim1", "Name": "Similar 1", "Type": "Movie"}]
+        )
+
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-456"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-456", "Name": "Test"}]
         )
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
@@ -2463,6 +2499,9 @@ class TestSimilarItemsAttribute:
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client.async_get_similar_items = AsyncMock()
 
+        mock_coordinator.config_entry = MagicMock(
+            data={}, options={}
+        )  # unscoped: no configured user
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
         await player.async_update_similar_items()
 
@@ -2495,6 +2534,11 @@ class TestSimilarItemsAttribute:
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client.async_get_similar_items = AsyncMock(
             side_effect=EmbyError("API error")
+        )
+
+        mock_coordinator.config_entry = MagicMock(data={"user_id": "user-456"}, options={})
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-456", "Name": "Test"}]
         )
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")

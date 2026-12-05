@@ -45,7 +45,6 @@ from .const import (
     CONF_MAX_VIDEO_BITRATE,
     CONF_SCAN_INTERVAL,
     CONF_SERVER_SCAN_INTERVAL,
-    CONF_USER_ID,
     CONF_VERIFY_SSL,
     CONF_VIDEO_CONTAINER,
     DEFAULT_DIRECT_PLAY,
@@ -67,6 +66,7 @@ from .const import (
     VIDEO_CONTAINERS,
     EmbyConfigEntry,
     EmbyRuntimeData,
+    get_configured_user_id,
 )
 from .coordinator import EmbyDataUpdateCoordinator
 from .coordinator_discovery import EmbyDiscoveryCoordinator
@@ -261,7 +261,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     # When a specific user is selected: create coordinator for that user only
     # When admin context (no user_id): create coordinators for ALL users
     discovery_coordinators: dict[str, EmbyDiscoveryCoordinator] = {}
-    user_id = entry.data.get(CONF_USER_ID) or entry.options.get(CONF_USER_ID)
+    user_id = get_configured_user_id(entry)
     enable_discovery = entry.options.get(
         CONF_ENABLE_DISCOVERY_SENSORS, DEFAULT_ENABLE_DISCOVERY_SENSORS
     )
