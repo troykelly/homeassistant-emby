@@ -250,7 +250,7 @@ class EmbyMediaSource(MediaSource):
         if not any(str(user.get("Id", "")) == configured for user in users):
             raise Unresolvable(
                 f"Configured Emby user {configured} no longer exists. "
-                "Reconfigure the Emby integration to select an existing user."
+                "Remove and re-add the Emby integration entry, choosing an existing user during setup."
             )
         return configured
 

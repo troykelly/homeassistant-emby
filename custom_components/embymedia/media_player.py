@@ -910,7 +910,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if not any(str(user.get("Id", "")) == user_id for user in users):
             raise BrowseError(
                 f"Configured Emby user {user_id} no longer exists. "
-                "Reconfigure the Emby integration to select an existing user."
+                "Remove and re-add the Emby integration entry, choosing an existing user during setup."
             )
 
     async def async_browse_media(
@@ -928,12 +928,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia object with browsable content.
 
         Raises:
-            BrowseError: If browsing fails (e.g., no session/user).
+            BrowseError: If no Emby user is configured or the configured user no longer exists.
         """
         user_id = get_configured_user_id(self.coordinator.config_entry)
         if user_id is None:
             raise BrowseError(
-                "No Emby user is configured for this entry; select a user in the integration options"
+                "No Emby user is configured for this entry. Remove and re-add the Emby integration entry, choosing a user during setup."
             )
         await self._async_ensure_user_exists(user_id)
 
