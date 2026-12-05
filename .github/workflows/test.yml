@@ -29,16 +29,30 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements_test.txt
 
+      - name: Print resolved versions
+        run: |
+          python -c "import sys; print('Python', sys.version)"
+          pip show homeassistant pytest-homeassistant-custom-component | grep -E '^(Name|Version):'
+
+      # Each gate below is a required, independent step. `if: always()` lets
+      # every gate run even when an earlier gate fails, so each failure is
+      # reported separately. The job still fails if any gate fails, because
+      # no gate uses continue-on-error.
+
       - name: Run ruff check
+        if: always()
         run: ruff check custom_components/embymedia tests
 
       - name: Run ruff format check
+        if: always()
         run: ruff format --check custom_components/embymedia tests
 
       - name: Run mypy
+        if: always()
         run: mypy custom_components/embymedia
 
       - name: Run tests
+        if: always()
         run: pytest tests/ --cov=custom_components.embymedia --cov-report=xml --cov-fail-under=100
 
       - name: Upload coverage

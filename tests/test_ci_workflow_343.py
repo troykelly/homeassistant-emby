@@ -1,0 +1,100 @@
+"""Structural checks for .github/workflows/test.yml (issue #343).
+
+These tests parse the workflow file and assert that every required quality gate
+is present exactly once, is not marked continue-on-error, runs independently of
+earlier gate failures, and that the job prints resolved tool versions.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+import yaml
+
+WORKFLOW = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "test.yml"
+
+# Gate command prefixes: each must appear as exactly one run line.
+REQUIRED_GATES: dict[str, str] = {
+    "ruff_check": "ruff check custom_components/embymedia tests",
+    "ruff_format": "ruff format --check custom_components/embymedia tests",
+    "mypy": "mypy custom_components/embymedia",
+    "pytest": "pytest tests/ --cov=custom_components.embymedia",
+}
+PYTEST_THRESHOLD = "--cov-fail-under=100"
+
+
+def _load() -> dict[str, object]:
+    loaded = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    assert isinstance(loaded, dict)
+    return cast(dict[str, object], loaded)
+
+
+def _test_job() -> dict[str, object]:
+    jobs = cast(dict[str, dict[str, object]], _load()["jobs"])
+    job = jobs["test"]
+    assert isinstance(job, dict)
+    return job
+
+
+def _steps() -> list[dict[str, object]]:
+    steps = cast(list[dict[str, object]], _test_job()["steps"])
+    return steps
+
+
+def _run_lines(step: dict[str, object]) -> list[str]:
+    run = step.get("run")
+    if not isinstance(run, str):
+        return []
+    return [line.strip() for line in run.splitlines() if line.strip()]
+
+
+def _gate_steps(prefix: str) -> list[dict[str, object]]:
+    return [s for s in _steps() if any(line.startswith(prefix) for line in _run_lines(s))]
+
+
+def test_workflow_parses_as_yaml() -> None:
+    assert "jobs" in _load()
+
+
+def test_each_required_gate_appears_exactly_once() -> None:
+    for name, command in REQUIRED_GATES.items():
+        matches = [
+            line for step in _steps() for line in _run_lines(step) if line.startswith(command)
+        ]
+        assert len(matches) == 1, f"{name}: expected 1 run line for {command!r}, got {matches}"
+
+
+def test_pytest_keeps_coverage_threshold() -> None:
+    gate = _gate_steps(REQUIRED_GATES["pytest"])
+    assert len(gate) == 1
+    assert any(PYTEST_THRESHOLD in line for line in _run_lines(gate[0]))
+
+
+def test_no_gate_is_continue_on_error() -> None:
+    job = _test_job()
+    assert not job.get("continue-on-error"), "job must not be continue-on-error"
+    for name, command in REQUIRED_GATES.items():
+        for step in _gate_steps(command):
+            assert not step.get("continue-on-error"), f"{name} is continue-on-error"
+
+
+def test_each_gate_runs_even_after_earlier_failure() -> None:
+    for name, command in REQUIRED_GATES.items():
+        for step in _gate_steps(command):
+            condition = str(step.get("if", ""))
+            assert "always()" in condition, (
+                f"{name} must use an always() condition so an earlier failure "
+                f"does not skip it; got if={condition!r}"
+            )
+
+
+def test_job_prints_resolved_versions() -> None:
+    version_steps = [
+        s
+        for s in _steps()
+        if "python" in str(s.get("run", "")).lower()
+        and "homeassistant" in str(s.get("run", "")).lower()
+        and "pytest-homeassistant-custom-component" in str(s.get("run", "")).lower()
+    ]
+    assert version_steps, "no step prints Python, HA and pytest-homeassistant versions"
