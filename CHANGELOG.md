@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+## [0.8.9] - 2026-12-06
+
+### Changed (BREAKING behaviour)
 - **Remote command sequences and notifications now raise an error on delivery failure** (#346, PR #419). This is a **breaking change for automations that relied on continue-on-error behaviour**.
   - A remote `send_command` sequence or repeat stops at the first failed command. The remaining commands are not sent and a `HomeAssistantError` is raised, for example "after 1 of 2 commands".
   - A failed notification (`notify` / `async_send_message`) raises a `HomeAssistantError` instead of logging and returning. Successful sends and successful sequences are unchanged.
   - **Migration:** automations that should keep running after a failed command or notification must opt in explicitly. Set `continue_on_error: true` on the action, or handle the failure with an error-handling step. Automations that relied on the old silent behaviour will now fail visibly.
+
+### Fixed
+- **Audio sessions are keyed by config entry, bounded, and cleaned up on unload** (#347, partial; PR #420). The audio session registry is keyed by config entry, capped at 50 sessions, and expires entries after a TTL of 3600 s on a monotonic clock. Each entry's sessions are cleaned up through its owning client on unload, and unload is guarded.
+  - Known limitation: a still-tracked, unexpired audio session is not stopped on unload (follow-up #421).
+  - Known limitation: completion-based retirement is not implemented (follow-up #422).
+  - Not yet covered (issue #347 stays open): this is a partial fix. Issue #347 is not closed.
 
 ## [0.8.8] - 2026-12-06
 
