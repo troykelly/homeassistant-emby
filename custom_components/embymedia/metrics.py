@@ -13,6 +13,114 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     pass
 
+# Fixed Emby route words (collection names, actions and sub-resources) that the
+# client emits in static path positions. These are the only segments exported
+# verbatim; everything else is masked (fail closed, see normalize_route).
+_FIXED_ROUTE_WORDS: frozenset[str] = frozenset(
+    {
+        "ActiveEncodings",
+        "ActivityLog",
+        "Artists",
+        "Channels",
+        "Collections",
+        "Counts",
+        "Defaults",
+        "Devices",
+        "Entries",
+        "FavoriteItems",
+        "Genres",
+        "InstantMix",
+        "Info",
+        "Items",
+        "LiveTv",
+        "Library",
+        "MusicGenres",
+        "NextUp",
+        "PlayedItems",
+        "Persons",
+        "Playing",
+        "Playlists",
+        "Plugins",
+        "Programs",
+        "Public",
+        "Recommended",
+        "Recordings",
+        "Refresh",
+        "Restart",
+        "Running",
+        "ScheduledTasks",
+        "SeriesTimers",
+        "Sessions",
+        "Shows",
+        "Shutdown",
+        "Studios",
+        "System",
+        "Tags",
+        "Timers",
+        "Users",
+        "Videos",
+        "VirtualFolders",
+        "Years",
+        "Command",
+        "Message",
+        "Seasons",
+        "Episodes",
+        "Latest",
+        "Similar",
+        "PlaybackInfo",
+        "Suggestions",
+        "Views",
+        "Stop",
+    }
+)
+
+
+def _segment_to_route(segment: str) -> str:
+    """Map one raw path segment to its exported form (fail closed).
+
+    A segment is kept verbatim only when it is a known fixed Emby route word.
+    Any other segment (a numeric or GUID-like id, a user name, an unknown
+    word) is replaced with ``{id}``. An empty segment (from ``//`` or a
+    leading slash) stays empty.
+
+    Args:
+        segment: One raw path segment.
+
+    Returns:
+        The segment itself if it is fixed, ``""`` if empty, else ``{id}``.
+    """
+    if not segment or segment in _FIXED_ROUTE_WORDS:
+        return segment
+    return "{id}"
+
+
+def normalize_route(endpoint: str) -> str:
+    """Return a bounded route template for an API endpoint (issue #351).
+
+    Rule (fail closed): the query string is dropped, a trailing slash is
+    ignored, and every path segment is exported as-is only if it is a known
+    fixed Emby route word. Every other segment, including any id, GUID, user
+    name, session id or unknown word in any position, is replaced with
+    ``{id}``. Unknown shapes are therefore masked by default rather than
+    exported raw.
+
+    The decision for each segment depends only on that segment, never on its
+    neighbours. The rule therefore does not need the previous segment, so
+    there is no positional state to get out of step with the masked output.
+
+    Utility trade-off: a non-Emby word in a static position is masked too, so
+    a fixed word missing from ``_FIXED_ROUTE_WORDS`` appears as ``{id}`` until
+    the list is extended.
+
+    Args:
+        endpoint: Raw endpoint, possibly including a query string.
+
+    Returns:
+        Normalized route template, e.g. ``/Users/{id}/Items``.
+    """
+    path = endpoint.split("?", 1)[0].rstrip("/")
+    return "/".join(_segment_to_route(segment) for segment in path.split("/")) or "/"
+
 
 @dataclass
 class ApiMetrics:
@@ -21,8 +129,8 @@ class ApiMetrics:
     Tracks call count, total response time, and error count for an endpoint.
 
     Attributes:
-        endpoint: The API endpoint path.
-        call_count: Total number of calls to this endpoint.
+        endpoint: The bounded route template (see ``normalize_route``).
+        call_count: Total number of calls to this route.
         total_time_ms: Total response time in milliseconds.
         error_count: Number of calls that resulted in errors.
         last_call: Timestamp of the last call.
@@ -144,17 +252,20 @@ class MetricsCollector:
         duration_ms: float,
         error: bool = False,
     ) -> None:
-        """Record an API call.
+        """Record an API call under its bounded route template (issue #351).
 
         Args:
-            endpoint: The API endpoint that was called.
+            endpoint: The API endpoint that was called. It is normalized to a
+                route template before being stored, so user IDs, item IDs,
+                search terms and query strings never become metric keys.
             duration_ms: Response time in milliseconds.
             error: Whether the call resulted in an error.
         """
-        if endpoint not in self._api_metrics:
-            self._api_metrics[endpoint] = ApiMetrics(endpoint=endpoint)
+        route = normalize_route(endpoint)
+        if route not in self._api_metrics:
+            self._api_metrics[route] = ApiMetrics(endpoint=route)
 
-        metrics = self._api_metrics[endpoint]
+        metrics = self._api_metrics[route]
         metrics.call_count += 1
         metrics.total_time_ms += duration_ms
         metrics.last_call = datetime.now()
@@ -170,7 +281,7 @@ class MetricsCollector:
         Returns:
             ApiMetrics for the endpoint or None if not tracked.
         """
-        return self._api_metrics.get(endpoint)
+        return self._api_metrics.get(normalize_route(endpoint))
 
     def record_websocket_message(self, message_type: str) -> None:
         """Record a received WebSocket message.
@@ -273,4 +384,5 @@ __all__ = [
     "CoordinatorStats",
     "MetricsCollector",
     "WebSocketStats",
+    "normalize_route",
 ]
