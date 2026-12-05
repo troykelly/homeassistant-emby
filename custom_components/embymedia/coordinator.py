@@ -143,6 +143,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Resilience tracking
         self._consecutive_failures: int = 0
         self._max_consecutive_failures: int = 5
+        # #375: one outage log per transition into outage, not one per poll.
+        self._outage_logged: bool = False
         # Debouncing for WebSocket-triggered refreshes
         # Monotonic seconds of the last debounced WebSocket refresh (Issue #365).
         self._last_websocket_refresh: float | None = None
@@ -297,6 +299,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 If False (default), use the configured scan interval.
         """
         self._polling_disabled = False
+        # #375: re-enabling polling follows a failure; re-arm the outage log.
+        self._outage_logged = False
         if use_websocket_interval:
             self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
         else:
@@ -336,13 +340,19 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         try:
             await self.client.async_ping()
+            self._outage_logged = False
             _LOGGER.debug("Health check passed for %s", self.server_name)
         except EmbyConnectionError as err:
-            _LOGGER.warning(
-                "Health check failed for %s: %s - re-enabling polling",
-                self.server_name,
-                err,
-            )
+            # #375: log the transition into outage once, not on every failed poll.
+            if not self._outage_logged:
+                self._outage_logged = True
+                _LOGGER.warning(
+                    "Health check failed for %s: %s - re-enabling polling",
+                    self.server_name,
+                    err,
+                )
+            else:
+                _LOGGER.debug("Health check still failing for %s: %s", self.server_name, err)
             self._on_websocket_error()
         except EmbyError as err:
             _LOGGER.warning(
@@ -580,6 +590,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
             # Success - reset failure counter
             self._consecutive_failures = 0
+            # #375: any successful contact ends the outage (re-arms its one log).
+            self._outage_logged = False
         except EmbyConnectionError as err:
             self._consecutive_failures += 1
             # Check if recovery is needed
@@ -976,6 +988,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             connected: True if connected, False if disconnected.
         """
         if connected:
+            # #375: a live WebSocket is successful contact; re-arm the outage log.
+            self._outage_logged = False
             _LOGGER.info(
                 "WebSocket connected, reducing poll interval to %d seconds",
                 WEBSOCKET_POLL_INTERVAL,
