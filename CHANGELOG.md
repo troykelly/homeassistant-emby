@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-05
+
+### Fixed
+- **WebSocket user events are parsed and invalidation is scoped to the affected user** (#348). Documented `UserDataChanged` and `UserDeleted` payloads are parsed, cache invalidation applies only to the affected user, and blank ids are ignored. Malformed or non-object payloads are logged and skipped without disconnecting.
+  - Known limitations (follow-ups, not in this release): removing a deleted user from the discovery cache is not yet done; non-dict `Data` on other WebSocket message types is not yet handled.
+- **Device conditions work with Home Assistant's condition contract** (#350). The device-condition factory returns a callable checker through Home Assistant's dispatcher, as Home Assistant expects (the platform checker is not awaited).
+- **Diagnostics are exported by normalized route, fail-closed** (#351). Endpoints are normalized when recorded: query strings are dropped, and every path segment not in a fixed Emby route allow-list is replaced with `{id}`. Totals, latency and errors stay per route.
+  - Known trade-off: an allow-listed word that appears in an id slot stays visible (for example `/Users/Items/Items`).
+  - Other exported identifiers (now-playing item IDs, device IDs) are out of scope for this change.
+
 ## [0.8.1] - 2026-12-05
 
 ### Fixed
