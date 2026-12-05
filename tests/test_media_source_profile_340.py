@@ -278,3 +278,90 @@ class TestAudioUnscopedRequest340:
 
         params = coordinator.get_stream_url.call_args.args[2]
         assert params["UserId"] == USER_A
+
+
+class TestVideoResolveScoped401:
+    """Issue #401: video stream resolution carries the configured user, never a session user."""
+
+    @pytest.mark.asyncio
+    async def test_configured_user_video_resolve_uses_a_while_b_active(
+        self, hass: HomeAssistant
+    ) -> None:
+        """AC: configured A resolves video as A while B's session is active first."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={},
+            users=[{"Id": USER_A, "Name": "A"}],
+        )
+        coordinator.get_stream_url = MagicMock(return_value="/stream")
+
+        media_source = EmbyMediaSource(hass)
+        item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/movie/movie-1", None)
+        await media_source.async_resolve_media(item)
+
+        kind, item_id, params = coordinator.get_stream_url.call_args.args
+        assert kind == "video"
+        assert item_id == "movie-1"
+        assert params["UserId"] == USER_A
+        assert USER_B not in params.values()
+
+    @pytest.mark.asyncio
+    async def test_unscoped_video_resolve_sends_no_user_id(self, hass: HomeAssistant) -> None:
+        """Unscoped entry -> video resolves with no UserId and no session fallback."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {})
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={},
+            users=[],
+        )
+        coordinator.get_stream_url = MagicMock(return_value="/stream")
+
+        media_source = EmbyMediaSource(hass)
+        item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/movie/movie-1", None)
+        await media_source.async_resolve_media(item)
+
+        params = coordinator.get_stream_url.call_args.args[2]
+        assert "UserId" not in params
+        assert USER_B not in params.values()
+
+
+class TestArtworkScoped401:
+    """Issue #401: artwork is derived from the configured user's items, never a session user."""
+
+    @pytest.mark.asyncio
+    async def test_library_artwork_comes_from_configured_user_views(
+        self, hass: HomeAssistant
+    ) -> None:
+        """AC: with B active first, the library thumbnail is A's view artwork only."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        views_a = [
+            {
+                "Id": "lib-a-movies",
+                "Name": "A Movies",
+                "CollectionType": "movies",
+                "ImageTags": {"Primary": "tag-a"},
+            }
+        ]
+        coordinator = _make_coordinator(
+            entry,
+            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            views_by_user={USER_A: views_a, USER_B: [{"Id": "lib-b", "Name": "B"}]},
+            users=[{"Id": USER_A, "Name": "A"}],
+        )
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source._async_browse_server(coordinator)
+
+        coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
+        assert [child.title for child in result.children] == ["A Movies"]
+        coordinator.get_image_url.assert_called_once_with("lib-a-movies")
+        assert result.children[0].thumbnail == "http://emby/image"

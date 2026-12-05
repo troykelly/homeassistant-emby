@@ -236,6 +236,7 @@ class TestPlayInstantMixService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -318,6 +319,7 @@ class TestPlayInstantMixService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -406,6 +408,7 @@ class TestPlaySimilarService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -487,6 +490,7 @@ class TestPlaySimilarService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -562,6 +566,7 @@ class TestPlaySimilarService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -638,6 +643,7 @@ class TestPlaySimilarService:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -716,6 +722,7 @@ class TestPlayInstantMixErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -792,6 +799,7 @@ class TestPlayInstantMixErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )

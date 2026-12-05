@@ -164,6 +164,7 @@ class TestParallelServiceExecution:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             options={
                 CONF_PREFIX_MEDIA_PLAYER: False,
