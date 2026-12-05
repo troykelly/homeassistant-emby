@@ -440,7 +440,12 @@ class TestGetUserIdForEntity:
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
     ) -> None:
-        """Test returns user_id from session."""
+        """Issue #401: the session user is ignored; no configured user means no identity.
+
+        This test previously asserted the session user was returned. That encoded
+        session identity, which the #401 contract removes, so it now asserts the
+        session user is not used.
+        """
         mock_config_entry.add_to_hass(hass)
         entity_reg = er.async_get(hass)
 
@@ -460,7 +465,8 @@ class TestGetUserIdForEntity:
         mock_coordinator.data = {"device-123": mock_session}
 
         result = _get_user_id_for_entity(hass, entry.entity_id, mock_coordinator)
-        assert result == "user-from-session"
+        assert result != "user-from-session"
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_user_id_from_config_entry(
@@ -739,6 +745,9 @@ class TestServiceHandlers:
     ) -> None:
         """Test mark_played service handler executes correctly."""
         mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, "user_id": "user-123"}
+        )
 
         sessions = [
             {
@@ -876,6 +885,9 @@ class TestServiceHandlers:
     ) -> None:
         """Test mark_unplayed service handler executes correctly."""
         mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, "user_id": "user-123"}
+        )
 
         sessions = [
             {
@@ -943,6 +955,9 @@ class TestServiceHandlers:
     ) -> None:
         """Test add_favorite service handler executes correctly."""
         mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, "user_id": "user-123"}
+        )
 
         sessions = [
             {
@@ -1010,6 +1025,9 @@ class TestServiceHandlers:
     ) -> None:
         """Test remove_favorite service handler executes correctly."""
         mock_config_entry.add_to_hass(hass)
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, "user_id": "user-123"}
+        )
 
         sessions = [
             {
@@ -1857,6 +1875,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2166,6 +2185,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2243,6 +2263,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2320,6 +2341,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2473,6 +2495,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2552,6 +2575,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2705,6 +2729,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -2784,6 +2809,7 @@ class TestServiceApiErrorHandling:
                 CONF_SSL: False,
                 CONF_API_KEY: "test-api-key",
                 CONF_VERIFY_SSL: True,
+                "user_id": "user-123",
             },
             unique_id="test-server-id",
         )
@@ -3074,3 +3100,87 @@ class TestServiceApiErrorHandling:
                 )
 
             assert "Library scan in progress" in str(exc_info.value)
+
+
+class TestServiceUserIdentity401:
+    """Issue #401: entity-level service identity comes from the configured user, never a session."""
+
+    @pytest.mark.asyncio
+    async def test_configured_user_wins_over_active_session_user(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """AC: configured A is used even when B's session is active on the entity."""
+        config_entry = MockConfigEntry(
+            domain=DOMAIN,
+            data={
+                CONF_HOST: "emby.local",
+                CONF_PORT: 8096,
+                CONF_SSL: False,
+                CONF_API_KEY: "test-api-key",
+                CONF_VERIFY_SSL: True,
+                "user_id": "user-a",
+            },
+            unique_id="test-server-id",
+        )
+        config_entry.add_to_hass(hass)
+        entity_reg = er.async_get(hass)
+        entry = entity_reg.async_get_or_create(
+            "media_player",
+            DOMAIN,
+            "test-server-id_device-123",
+            config_entry=config_entry,
+        )
+
+        mock_session = MagicMock()
+        mock_session.user_id = "user-b"
+        mock_coordinator = MagicMock()
+        mock_coordinator.data = {"device-123": mock_session}
+
+        result = _get_user_id_for_entity(hass, entry.entity_id, mock_coordinator)
+        assert result == "user-a"
+
+    @pytest.mark.asyncio
+    async def test_unscoped_entry_ignores_active_session_user(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+    ) -> None:
+        """Unscoped entry -> no service identity, even though a session user is active."""
+        mock_config_entry.add_to_hass(hass)
+        entity_reg = er.async_get(hass)
+        entry = entity_reg.async_get_or_create(
+            "media_player",
+            DOMAIN,
+            "test-server-id_device-123",
+            config_entry=mock_config_entry,
+        )
+
+        mock_session = MagicMock()
+        mock_session.user_id = "user-b"
+        mock_coordinator = MagicMock()
+        mock_coordinator.data = {"device-123": mock_session}
+
+        result = _get_user_id_for_entity(hass, entry.entity_id, mock_coordinator)
+        assert result is None
+
+    @pytest.mark.asyncio
+    async def test_entity_without_config_entry_has_no_user_identity(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Issue #401: an entity with no owning config entry has no service identity."""
+        entity_reg = er.async_get(hass)
+        entry = entity_reg.async_get_or_create(
+            "media_player",
+            DOMAIN,
+            "test-server-id_device-123",
+        )
+
+        mock_session = MagicMock()
+        mock_session.user_id = "user-b"
+        mock_coordinator = MagicMock()
+        mock_coordinator.data = {"device-123": mock_session}
+
+        result = _get_user_id_for_entity(hass, entry.entity_id, mock_coordinator)
+        assert result is None

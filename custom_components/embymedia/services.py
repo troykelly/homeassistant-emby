@@ -17,7 +17,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.service import async_register_admin_service
 
-from .const import DOMAIN, MAX_SEARCH_TERM_LENGTH
+from .const import DOMAIN, MAX_SEARCH_TERM_LENGTH, get_configured_user_id
 from .exceptions import EmbyConnectionError, EmbyError, EmbyNotFoundError
 
 if TYPE_CHECKING:
@@ -1543,24 +1543,14 @@ def _get_user_id_for_entity(
     parts = unique_id.split("_", 1)
     if len(parts) < 2:
         return None
-    device_id = parts[1]
 
-    # Look up session to get user ID
-    if coordinator.data is None:
-        return None
-
-    session = coordinator.data.get(device_id)
-    if session is not None and session.user_id:
-        user_id: str = session.user_id
-        return user_id
-
-    # Fallback to config entry user_id
+    # Issue #401: the configured user is the only service identity. A session
+    # user (whichever client is active) is never used, so an entity's service
+    # calls cannot act as another user.
     config_entry_id = entry.config_entry_id
     if config_entry_id:
         config_entry = hass.config_entries.async_get_entry(config_entry_id)
-        if config_entry:
-            user_id_from_config = config_entry.data.get("user_id")
-            if isinstance(user_id_from_config, str):
-                return user_id_from_config
+        if config_entry is not None:
+            return get_configured_user_id(config_entry)
 
     return None

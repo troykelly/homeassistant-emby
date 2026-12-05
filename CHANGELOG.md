@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **BREAKING (behaviour): video stream resolution and entity service calls use the configured Emby user only** (#401). Follow-up to #340.
+  - Video stream URLs now carry the configured user's `UserId`. Previously they carried no user identity. An unscoped entry sends no `UserId`.
+  - **Service contract change:** service calls that omit an explicit `user_id` (for example `play_similar`, `play_instant_mix`, `mark_played`, `mark_unplayed`, `add_favorite`, `remove_favorite`) now resolve the user from the entry's configured user, never from the entity's active session user. An entry with no configured user, or a session with a different user, no longer borrows that session's user.
+  - Migration: if service calls relied on the active session's user, pass `user_id` explicitly, or remove and re-add the Emby integration entry and choose the intended Emby user during setup.
+
 ## [0.8.4] - 2026-12-05
 
 ### Fixed

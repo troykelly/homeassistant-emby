@@ -2176,9 +2176,12 @@ class EmbyMediaSource(MediaSource):
             # Register session for cleanup tracking
             self.register_session(play_session_id, device_id)
         else:
-            url = coordinator.get_stream_url(
-                "video", item_id, {"Container": "mp4", "Static": "true"}
-            )
+            # Issue #401: scope video to the configured user, never a session user.
+            video_params = {"Container": "mp4", "Static": "true"}
+            configured_user_id = get_configured_user_id(coordinator.config_entry)
+            if configured_user_id:
+                video_params["UserId"] = configured_user_id
+            url = coordinator.get_stream_url("video", item_id, video_params)
             mime_type = MIME_TYPES.get(content_type, "video/mp4")
 
         return PlayMedia(url=url, mime_type=mime_type)
