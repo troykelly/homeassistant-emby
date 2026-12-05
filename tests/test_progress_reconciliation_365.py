@@ -17,6 +17,7 @@ import pytest
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
@@ -175,8 +176,12 @@ class TestBoundedReconciliation:
         release.set()
         await hass.async_block_till_done()
 
+        # 20 frames inside one 2 s debounce window: the first triggers one fetch;
+        # the rest are absorbed by the window timer, which has not fired yet.
         assert peak_in_flight == 1
-        assert mock_emby_client.async_get_sessions.await_count <= 2
+        assert mock_emby_client.async_get_sessions.await_count == 1
+        assert coordinator._reconcile_dirty is False
+        assert coordinator._reconcile_task is None
 
     @pytest.mark.asyncio
     async def test_burst_over_debounce_window_coalesces_to_one_trailing_refresh(
@@ -248,6 +253,9 @@ class TestUnloadCancelsPendingWork:
         await hass.async_block_till_done()
 
         assert mock_emby_client.async_get_sessions.await_count == fetches_at_unload
+        assert coordinator._reconcile_dirty is False
+        assert coordinator._reconcile_task is None
+        assert coordinator._debounce_unsub is None
 
 
 class TestPlaybackEventsUnchanged:
@@ -282,3 +290,242 @@ class TestPlaybackEventsUnchanged:
         types = [event.data.get("type") for event in events]
         assert "playback_started" in types
         assert "playback_stopped" in types
+
+
+class _FakeClock:
+    """Deterministic monotonic clock injected into the coordinator."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _with_clock(coordinator: EmbyDataUpdateCoordinator, clock: _FakeClock) -> None:
+    coordinator._monotonic = clock
+
+
+def _set_interval_ms(hass: HomeAssistant, entry: MockConfigEntry, interval_ms: int) -> None:
+    """Register the entry with hass and set the configured WebSocket subscription interval."""
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={"websocket_interval": interval_ms})
+
+
+async def _advance(hass: HomeAssistant, clock: _FakeClock, seconds: float) -> None:
+    """Advance the fake monotonic clock and fire any due HA timers."""
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    clock.now += seconds
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+    await hass.async_block_till_done()
+
+
+class TestDebouncedProgressAtLongInterval:
+    """REP-1: progress with a 10 s push interval stays inside the 2 s debounce."""
+
+    @pytest.mark.asyncio
+    async def test_steady_progress_with_ten_second_interval_is_debounced(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """No fresh push and 60 s of 1 Hz progress: at most one fetch per 2 s window."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        _set_interval_ms(hass, mock_config_entry, 10_000)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+
+        for _ in range(60):
+            coordinator._handle_websocket_message("PlaybackProgress", _progress(0))
+            await _advance(hass, clock, 1.0)
+
+        # 60 s elapsed with a 2 s debounce: at most one refresh per window (30) plus one.
+        assert mock_emby_client.async_get_sessions.await_count <= 31
+
+
+class TestFreshnessThreshold:
+    """REP-2: the freshness window derives from the configured subscription interval."""
+
+    @pytest.mark.asyncio
+    async def test_ten_second_interval_keeps_snapshot_fresh_for_twenty_seconds(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A 10 s subscription: a 12 s old snapshot is still fresh, so progress does not fetch."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        _set_interval_ms(hass, mock_config_entry, 10_000)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+        coordinator._handle_websocket_message("Sessions", [_session_frame()])
+        await hass.async_block_till_done()
+        await _advance(hass, clock, 12.0)
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(12))
+        await hass.async_block_till_done()
+
+        assert mock_emby_client.async_get_sessions.await_count == 0
+
+    @pytest.mark.asyncio
+    async def test_ten_second_interval_snapshot_older_than_twenty_seconds_reconciles(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A 10 s subscription: a 21 s old snapshot is stale, so progress reconciles once."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        _set_interval_ms(hass, mock_config_entry, 10_000)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+        coordinator._handle_websocket_message("Sessions", [_session_frame()])
+        await hass.async_block_till_done()
+        await _advance(hass, clock, 21.0)
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(21))
+        await hass.async_block_till_done()
+
+        assert mock_emby_client.async_get_sessions.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_default_interval_keeps_five_second_floor(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """The default 1.5 s subscription uses the 5 s floor: a 6 s old snapshot is stale."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+        coordinator._handle_websocket_message("Sessions", [_session_frame()])
+        await hass.async_block_till_done()
+        await _advance(hass, clock, 6.0)
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(6))
+        await hass.async_block_till_done()
+
+        assert mock_emby_client.async_get_sessions.await_count == 1
+
+
+class TestWallClockIndependence:
+    """REP-3: freshness uses a monotonic clock; a wall-clock jump cannot suppress reconciliation."""
+
+    @pytest.mark.asyncio
+    async def test_backward_wall_clock_jump_does_not_suppress_reconciliation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A snapshot 100 s old by monotonic time reconciles even after the wall clock jumps back."""
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+        coordinator._handle_websocket_message("Sessions", [_session_frame()])
+        await hass.async_block_till_done()
+        clock.now += 100.0
+
+        wall_now = datetime(2020, 1, 1)
+        with patch("custom_components.embymedia.coordinator.datetime") as fake_dt:
+            fake_dt.now.return_value = wall_now - timedelta(hours=5)
+            coordinator._handle_websocket_message("PlaybackProgress", _progress(100))
+            await hass.async_block_till_done()
+
+        assert mock_emby_client.async_get_sessions.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_snapshot_stamped_in_the_future_is_treated_as_stale(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A negative age (stamp ahead of the clock) must not count as fresh."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+        coordinator._last_sessions_push = clock.now + 50.0
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(1))
+        await hass.async_block_till_done()
+
+        assert mock_emby_client.async_get_sessions.await_count == 1
+
+
+class TestDebounceTrailingFlush:
+    """A progress frame dropped by the 2 s window is reconciled by one trailing timer."""
+
+    @pytest.mark.asyncio
+    async def test_dropped_progress_frame_gets_one_trailing_reconciliation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A frame inside the window is not lost: the window-end timer reconciles once."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        _set_interval_ms(hass, mock_config_entry, 10_000)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(0))
+        await hass.async_block_till_done()
+        assert mock_emby_client.async_get_sessions.await_count == 1
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(1))
+        await hass.async_block_till_done()
+        assert mock_emby_client.async_get_sessions.await_count == 1
+        assert coordinator._debounce_unsub is not None
+
+        await _advance(hass, clock, 3.0)
+
+        assert mock_emby_client.async_get_sessions.await_count == 2
+        assert coordinator._debounce_unsub is None
+
+
+class TestUnloadCancelsDebounceTimer:
+    """Unload while a debounced progress timer is pending leaves no trailing fetch."""
+
+    @pytest.mark.asyncio
+    async def test_shutdown_cancels_pending_debounce_timer(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A progress frame inside the window schedules a timer; unload cancels it."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        _set_interval_ms(hass, mock_config_entry, 10_000)
+        clock = _FakeClock()
+        _with_clock(coordinator, clock)
+        _mark_websocket_healthy(coordinator)
+
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(0))
+        await hass.async_block_till_done()
+        coordinator._handle_websocket_message("PlaybackProgress", _progress(1))
+        assert coordinator._debounce_unsub is not None
+
+        await coordinator.async_shutdown_websocket()
+        assert coordinator._debounce_unsub is None
+        fetches = mock_emby_client.async_get_sessions.await_count
+
+        await _advance(hass, clock, 5.0)
+
+        assert mock_emby_client.async_get_sessions.await_count == fetches

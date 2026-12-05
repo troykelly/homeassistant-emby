@@ -5,15 +5,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 import aiohttp
 from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -46,9 +48,11 @@ if TYPE_CHECKING:
 # Minimum time between WebSocket-triggered refreshes (debouncing)
 WEBSOCKET_REFRESH_DEBOUNCE = timedelta(seconds=2)
 
-# Issue #365: a pushed Sessions snapshot is fresh for this many seconds. The
-# default subscription sends Sessions every 1.5 s, so 5 s allows for jitter.
-WEBSOCKET_PUSH_FRESHNESS = 5
+# Issue #365: a pushed Sessions snapshot is fresh while its age is at most
+# max(WEBSOCKET_PUSH_FRESHNESS_FLOOR, WEBSOCKET_PUSH_FRESHNESS_FACTOR x the
+# configured subscription interval). The floor covers the 1.5 s default.
+WEBSOCKET_PUSH_FRESHNESS_FLOOR = 5
+WEBSOCKET_PUSH_FRESHNESS_FACTOR = 2
 
 # Emby uses ticks (100 nanoseconds) for time tracking
 EMBY_TICKS_PER_SECOND = 10_000_000
@@ -131,13 +135,19 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._consecutive_failures: int = 0
         self._max_consecutive_failures: int = 5
         # Debouncing for WebSocket-triggered refreshes
-        self._last_websocket_refresh: datetime | None = None
+        # Monotonic seconds of the last debounced WebSocket refresh (Issue #365).
+        self._last_websocket_refresh: float | None = None
         # Issue #365: single in-flight reconciliation gate. At most one refresh
         # runs and one trailing refresh is kept when a trigger arrives meanwhile.
         self._reconcile_task: asyncio.Task[None] | None = None
         self._reconcile_dirty: bool = False
+        # Injectable monotonic clock (seconds). Never the wall clock: a backward
+        # jump must not suppress reconciliation (Issue #365).
+        self._monotonic: Callable[[], float] = time.monotonic
         # Monotonic time of the last pushed Sessions frame (healthy-push freshness).
-        self._last_sessions_push: datetime | None = None
+        self._last_sessions_push: float | None = None
+        # Timer for a debounced progress reconciliation that a window dropped.
+        self._debounce_unsub: CALLBACK_TYPE | None = None
         # Playback tracking (Phase 18) - per user
         # Key is "{user_id}:{session_id}" to track per-user sessions
         self._playback_sessions: dict[str, dict[str, int | str]] = {}
@@ -806,15 +816,17 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         if message_type == "Sessions":
             # Direct session update from WebSocket
-            self._last_sessions_push = datetime.now()
+            self._last_sessions_push = self._monotonic()
             self._process_sessions_data(data)
         elif message_type == "PlaybackProgress":
             # Track playback progress for watch time statistics (Phase 18)
             self._track_playback_progress(data)
             # Issue #365: a healthy push already carries session state, so only
             # reconcile over REST when the pushed snapshot is absent or stale.
+            # Stale progress still goes through the 2 s debounce so a slow pusher
+            # cannot drive one REST fetch per frame.
             if not self._push_is_healthy():
-                self._trigger_reconciliation()
+                self._trigger_debounced_reconciliation()
         elif message_type == "PlaybackStarted":
             # Trigger a refresh to get latest session state (with debouncing)
             self._trigger_debounced_refresh()
@@ -844,24 +856,62 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
     def _trigger_debounced_refresh(self) -> None:
         """Trigger a refresh with debouncing to prevent excessive API calls."""
-        now = datetime.now()
+        now = self._monotonic()
         if (
             self._last_websocket_refresh is None
-            or now - self._last_websocket_refresh > WEBSOCKET_REFRESH_DEBOUNCE
+            or now - self._last_websocket_refresh > WEBSOCKET_REFRESH_DEBOUNCE.total_seconds()
         ):
             self._last_websocket_refresh = now
             self._trigger_reconciliation()
+
+    def _trigger_debounced_reconciliation(self) -> None:
+        """Debounce progress-driven reconciliation at the 2 s window (Issue #365).
+
+        A frame inside the window is not dropped: one trailing timer fires at the
+        window end so the final state is still reconciled.
+        """
+        now = self._monotonic()
+        window = WEBSOCKET_REFRESH_DEBOUNCE.total_seconds()
+        if self._last_websocket_refresh is None or now - self._last_websocket_refresh > window:
+            self._last_websocket_refresh = now
+            self._trigger_reconciliation()
+            return
+        if self._debounce_unsub is None:
+            delay = window - (now - self._last_websocket_refresh)
+            self._debounce_unsub = async_call_later(self.hass, delay, self._fire_debounced)
+
+    @callback
+    def _fire_debounced(self, _now: datetime) -> None:
+        """Run the trailing reconciliation scheduled by a debounced progress frame."""
+        self._debounce_unsub = None
+        self._last_websocket_refresh = self._monotonic()
+        self._trigger_reconciliation()
 
     def _push_is_healthy(self) -> bool:
         """Return True when a connected WebSocket delivered a fresh Sessions snapshot.
 
         Issue #365: progress frames skip REST only in this state. The snapshot is
-        fresh when it arrived within the subscription interval, scaled for slack.
+        fresh while its monotonic age is within the freshness window, which is
+        the larger of the floor and a multiple of the configured subscription
+        interval. A negative age (stamp ahead of the clock) is treated as stale.
         """
         if not self._websocket_enabled or self._last_sessions_push is None:
             return False
-        age = datetime.now() - self._last_sessions_push
-        return age <= timedelta(seconds=WEBSOCKET_PUSH_FRESHNESS)
+        age = self._monotonic() - self._last_sessions_push
+        if age < 0:
+            return False
+        return age <= self._push_freshness_seconds()
+
+    def _push_freshness_seconds(self) -> float:
+        """Return the freshness window derived from the configured subscription interval."""
+        interval_ms = self.config_entry.options.get(
+            CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
+        )
+        interval_seconds = float(interval_ms) / 1000
+        return max(
+            float(WEBSOCKET_PUSH_FRESHNESS_FLOOR),
+            WEBSOCKET_PUSH_FRESHNESS_FACTOR * interval_seconds,
+        )
 
     def _trigger_reconciliation(self) -> None:
         """Request a REST reconciliation through the single in-flight gate.
@@ -885,10 +935,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     return
         finally:
             self._reconcile_dirty = False
+            self._reconcile_task = None
 
     def _cancel_reconciliation(self) -> None:
-        """Cancel in-flight reconciliation and drop any trailing refresh."""
+        """Cancel in-flight reconciliation, pending debounce timer and trailing refresh."""
         self._reconcile_dirty = False
+        if self._debounce_unsub is not None:
+            self._debounce_unsub()
+            self._debounce_unsub = None
         if self._reconcile_task is not None:
             self._reconcile_task.cancel()
             self._reconcile_task = None
