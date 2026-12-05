@@ -513,6 +513,17 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         attrs: dict[str, object] = {}
 
+        # Media stream details (only when present, so idle state stays clean)
+        stream_attrs: dict[str, str | None] = {
+            "media_type_raw": self.media_type_raw,
+            "video_codec": self.video_codec,
+            "video_display_title": self.video_display_title,
+            "audio_codec": self.audio_codec,
+            "audio_channel_layout": self.audio_channel_layout,
+            "audio_display_title": self.audio_display_title,
+        }
+        attrs.update({key: value for key, value in stream_attrs.items() if value is not None})
+
         # Queue information
         if session.queue_item_ids:
             attrs["queue_size"] = len(session.queue_item_ids)

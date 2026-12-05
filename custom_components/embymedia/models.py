@@ -317,9 +317,13 @@ def parse_media_item(data: EmbyNowPlayingItem) -> EmbyMediaItem:
 
     media_streams_data = data.get("MediaStreams", [])
     media_streams: tuple[EmbyMediaStream, ...] = ()
-    if media_streams_data:
+    # A non-list MediaStreams (e.g. a bare dict or string) is treated as absent.
+    if isinstance(media_streams_data, list) and media_streams_data:
         parsed_streams: list[EmbyMediaStream] = []
         for stream in media_streams_data:
+            # Skip non-dict entries (None, strings, numbers) instead of raising.
+            if not isinstance(stream, dict):
+                continue
             raw_type = stream.get("Type")
             if not isinstance(raw_type, str):
                 continue
