@@ -174,21 +174,6 @@ async def _settle() -> None:
         await asyncio.sleep(0)
 
 
-async def _wait_for_count(events: list[object], expected: int) -> None:
-    """Yield to the loop until ``events`` reaches ``expected`` or the bound is hit.
-
-    A fixed number of ticks is timing-sensitive under full-suite load: bus
-    delivery can still be pending when a fixed settle ends. This waits for the
-    expected count with a bounded number of loop ticks and never hangs. It does
-    not assert: a dropped event leaves the count short, and the caller's exact
-    assertion then fails with the actual count.
-    """
-    for _ in range(1000):
-        if len(events) >= expected:
-            return
-        await asyncio.sleep(0)
-
-
 class TestBurstReplayCoalesces:
     """Acceptance 1: 1000-frame burst -> one pending wakeup, O(users) work per flush."""
 
@@ -254,11 +239,23 @@ class TestExternalEventsNotCoalesced:
         """embymedia_library_updated is an external automation event: never coalesced."""
         coordinator, _client, _entry, _clock = _make_coordinator(hass)
         events: list[object] = []
-        hass.bus.async_listen("embymedia_library_updated", lambda e: events.append(e))
+        loop = asyncio.get_running_loop()
+        all_delivered: asyncio.Future[None] = loop.create_future()
 
-        for index in range(50):
-            coordinator._handle_websocket_message("LibraryChanged", _library_frame(index))
-        await _wait_for_count(events, 50)
+        def _on_event(event: object) -> None:
+            events.append(event)
+            if len(events) >= 50 and not all_delivered.done():
+                all_delivered.set_result(None)
+
+        unsub = hass.bus.async_listen("embymedia_library_updated", _on_event)
+        try:
+            for index in range(50):
+                coordinator._handle_websocket_message("LibraryChanged", _library_frame(index))
+            # Wait on the actual delivered events, not on a loop-tick budget. If the
+            # 50th event never arrives, wait_for raises TimeoutError and the test fails.
+            await asyncio.wait_for(all_delivered, timeout=5)
+        finally:
+            unsub()
 
         assert len(events) == 50
 
