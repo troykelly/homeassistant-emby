@@ -195,6 +195,9 @@ class EmbyPlaybackState:
         is_muted: Whether audio is muted.
         volume_level: Volume level 0.0-1.0, or None if unknown.
         play_method: How content is being played (DirectPlay, Transcode).
+        shuffle: Reported shuffle state, or None if the client did not report it.
+        repeat_mode: Reported Emby repeat mode ("RepeatNone", "RepeatOne",
+            "RepeatAll"), or None if the client did not report it.
     """
 
     position_seconds: float = 0.0
@@ -203,6 +206,8 @@ class EmbyPlaybackState:
     is_muted: bool = False
     volume_level: float | None = None
     play_method: str | None = None
+    shuffle: bool | None = None
+    repeat_mode: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -382,6 +387,8 @@ def parse_play_state(data: EmbyPlayState) -> EmbyPlaybackState:
         is_muted=data.get("IsMuted", False),
         volume_level=volume / 100.0 if volume is not None else None,
         play_method=data.get("PlayMethod"),
+        shuffle=data.get("Shuffle"),
+        repeat_mode=data.get("RepeatMode"),
     )
 
 

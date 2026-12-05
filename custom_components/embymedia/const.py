@@ -346,7 +346,8 @@ class EmbyPlayState(TypedDict):
     SubtitleStreamIndex: NotRequired[int]
     MediaSourceId: NotRequired[str]
     PlayMethod: NotRequired[str]  # "DirectPlay", "Transcode", etc.
-    RepeatMode: NotRequired[str]
+    RepeatMode: NotRequired[str]  # "RepeatNone", "RepeatOne", "RepeatAll"
+    Shuffle: NotRequired[bool]
 
 
 class EmbyQueueItem(TypedDict):

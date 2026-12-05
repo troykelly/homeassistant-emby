@@ -23,6 +23,7 @@ from homeassistant.components.media_player.browse_media import (
 )
 from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -172,24 +173,28 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             | MediaPlayerEntityFeature.PLAY_MEDIA
             | MediaPlayerEntityFeature.BROWSE_MEDIA
             | MediaPlayerEntityFeature.MEDIA_ENQUEUE
-            | MediaPlayerEntityFeature.SHUFFLE_SET
-            | MediaPlayerEntityFeature.REPEAT_SET
             | MediaPlayerEntityFeature.SEARCH_MEDIA
         )
+        commands = session.supported_commands
 
         # Volume control if supported
-        if "SetVolume" in session.supported_commands:
+        if "SetVolume" in commands:
             features |= MediaPlayerEntityFeature.VOLUME_SET
-        if "Mute" in session.supported_commands:
+        if "Mute" in commands:
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
+
+        # Shuffle and repeat only when the client lists the command we send (issue #356)
+        if "SetShuffleQueue" in commands:
+            features |= MediaPlayerEntityFeature.SHUFFLE_SET
+        if "SetRepeatMode" in commands:
+            features |= MediaPlayerEntityFeature.REPEAT_SET
 
         # Seek if playback supports it
         if session.play_state and session.play_state.can_seek:
             features |= MediaPlayerEntityFeature.SEEK
 
-        # Clear playlist if there's a queue
-        if session.queue_item_ids:
-            features |= MediaPlayerEntityFeature.CLEAR_PLAYLIST
+        # CLEAR_PLAYLIST is intentionally never advertised: Emby has no verified
+        # queue-clear command, and Stop does not clear the client queue (issue #356).
 
         return features
 
@@ -662,16 +667,43 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def async_clear_playlist(self) -> None:
-        """Clear the playback queue.
+        """Clear the playback queue. Not supported.
 
-        Stops playback to clear the current queue since Emby
-        doesn't have a direct "clear queue" command.
+        Emby has no verified queue-clear command. Stop does not establish
+        that the client removed its queue, so it is never sent as a clear
+        and the queue is left untouched (issue #356).
+
+        Raises:
+            HomeAssistantError: Always, because clearing the queue is unsupported.
         """
-        session = self.session
-        if session is None:
-            return
+        raise HomeAssistantError(
+            "Clearing the queue is not supported by this Emby client; "
+            "use stop to end playback instead"
+        )
 
-        await self.coordinator.client.async_stop_playback(session.session_id)
+    @property
+    def shuffle(self) -> bool | None:
+        """Return the shuffle state reported by the session, or None if unknown."""
+        session = self.session
+        if session is None or session.play_state is None:
+            return None
+        return session.play_state.shuffle
+
+    @property
+    def repeat(self) -> RepeatMode | None:
+        """Return the repeat mode reported by the session, or None if unknown."""
+        session = self.session
+        if session is None or session.play_state is None:
+            return None
+        emby_to_ha: dict[str, RepeatMode] = {
+            "RepeatNone": RepeatMode.OFF,
+            "RepeatOne": RepeatMode.ONE,
+            "RepeatAll": RepeatMode.ALL,
+        }
+        repeat_mode = session.play_state.repeat_mode
+        if repeat_mode is None:
+            return None
+        return emby_to_ha.get(repeat_mode)
 
     async def async_media_next_track(self) -> None:
         """Send next track command."""

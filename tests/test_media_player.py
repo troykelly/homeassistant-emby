@@ -2163,12 +2163,16 @@ class TestClearPlaylist:
     """Tests for clear playlist functionality."""
 
     @pytest.mark.asyncio
-    async def test_supported_features_includes_clear_playlist_when_queue(
+    async def test_supported_features_excludes_clear_playlist_when_queue(
         self,
         hass: HomeAssistant,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test CLEAR_PLAYLIST feature is included when session has queue."""
+        """CLEAR_PLAYLIST is not advertised even with a queue (issue #356).
+
+        Updated from the always-advertise-on-queue behaviour: Emby has no verified
+        queue-clear command, so clear is withheld and Stop is never a clear.
+        """
         from homeassistant.components.media_player import MediaPlayerEntityFeature
 
         from custom_components.embymedia.media_player import EmbyMediaPlayer
@@ -2185,7 +2189,7 @@ class TestClearPlaylist:
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
         features = player.supported_features
 
-        assert features & MediaPlayerEntityFeature.CLEAR_PLAYLIST
+        assert not (features & MediaPlayerEntityFeature.CLEAR_PLAYLIST)
 
     @pytest.mark.asyncio
     async def test_supported_features_excludes_clear_playlist_when_no_queue(
@@ -2213,12 +2217,18 @@ class TestClearPlaylist:
         assert not (features & MediaPlayerEntityFeature.CLEAR_PLAYLIST)
 
     @pytest.mark.asyncio
-    async def test_async_clear_playlist(
+    async def test_async_clear_playlist_raises_and_preserves_queue(
         self,
         hass: HomeAssistant,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test async_clear_playlist calls stop to clear the queue."""
+        """Clear raises and never sends Stop as a stand-in (issue #356).
+
+        Updated from the Stop-as-clear behaviour: Stop does not establish that the
+        client removed its queue, so clear is unsupported and the queue is preserved.
+        """
+        from homeassistant.exceptions import HomeAssistantError
+
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         session = MagicMock()
@@ -2230,24 +2240,28 @@ class TestClearPlaylist:
         mock_coordinator.client.async_stop_playback = AsyncMock()
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
-        await player.async_clear_playlist()
+        with pytest.raises(HomeAssistantError):
+            await player.async_clear_playlist()
 
-        mock_coordinator.client.async_stop_playback.assert_called_once_with("session-abc")
+        mock_coordinator.client.async_stop_playback.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_async_clear_playlist_no_session(
+    async def test_async_clear_playlist_no_session_raises(
         self,
         hass: HomeAssistant,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test async_clear_playlist does nothing when no session."""
+        """Clear is unsupported regardless of session state; it never sends Stop."""
+        from homeassistant.exceptions import HomeAssistantError
+
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         mock_coordinator.get_session.return_value = None
         mock_coordinator.client.async_stop_playback = AsyncMock()
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
-        await player.async_clear_playlist()
+        with pytest.raises(HomeAssistantError):
+            await player.async_clear_playlist()
 
         mock_coordinator.client.async_stop_playback.assert_not_called()
 
