@@ -592,3 +592,60 @@ class TestMetricsRouteAggregation:
         assert route is not None
         assert route.call_count == 1000
         asyncio.run(client.close())
+
+
+class TestMetricsFailClosedRouteMasking:
+    """Review finding on #391: unknown shapes must never export raw ids or names."""
+
+    def test_unlisted_position_guid_is_masked(self) -> None:
+        """A GUID-shaped segment in an unlisted position is masked, not exported."""
+        from custom_components.embymedia.metrics import normalize_route
+
+        result = normalize_route("/Foo/9f8e7d6c5b4a3928")
+        assert "9f8e7d6c5b4a3928" not in result
+        assert result == "/{id}/{id}"
+
+    def test_session_id_before_fixed_words_is_masked(self) -> None:
+        """A session ID is masked even though it sits between fixed words."""
+        from custom_components.embymedia.metrics import normalize_route
+
+        result = normalize_route("/Sessions/abc/Playing/Stop")
+        assert "abc" not in result
+        assert result == "/Sessions/{id}/Playing/Stop"
+
+    def test_user_name_in_user_position_is_masked(self) -> None:
+        """A user name (not a numeric id) in the user position is masked."""
+        from custom_components.embymedia.metrics import normalize_route
+
+        result = normalize_route("/Users/Alice/Items")
+        assert "Alice" not in result
+        assert result == "/Users/{id}/Items"
+
+    def test_unknown_plain_word_is_masked_by_default(self) -> None:
+        """Deny by default: an unknown non-fixed word is masked, not exported."""
+        from custom_components.embymedia.metrics import normalize_route
+
+        result = normalize_route("/Customer/Secretword")
+        assert "Secretword" not in result
+        assert result == "/{id}/{id}"
+
+    def test_fixed_words_remain_unmasked(self) -> None:
+        """Known Emby route words are kept so the route stays useful."""
+        from custom_components.embymedia.metrics import normalize_route
+
+        assert normalize_route("/Items/Counts") == "/Items/Counts"
+        assert normalize_route("/System/Info") == "/System/Info"
+        assert normalize_route("/Sessions/s1/Playing/Stop") == "/Sessions/{id}/Playing/Stop"
+
+    def test_exported_keys_never_contain_reviewer_examples(self) -> None:
+        """Exported keys for the reviewer's inputs contain no raw id or name."""
+        from custom_components.embymedia.metrics import MetricsCollector
+
+        collector = MetricsCollector()
+        collector.record_api_call("/Foo/9f8e7d6c5b4a3928", 1.0)
+        collector.record_api_call("/Sessions/abc/Playing/Stop", 1.0)
+        collector.record_api_call("/Users/Alice/Items", 1.0)
+
+        exported = str(collector.to_diagnostics()["api_calls"])
+        for raw in ("9f8e7d6c5b4a3928", "abc", "Alice"):
+            assert raw not in exported

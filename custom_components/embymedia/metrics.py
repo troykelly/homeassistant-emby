@@ -13,59 +13,104 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     pass
 
-# Emby path segments that are followed by a dynamic identifier (user, session,
-# item, playlist, collection, series, timer ...). A segment directly after one
-# of these is treated as an identifier only when it is identifier-shaped (see
-# _looks_like_id), so static action words such as "Counts" or "Stop" survive.
-_ID_PARENT_SEGMENTS: frozenset[str] = frozenset(
+# Fixed Emby route words (collection names, actions and sub-resources) that the
+# client emits in static path positions. These are the only segments exported
+# verbatim; everything else is masked (fail closed, see normalize_route).
+_FIXED_ROUTE_WORDS: frozenset[str] = frozenset(
     {
-        "Users",
-        "Sessions",
-        "Items",
-        "Shows",
-        "Playlists",
-        "Collections",
+        "ActiveEncodings",
+        "ActivityLog",
         "Artists",
-        "Persons",
-        "Studios",
-        "Genres",
-        "MusicGenres",
-        "Timers",
-        "SeriesTimers",
-        "PlayedItems",
-        "FavoriteItems",
-        "Running",
+        "Channels",
+        "Collections",
+        "Counts",
+        "Defaults",
         "Devices",
+        "Entries",
+        "FavoriteItems",
+        "Genres",
+        "InstantMix",
+        "Info",
+        "Items",
+        "LiveTv",
+        "Library",
+        "MusicGenres",
+        "NextUp",
+        "PlayedItems",
+        "Persons",
+        "Playing",
+        "Playlists",
+        "Plugins",
+        "Programs",
+        "Public",
+        "Recommended",
+        "Recordings",
+        "Refresh",
+        "Restart",
+        "Running",
+        "ScheduledTasks",
+        "SeriesTimers",
+        "Sessions",
+        "Shows",
+        "Shutdown",
+        "Studios",
+        "System",
+        "Tags",
+        "Timers",
+        "Users",
+        "Videos",
+        "VirtualFolders",
+        "Years",
+        "Command",
+        "Message",
+        "Seasons",
+        "Episodes",
+        "Latest",
+        "Similar",
+        "PlaybackInfo",
+        "Suggestions",
+        "Views",
+        "Stop",
     }
 )
 
 
-def _looks_like_id(segment: str) -> bool:
-    """Return True if a path segment is shaped like a dynamic identifier.
+def _segment_to_route(segment: str) -> str:
+    """Map one raw path segment to its exported form (fail closed).
 
-    An identifier contains a digit, or is at least 8 characters of
-    alphanumerics, dashes or underscores. Pure words such as ``Counts``,
-    ``Stop`` or ``Info`` are not identifiers.
+    A segment is kept verbatim only when it is a known fixed Emby route word.
+    Any other segment (a numeric or GUID-like id, a user name, an unknown
+    word) is replaced with ``{id}``. An empty segment (from ``//`` or a
+    leading slash) stays empty.
 
     Args:
-        segment: One path segment.
+        segment: One raw path segment.
 
     Returns:
-        True when the segment should be masked.
+        The segment itself if it is fixed, ``""`` if empty, else ``{id}``.
     """
-    if any(char.isdigit() for char in segment):
-        return True
-    return len(segment) >= 8 and all(char.isalnum() or char in "-_" for char in segment)
+    if not segment or segment in _FIXED_ROUTE_WORDS:
+        return segment
+    return "{id}"
 
 
 def normalize_route(endpoint: str) -> str:
     """Return a bounded route template for an API endpoint (issue #351).
 
-    Query strings (which carry search terms and credentials) are dropped, a
-    trailing slash is ignored, and the identifier segment that follows a
-    known Emby collection segment is replaced with ``{id}``. Static segments
-    such as ``Items`` or ``Playing`` are kept, so the result is stable across
-    users, items, sessions and search terms.
+    Rule (fail closed): the query string is dropped, a trailing slash is
+    ignored, and every path segment is exported as-is only if it is a known
+    fixed Emby route word. Every other segment, including any id, GUID, user
+    name, session id or unknown word in any position, is replaced with
+    ``{id}``. Unknown shapes are therefore masked by default rather than
+    exported raw.
+
+    The decision for each segment depends only on that segment, never on its
+    neighbours. The rule therefore does not need the previous segment, so
+    there is no positional state to get out of step with the masked output.
+
+    Utility trade-off: a non-Emby word in a static position is masked too, so
+    a fixed word missing from ``_FIXED_ROUTE_WORDS`` appears as ``{id}`` until
+    the list is extended.
 
     Args:
         endpoint: Raw endpoint, possibly including a query string.
@@ -74,15 +119,7 @@ def normalize_route(endpoint: str) -> str:
         Normalized route template, e.g. ``/Users/{id}/Items``.
     """
     path = endpoint.split("?", 1)[0].rstrip("/")
-    segments = path.split("/")
-    normalized: list[str] = []
-    for index, segment in enumerate(segments):
-        previous = segments[index - 1] if index > 0 else ""
-        if previous in _ID_PARENT_SEGMENTS and _looks_like_id(segment):
-            normalized.append("{id}")
-        else:
-            normalized.append(segment)
-    return "/".join(normalized) or "/"
+    return "/".join(_segment_to_route(segment) for segment in path.split("/")) or "/"
 
 
 @dataclass
