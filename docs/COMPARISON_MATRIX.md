@@ -176,7 +176,7 @@ This document provides a comprehensive comparison between this custom Emby Media
 | Remove Favorite  | ✅        | ❌            | ❌            |
 | Play Instant Mix | ✅        | ❌            | ❌            |
 | Play Similar     | ✅        | ❌            | ❌            |
-| Clear Queue      | ✅        | ❌            | ❌            |
+| Clear Queue      | ❌ (stop only; use Stop) | ❌ | ❌ |
 
 ### Library Services
 

@@ -487,11 +487,11 @@ target:
 
 This service stops the current playback. To stop playback, `media_player.media_stop` is the equivalent entity action.
 
-**Example Automation:**
+**Example Automation** (stops playback when leaving home; the queue is not cleared; the entity equivalent is `media_player.media_stop`):
 
 ```yaml
 automation:
-  - alias: "Clear queue when leaving home"
+  - alias: "Stop playback when leaving home"
     trigger:
       - platform: state
         entity_id: person.john
@@ -501,6 +501,8 @@ automation:
         target:
           entity_id: media_player.living_room_tv
 ```
+
+To stop playback without the service, use `media_player.media_stop` on the same entity.
 
 ### embymedia.create_playlist
 
