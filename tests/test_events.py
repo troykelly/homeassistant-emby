@@ -1159,3 +1159,108 @@ class TestUserDeletedPayloadShapes:
         await hass.async_block_till_done()
 
         assert len(events) == 0
+
+
+BLANK_IDS = ["", "   ", "\t\n"]
+
+
+class TestBlankIdentifiersRejected:
+    """Empty or whitespace-only ids are treated as missing: no event, no invalidation."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_user_deleted_id_is_ignored(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """UserDeleted with a blank string id, or a blank legacy UserId, fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={})
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", blank)
+        coordinator._handle_websocket_message("UserDeleted", {"UserId": blank})
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_envelope_user_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank envelope UserId with items lacking their own UserId fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(
+            discovery_coordinators={blank: coord, "   ": coord}
+        )
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": blank, "UserDataList": [{"ItemId": "item1"}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_item_user_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank item UserId with no usable envelope id fires nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={blank: coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserDataList": [{"ItemId": "item1", "UserId": blank}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("blank", BLANK_IDS)
+    async def test_blank_item_id_produces_no_event_or_invalidation(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        blank: str,
+    ) -> None:
+        """A blank ItemId fires no event and does not invalidate the user's cache."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord = MagicMock()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators={"userA": coord})
+
+        events = async_capture_events(hass, "embymedia_user_data_changed")
+
+        coordinator._handle_websocket_message(
+            "UserDataChanged",
+            {"UserId": "userA", "UserDataList": [{"ItemId": blank}]},
+        )
+        await hass.async_block_till_done()
+
+        assert len(events) == 0
+        coord.invalidate_cache_for_user.assert_not_called()

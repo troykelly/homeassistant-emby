@@ -1275,8 +1275,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
 
 def _non_empty_str(value: object) -> str | None:
-    """Return value if it is a non-empty string, otherwise None."""
-    return value if isinstance(value, str) and value else None
+    """Return the stripped value if it is a non-blank string, otherwise None."""
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    return stripped or None
 
 
 def _parse_deleted_user_id(data: object) -> str | None:
