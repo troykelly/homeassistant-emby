@@ -2212,29 +2212,22 @@ class TestRequestPostErrors:
 
 
 class TestStreamUrls:
-    """Test stream URL generation for media source."""
+    """Upstream stream builders carry no server credential in the URL (#342)."""
 
     def test_get_video_stream_url_direct(self) -> None:
-        """Test video stream URL with direct play."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
+        """Video stream URL has no api_key; the key is sent in the header instead."""
+        client = EmbyClient(host="emby.local", port=8096, api_key="test-api-key")
         url = client.get_video_stream_url("video-123")
         assert "emby.local:8096" in url
         assert "/Videos/video-123/stream" in url
-        assert "api_key=test-api-key" in url
+        assert "api_key" not in url
+        assert "test-api-key" not in url
         assert "Static=true" in url
         assert "Container=mp4" in url
 
     def test_get_video_stream_url_transcode(self) -> None:
-        """Test video stream URL with transcoding parameters."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
+        """Video stream URL with transcoding parameters."""
+        client = EmbyClient(host="emby.local", port=8096, api_key="test-api-key")
         url = client.get_video_stream_url(
             "video-123",
             container="mkv",
@@ -2250,14 +2243,11 @@ class TestStreamUrls:
         assert "AudioCodec=aac" in url
         assert "MaxWidth=1920" in url
         assert "MaxHeight=1080" in url
+        assert "test-api-key" not in url
 
     def test_get_video_stream_url_with_audio_subtitle_index(self) -> None:
-        """Test video stream URL with audio and subtitle stream indices."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
+        """Video stream URL with audio and subtitle stream indices."""
+        client = EmbyClient(host="emby.local", port=8096, api_key="test-api-key")
         url = client.get_video_stream_url(
             "video-123",
             audio_stream_index=1,
@@ -2266,114 +2256,10 @@ class TestStreamUrls:
         assert "AudioStreamIndex=1" in url
         assert "SubtitleStreamIndex=2" in url
 
-    def test_get_audio_stream_url_direct(self) -> None:
-        """Test audio stream URL with direct play."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_audio_stream_url("audio-123")
-        assert "emby.local:8096" in url
-        assert "/Audio/audio-123/stream" in url
-        assert "api_key=test-api-key" in url
-        assert "Static=true" in url
-        assert "Container=mp3" in url
-
-    def test_get_audio_stream_url_transcode(self) -> None:
-        """Test audio stream URL with transcoding."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_audio_stream_url(
-            "audio-123",
-            container="flac",
-            static=False,
-            audio_codec="flac",
-            max_bitrate=320000,
-        )
-        assert "Container=flac" in url
-        assert "Static=false" in url
-        assert "AudioCodec=flac" in url
-        assert "MaxAudioBitRate=320000" in url
-
-    def test_get_hls_url(self) -> None:
-        """Test HLS adaptive streaming URL generation."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_hls_url("video-123")
-        assert "emby.local:8096" in url
-        assert "/Videos/video-123/master.m3u8" in url
-        assert "api_key=test-api-key" in url
-
     def test_stream_urls_with_ssl(self) -> None:
-        """Test stream URLs with HTTPS."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8920,
-            api_key="test-api-key",
-            ssl=True,
-        )
-        video_url = client.get_video_stream_url("video-123")
-        audio_url = client.get_audio_stream_url("audio-123")
-        hls_url = client.get_hls_url("video-123")
-
-        assert video_url.startswith("https://")
-        assert audio_url.startswith("https://")
-        assert hls_url.startswith("https://")
-
-    def test_get_user_image_url_basic(self) -> None:
-        """Test user image URL generation with basic parameters."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_user_image_url("user-123")
-        assert "emby.local:8096" in url
-        assert "/Users/user-123/Images/Primary" in url
-        assert "api_key=test-api-key" in url
-
-    def test_get_user_image_url_with_tag(self) -> None:
-        """Test user image URL with cache tag."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_user_image_url("user-123", image_tag="abc123")
-        assert "tag=abc123" in url
-
-    def test_get_user_image_url_with_dimensions(self) -> None:
-        """Test user image URL with size constraints."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-api-key",
-        )
-        url = client.get_user_image_url(
-            "user-123",
-            max_width=100,
-            max_height=100,
-        )
-        assert "maxWidth=100" in url
-        assert "maxHeight=100" in url
-
-    def test_get_user_image_url_with_ssl(self) -> None:
-        """Test user image URL with HTTPS."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8920,
-            api_key="test-api-key",
-            ssl=True,
-        )
-        url = client.get_user_image_url("user-123")
-        assert url.startswith("https://")
+        """Stream URLs use HTTPS when the client is configured for SSL."""
+        client = EmbyClient(host="emby.local", port=8920, api_key="test-api-key", ssl=True)
+        assert client.get_video_stream_url("video-123").startswith("https://")
 
 
 class TestBrowseCacheIntegration:

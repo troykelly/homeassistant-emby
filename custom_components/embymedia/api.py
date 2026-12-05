@@ -2005,7 +2005,6 @@ class EmbyClient:
         """
         url = f"{self.base_url}/Videos/{item_id}/stream"
         params: list[str] = [
-            f"api_key={self._api_key}",
             f"Container={container}",
             f"Static={'true' if static else 'false'}",
         ]
@@ -2022,82 +2021,6 @@ class EmbyClient:
             params.append(f"AudioStreamIndex={audio_stream_index}")
         if subtitle_stream_index is not None:
             params.append(f"SubtitleStreamIndex={subtitle_stream_index}")
-
-        return f"{url}?{'&'.join(params)}"
-
-    def get_audio_stream_url(
-        self,
-        item_id: str,
-        container: str = "mp3",
-        static: bool = True,
-        audio_codec: str | None = None,
-        max_bitrate: int | None = None,
-    ) -> str:
-        """Generate URL for audio streaming.
-
-        Args:
-            item_id: Audio item ID.
-            container: Output format (mp3, flac, aac).
-            static: Direct play without transcoding.
-            audio_codec: Audio codec for transcoding.
-            max_bitrate: Maximum bitrate in bps.
-
-        Returns:
-            Full streaming URL with authentication.
-        """
-        url = f"{self.base_url}/Audio/{item_id}/stream"
-        params: list[str] = [
-            f"api_key={self._api_key}",
-            f"Container={container}",
-            f"Static={'true' if static else 'false'}",
-        ]
-
-        if audio_codec is not None:
-            params.append(f"AudioCodec={audio_codec}")
-        if max_bitrate is not None:
-            params.append(f"MaxAudioBitRate={max_bitrate}")
-
-        return f"{url}?{'&'.join(params)}"
-
-    def get_hls_url(self, item_id: str) -> str:
-        """Generate HLS adaptive streaming URL.
-
-        Args:
-            item_id: Video item ID.
-
-        Returns:
-            HLS master playlist URL with authentication.
-        """
-        url = f"{self.base_url}/Videos/{item_id}/master.m3u8"
-        return f"{url}?api_key={self._api_key}"
-
-    def get_user_image_url(
-        self,
-        user_id: str,
-        image_tag: str | None = None,
-        max_width: int | None = None,
-        max_height: int | None = None,
-    ) -> str:
-        """Generate URL for user profile image (avatar).
-
-        Args:
-            user_id: User ID.
-            image_tag: Optional image tag for cache busting.
-            max_width: Optional maximum width for image.
-            max_height: Optional maximum height for image.
-
-        Returns:
-            Full URL to the user's profile image with authentication.
-        """
-        url = f"{self.base_url}/Users/{user_id}/Images/Primary"
-        params: list[str] = [f"api_key={self._api_key}"]
-
-        if image_tag is not None:
-            params.append(f"tag={image_tag}")
-        if max_width is not None:
-            params.append(f"maxWidth={max_width}")
-        if max_height is not None:
-            params.append(f"maxHeight={max_height}")
 
         return f"{url}?{'&'.join(params)}"
 
@@ -2225,7 +2148,6 @@ class EmbyClient:
         """
         url = f"{self.base_url}/Audio/{item_id}/universal"
         params: list[str] = [
-            f"api_key={self._api_key}",
             f"UserId={user_id}",
             f"DeviceId={device_id}",
         ]

@@ -33,8 +33,8 @@ class TestAudioUniversalEndpoint:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = (
-            "http://emby.local:8096/Audio/123/universal?api_key=xyz"
+        mock_coordinator.get_stream_url.return_value = (
+            "/api/embymedia/stream/s/audio/audio-item-456?authSig=x"
         )
         mock_coordinator.config_entry.options = {}
 
@@ -47,11 +47,12 @@ class TestAudioUniversalEndpoint:
         result = await media_source.async_resolve_media(item)
 
         # Verify universal audio URL was used
-        mock_coordinator.client.get_universal_audio_url.assert_called_once()
-        call_kwargs = mock_coordinator.client.get_universal_audio_url.call_args
-        assert call_kwargs.kwargs["item_id"] == "audio-item-456"
-        assert "device_id" in call_kwargs.kwargs
-        assert result.url == "http://emby.local:8096/Audio/123/universal?api_key=xyz"
+        mock_coordinator.get_stream_url.assert_called_once()
+        kind, item_id, params = mock_coordinator.get_stream_url.call_args.args
+        assert kind == "audio"
+        assert item_id == "audio-item-456"
+        assert "DeviceId" in params
+        assert result.url == "/api/embymedia/stream/s/audio/audio-item-456?authSig=x"
 
     @pytest.mark.asyncio
     async def test_audio_resolution_includes_device_id(self) -> None:
@@ -62,7 +63,7 @@ class TestAudioUniversalEndpoint:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = "http://test.url"
+        mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
@@ -70,8 +71,8 @@ class TestAudioUniversalEndpoint:
 
         await media_source.async_resolve_media(item)
 
-        call_kwargs = mock_coordinator.client.get_universal_audio_url.call_args.kwargs
-        assert call_kwargs["device_id"] == "homeassistant-my-ha-uuid"
+        params = mock_coordinator.get_stream_url.call_args.args[2]
+        assert params["DeviceId"] == "homeassistant-my-ha-uuid"
 
     @pytest.mark.asyncio
     async def test_audio_resolution_returns_correct_mime_type(self) -> None:
@@ -82,7 +83,7 @@ class TestAudioUniversalEndpoint:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = "http://test.url"
+        mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
@@ -101,7 +102,7 @@ class TestAudioUniversalEndpoint:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = "http://test.url"
+        mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
@@ -109,7 +110,7 @@ class TestAudioUniversalEndpoint:
 
         await media_source.async_resolve_media(item)
 
-        mock_coordinator.client.get_universal_audio_url.assert_called_once()
+        mock_coordinator.get_stream_url.assert_called_once()
 
 
 class TestAudioContainerNegotiation:
@@ -124,7 +125,7 @@ class TestAudioContainerNegotiation:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = "http://test.url"
+        mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
@@ -132,9 +133,9 @@ class TestAudioContainerNegotiation:
 
         await media_source.async_resolve_media(item)
 
-        call_kwargs = mock_coordinator.client.get_universal_audio_url.call_args.kwargs
+        params = mock_coordinator.get_stream_url.call_args.args[2]
         # Should support multiple container formats
-        container = call_kwargs.get("container", "")
+        container = params.get("Container", "")
         # Common audio containers that should be supported
         assert any(fmt in container for fmt in ["mp3", "aac", "flac", "ogg", "m4a"])
 
@@ -147,7 +148,7 @@ class TestAudioContainerNegotiation:
         media_source._active_sessions = {}
 
         mock_coordinator = MagicMock()
-        mock_coordinator.client.get_universal_audio_url.return_value = "http://test.url"
+        mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
@@ -155,6 +156,6 @@ class TestAudioContainerNegotiation:
 
         await media_source.async_resolve_media(item)
 
-        call_kwargs = mock_coordinator.client.get_universal_audio_url.call_args.kwargs
+        params = mock_coordinator.get_stream_url.call_args.args[2]
         # MP3 is widely supported as transcoding fallback
-        assert call_kwargs.get("transcoding_container") == "mp3"
+        assert params.get("TranscodingContainer") == "mp3"

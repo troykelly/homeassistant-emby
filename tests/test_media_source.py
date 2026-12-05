@@ -161,14 +161,11 @@ class TestResolveMedia:
 
         mock_config_entry.add_to_hass(hass)
 
-        mock_client = MagicMock()
-        mock_client.get_video_stream_url = MagicMock(
-            return_value="http://emby.local:8096/Videos/movie-123/stream?api_key=test"
-        )
-
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
-        mock_coordinator.client = mock_client
+        mock_coordinator.get_stream_url = MagicMock(
+            return_value="/api/embymedia/stream/s/video/movie-123?authSig=x"
+        )
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -179,7 +176,8 @@ class TestResolveMedia:
         result = await media_source.async_resolve_media(item)
 
         assert result is not None
-        assert "stream" in result.url
+        assert "/api/embymedia/stream/" in result.url
+        assert "api_key" not in result.url
         assert result.mime_type == "video/mp4"
 
     @pytest.mark.asyncio
@@ -196,14 +194,11 @@ class TestResolveMedia:
 
         mock_config_entry.add_to_hass(hass)
 
-        mock_client = MagicMock()
-        mock_client.get_universal_audio_url = MagicMock(
-            return_value="http://emby.local:8096/Audio/track-456/universal?api_key=test"
-        )
-
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
-        mock_coordinator.client = mock_client
+        mock_coordinator.get_stream_url = MagicMock(
+            return_value="/api/embymedia/stream/s/audio/track-456?authSig=x"
+        )
         mock_coordinator.config_entry.options = {}
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
@@ -214,9 +209,10 @@ class TestResolveMedia:
         result = await media_source.async_resolve_media(item)
 
         assert result is not None
-        assert "universal" in result.url
+        assert "/api/embymedia/stream/" in result.url
+        assert "api_key" not in result.url
         assert result.mime_type == "audio/mpeg"
-        mock_client.get_universal_audio_url.assert_called_once()
+        mock_coordinator.get_stream_url.assert_called_once()
 
     @pytest.mark.asyncio
     async def test_resolve_invalid_identifier(self, hass: HomeAssistant) -> None:
@@ -773,14 +769,11 @@ class TestResolveMediaEdgeCases:
 
         mock_config_entry.add_to_hass(hass)
 
-        mock_client = MagicMock()
-        mock_client.get_video_stream_url = MagicMock(
-            return_value="http://emby.local:8096/Videos/ep-123/stream"
-        )
-
         mock_coordinator = MagicMock()
         mock_coordinator.server_id = mock_server_info["Id"]
-        mock_coordinator.client = mock_client
+        mock_coordinator.get_stream_url = MagicMock(
+            return_value="/api/embymedia/stream/s/video/ep-123?authSig=x"
+        )
 
         mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
 
@@ -790,7 +783,8 @@ class TestResolveMediaEdgeCases:
         result = await media_source.async_resolve_media(item)
 
         assert result.mime_type == "video/mp4"
-        mock_client.get_video_stream_url.assert_called_once_with("ep-123")
+        mock_coordinator.get_stream_url.assert_called_once()
+        assert mock_coordinator.get_stream_url.call_args.args[:2] == ("video", "ep-123")
 
 
 class TestLiveTVLibraryBrowsing:

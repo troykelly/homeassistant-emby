@@ -2088,108 +2088,6 @@ class EmbyMediaSource(MediaSource):
         # Return first source if nothing matches (shouldn't happen)
         return media_sources[0]
 
-    def _get_mime_type_for_container(self, container: str) -> str:
-        """Get MIME type for container format.
-
-        Args:
-            container: Container format (mp4, mkv, mp3, etc.).
-
-        Returns:
-            MIME type string.
-        """
-        # Container to MIME type mapping
-        mime_types: dict[str, str] = {
-            # Video containers
-            "mp4": "video/mp4",
-            "m4v": "video/mp4",
-            "mov": "video/quicktime",
-            "mkv": "video/x-matroska",
-            "webm": "video/webm",
-            "avi": "video/x-msvideo",
-            "wmv": "video/x-ms-wmv",
-            "ts": "video/mp2t",
-            "m2ts": "video/mp2t",
-            # Audio containers
-            "mp3": "audio/mpeg",
-            "aac": "audio/aac",
-            "m4a": "audio/mp4",
-            "flac": "audio/flac",
-            "wav": "audio/wav",
-            "ogg": "audio/ogg",
-            "opus": "audio/opus",
-            "wma": "audio/x-ms-wma",
-            # HLS
-            "m3u8": "application/x-mpegURL",
-        }
-        return mime_types.get(container.lower(), "application/octet-stream")
-
-    def _build_direct_stream_url(
-        self,
-        coordinator: EmbyDataUpdateCoordinator,
-        media_source: MediaSourceInfo,
-    ) -> str:
-        """Build authenticated direct stream URL.
-
-        Args:
-            coordinator: The coordinator with client access.
-            media_source: The media source info.
-
-        Returns:
-            Full authenticated URL for direct streaming.
-        """
-        base_url = coordinator.client.base_url
-        api_key = coordinator.client.api_key
-
-        # Use DirectStreamUrl if provided
-        direct_url = media_source.get("DirectStreamUrl")
-        if direct_url:
-            # DirectStreamUrl is relative, prepend base URL
-            full_url = f"{base_url}{direct_url}"
-            # Add API key if not already present
-            if "api_key=" not in full_url:
-                separator = "&" if "?" in full_url else "?"
-                full_url = f"{full_url}{separator}api_key={api_key}"
-            return full_url
-
-        # Build URL from source ID (fallback)
-        source_id = media_source.get("Id", "")
-        container = media_source.get("Container", "mp4")
-        return f"{base_url}/Videos/{source_id}/stream.{container}?api_key={api_key}&Static=true"
-
-    def _build_transcoding_url(
-        self,
-        coordinator: EmbyDataUpdateCoordinator,
-        media_source: MediaSourceInfo,
-    ) -> str:
-        """Build authenticated transcoding URL.
-
-        Args:
-            coordinator: The coordinator with client access.
-            media_source: The media source info.
-
-        Returns:
-            Full authenticated URL for transcoded streaming.
-
-        Raises:
-            ValueError: If no transcoding URL is available.
-        """
-        transcoding_url = media_source.get("TranscodingUrl")
-        if not transcoding_url:
-            raise ValueError("No transcoding URL available in media source")
-
-        base_url = coordinator.client.base_url
-        api_key = coordinator.client.api_key
-
-        # TranscodingUrl is relative, prepend base URL
-        full_url = f"{base_url}{transcoding_url}"
-
-        # Add API key if not already present
-        if "api_key=" not in full_url:
-            separator = "&" if "?" in full_url else "?"
-            full_url = f"{full_url}{separator}api_key={api_key}"
-
-        return full_url
-
     def _get_device_profile(
         self,
         coordinator: EmbyDataUpdateCoordinator,
@@ -2242,21 +2140,23 @@ class EmbyMediaSource(MediaSource):
             play_session_id = generate_play_session_id()
             user_id = self._get_user_id(coordinator) or ""
 
-            url = coordinator.client.get_universal_audio_url(
-                item_id=item_id,
-                user_id=user_id,
-                device_id=device_id,
-                container="mp3,aac,m4a,flac,ogg",
-                transcoding_container="mp3",
-                audio_codec="mp3",
-                play_session_id=play_session_id,
-            )
+            params = {
+                "UserId": user_id,
+                "DeviceId": device_id,
+                "Container": "mp3,aac,m4a,flac,ogg",
+                "TranscodingContainer": "mp3",
+                "AudioCodec": "mp3",
+                "PlaySessionId": play_session_id,
+            }
+            url = coordinator.get_stream_url("audio", item_id, params)
             mime_type = "audio/mpeg"
 
             # Register session for cleanup tracking
             self.register_session(play_session_id, device_id)
         else:
-            url = coordinator.client.get_video_stream_url(item_id)
+            url = coordinator.get_stream_url(
+                "video", item_id, {"Container": "mp4", "Static": "true"}
+            )
             mime_type = MIME_TYPES.get(content_type, "video/mp4")
 
         return PlayMedia(url=url, mime_type=mime_type)
