@@ -22,8 +22,13 @@ from homeassistant.components.media_source import (
 )
 
 from .const import (
+    CONF_DIRECT_PLAY,
+    CONF_MAX_AUDIO_BITRATE,
+    CONF_MAX_VIDEO_BITRATE,
+    CONF_VIDEO_CONTAINER,
+    DEFAULT_DIRECT_PLAY,
+    DEFAULT_VIDEO_CONTAINER,
     DOMAIN,
-    MIME_TYPES,
     DeviceProfile,
     EmbyBrowseItem,
     MediaSourceInfo,
@@ -40,6 +45,26 @@ if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Issue #345: MIME type of the stream for each configurable video container.
+_CONTAINER_MIME: dict[str, str] = {
+    "mp4": "video/mp4",
+    "mkv": "video/x-matroska",
+    "webm": "video/webm",
+}
+
+
+def _mime_for_container(container: str) -> str:
+    """Return the MIME type of a configured video container (issue #345).
+
+    Args:
+        container: The container name (mp4, mkv or webm).
+
+    Returns:
+        The MIME type, falling back to video/mp4 for an unknown container.
+    """
+    return _CONTAINER_MIME.get(container, "video/mp4")
+
 
 # Issue #347: bound the transcode session registry. A session is only tracked
 # until it expires (monotonic clock) or the per-entry cap evicts the oldest.
@@ -2221,18 +2246,129 @@ class EmbyMediaSource(MediaSource):
                 "AudioCodec": "mp3",
                 "PlaySessionId": play_session_id,
             }
+            max_audio_bitrate = coordinator.config_entry.options.get(CONF_MAX_AUDIO_BITRATE)
+            if max_audio_bitrate:
+                # Issue #345: the configured audio bitrate (kbps) caps the request in bps.
+                params["MaxAudioBitRate"] = str(int(max_audio_bitrate) * 1000)
             url = coordinator.get_stream_url("audio", item_id, params)
             mime_type = "audio/mpeg"
 
             # Register session for cleanup tracking, owned by this entry (#347)
             self.register_session(coordinator.config_entry.entry_id, play_session_id, device_id)
         else:
+            # Issue #345: negotiate with PlaybackInfo using the configured settings.
             # Issue #401: scope video to the configured user, never a session user.
-            video_params = {"Container": "mp4", "Static": "true"}
             configured_user_id = get_configured_user_id(coordinator.config_entry)
+            options = coordinator.config_entry.options
+            direct_play = bool(options.get(CONF_DIRECT_PLAY, DEFAULT_DIRECT_PLAY))
+            container = str(options.get(CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER))
+            max_video_bitrate = options.get(CONF_MAX_VIDEO_BITRATE)
+
+            _source, video_session_id, direct = await self._async_negotiate_video(
+                coordinator,
+                item_id,
+                configured_user_id or "",
+                direct_play=direct_play,
+                max_video_bitrate=max_video_bitrate,
+                item_label=item.identifier,
+            )
+
+            video_params = {"Container": container}
+            if direct:
+                video_params["Static"] = "true"
+            else:
+                video_params["Static"] = "false"
+                if max_video_bitrate is not None:
+                    video_params["MaxStreamingBitrate"] = str(int(max_video_bitrate) * 1000)
             if configured_user_id:
                 video_params["UserId"] = configured_user_id
+            if video_session_id:
+                video_params["PlaySessionId"] = video_session_id
+                self.register_session(
+                    coordinator.config_entry.entry_id,
+                    video_session_id,
+                    get_ha_device_id(self.hass),
+                )
+
             url = coordinator.get_stream_url("video", item_id, video_params)
-            mime_type = MIME_TYPES.get(content_type, "video/mp4")
+            mime_type = _mime_for_container(container)
 
         return PlayMedia(url=url, mime_type=mime_type)
+
+    async def _async_negotiate_video(
+        self,
+        coordinator: EmbyDataUpdateCoordinator,
+        item_id: str,
+        user_id: str,
+        *,
+        direct_play: bool,
+        max_video_bitrate: int | None,
+        item_label: str,
+    ) -> tuple[MediaSourceInfo, str | None, bool]:
+        """Ask Emby which media source can play, honouring the configured settings.
+
+        A source is played directly only when direct play is enabled, the source
+        supports it, and its bitrate is within the configured cap. Otherwise the
+        source must be transcodable, and the transcode is requested with the
+        configured bitrate and container.
+
+        Args:
+            coordinator: The owning server coordinator.
+            item_id: The video item ID.
+            user_id: Configured user ID, or empty for an unscoped entry.
+            direct_play: Whether direct play is enabled in the entry options.
+            max_video_bitrate: Configured max video bitrate in kbps, or None.
+            item_label: The media identifier, used in error messages.
+
+        Returns:
+            The selected media source, the PlaySessionId from Emby (if any), and
+            whether the chosen request is a direct stream (True) or a transcode.
+
+        Raises:
+            Unresolvable: If PlaybackInfo fails or no source can be played with
+                the configured settings. The message names the unsupported media.
+        """
+        cap_bps = int(max_video_bitrate) * 1000 if max_video_bitrate else None
+        try:
+            info = await coordinator.client.async_get_playback_info(
+                item_id,
+                user_id,
+                device_profile=self._get_device_profile(coordinator),
+                max_streaming_bitrate=cap_bps,
+                enable_direct_play=direct_play,
+                enable_direct_stream=direct_play,
+                enable_transcoding=True,
+            )
+        except EmbyError as err:
+            raise Unresolvable(
+                f"Could not negotiate playback for unsupported media {item_label}: {err}"
+            ) from err
+
+        sources = list(info.get("MediaSources", []))
+        play_session_id = info.get("PlaySessionId")
+
+        def _within_cap(source: MediaSourceInfo) -> bool:
+            bitrate = source.get("Bitrate")
+            return cap_bps is None or bitrate is None or int(bitrate) <= cap_bps
+
+        direct_sources = [
+            source
+            for source in sources
+            if direct_play
+            and (source.get("SupportsDirectPlay") or source.get("SupportsDirectStream"))
+            and _within_cap(source)
+        ]
+        if direct_sources:
+            return self._select_media_source(direct_sources), play_session_id, True
+
+        transcodable = [source for source in sources if source.get("SupportsTranscoding")]
+        if transcodable:
+            return transcodable[0], play_session_id, False
+
+        cap_note = f", max video bitrate {max_video_bitrate} kbps" if cap_bps else ""
+        reason = info.get("ErrorCode", "no playable media source")
+        raise Unresolvable(
+            f"Unsupported media {item_label}: no source can be played with the configured "
+            f"settings (direct play {'on' if direct_play else 'off'}{cap_note}); "
+            f"transcoding is not available for it: {reason}"
+        )
