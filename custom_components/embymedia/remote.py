@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING
 
 from homeassistant.components.remote import RemoteEntity, RemoteEntityFeature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE, EmbyConfigEntry
@@ -271,12 +272,18 @@ class EmbyRemoteEntity(EmbyEntity, RemoteEntity):
                         self._device_id,
                     )
                 except (EmbyError, OSError) as err:
+                    # Stop the whole sequence at the first failed command so a
+                    # failed movement is never followed by e.g. Select (#346).
                     _LOGGER.error(
                         "Failed to send command '%s' to %s: %s",
                         cmd,
                         self._device_id,
                         err,
                     )
+                    device_name = current_session.device_name or self._device_id
+                    raise HomeAssistantError(
+                        f"Failed to send remote command '{cmd}' to {device_name}"
+                    ) from err
 
                 # Add delay between commands (but not after the last one)
                 if delay_secs > 0 and idx < len(commands) - 1:

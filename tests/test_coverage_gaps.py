@@ -273,8 +273,11 @@ class TestNotifyConnectionError:
         # Create the notify entity directly and call send_message
         entity = EmbyNotifyEntity(mock_coordinator, mock_session)
 
-        # This should catch the EmbyConnectionError and log it, not raise
-        await entity.async_send_message("Test message", title="Test")
+        # Issue #346: EmbyConnectionError is translated to HomeAssistantError
+        from homeassistant.exceptions import HomeAssistantError
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_send_message("Test message", title="Test")
 
         # Verify the send was attempted
         mock_coordinator.client.async_send_message.assert_called_once()

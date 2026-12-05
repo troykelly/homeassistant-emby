@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -9,6 +10,9 @@ from homeassistant.components.remote import RemoteEntityFeature
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.models import EmbySession
+
+if TYPE_CHECKING:
+    from custom_components.embymedia.remote import EmbyRemoteEntity
 
 
 class TestEmbyRemoteEntity:
@@ -332,8 +336,11 @@ class TestRemoteSendCommand:
 
         entity = EmbyRemoteEntity(mock_coordinator, "device-1")
 
-        # Should not raise, just log error
-        await entity.async_send_command(["GoHome"])
+        # Issue #346: failure is surfaced to the caller as HomeAssistantError
+        from homeassistant.exceptions import HomeAssistantError
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_send_command(["GoHome"])
 
         mock_client.async_send_command.assert_called_once()
 
@@ -564,3 +571,128 @@ class TestAsyncSetupEntry:
 
         mock_coordinator.async_add_listener.assert_called_once()
         mock_entry.async_on_unload.assert_called_once()
+
+
+def _make_remote_entity_for_346(
+    send_side_effect: list[object] | None = None,
+) -> tuple[MagicMock, EmbyRemoteEntity]:
+    """Build a remote entity whose client send_command follows a side-effect list."""
+    from custom_components.embymedia.remote import EmbyRemoteEntity
+
+    mock_session = EmbySession(
+        session_id="session-1",
+        device_id="device-1",
+        device_name="Living Room TV",
+        client_name="Emby Theater",
+        supports_remote_control=True,
+    )
+
+    mock_client = MagicMock()
+    mock_client.async_send_command = AsyncMock(side_effect=send_side_effect)
+
+    mock_coordinator = MagicMock()
+    mock_coordinator.server_id = "server-123"
+    mock_coordinator.server_name = "Test Server"
+    mock_coordinator.data = {"device-1": mock_session}
+    mock_coordinator.client = mock_client
+    mock_coordinator.last_update_success = True
+    mock_coordinator.async_add_listener = MagicMock(return_value=MagicMock())
+    mock_coordinator.get_session = MagicMock(return_value=mock_session)
+
+    return mock_client, EmbyRemoteEntity(mock_coordinator, "device-1")
+
+
+class TestRemoteSequenceFailure346:
+    """Issue #346: a failed command must stop the sequence and surface to the caller."""
+
+    @pytest.mark.asyncio
+    async def test_first_command_failure_stops_sequence_and_raises(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Command one fails: command two is never sent and HomeAssistantError is raised."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyError
+
+        mock_client, entity = _make_remote_entity_for_346(
+            send_side_effect=[EmbyError("MoveDown rejected"), None],
+        )
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_send_command(["MoveDown", "Select"])
+
+        # Command two (Select) must never be sent after command one failed.
+        mock_client.async_send_command.assert_called_once()
+        assert mock_client.async_send_command.call_args.kwargs["command"] == "MoveDown"
+
+    @pytest.mark.asyncio
+    async def test_failure_mid_repeat_stops_remaining_repeats(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A failure on the second repeat stops further repeats (no more sends)."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyError
+
+        mock_client, entity = _make_remote_entity_for_346(
+            send_side_effect=[None, EmbyError("boom"), None, None],
+        )
+
+        with pytest.raises(HomeAssistantError):
+            await entity.async_send_command(["VolumeUp"], num_repeats=4)
+
+        assert mock_client.async_send_command.call_count == 2
+
+    @pytest.mark.asyncio
+    async def test_os_error_is_translated_and_stops_sequence(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """A transport OSError is also translated to HomeAssistantError and stops the sequence."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        mock_client, entity = _make_remote_entity_for_346(
+            send_side_effect=[OSError("network down"), None],
+        )
+
+        with pytest.raises(HomeAssistantError, match="Living Room TV"):
+            await entity.async_send_command(["GoHome", "Select"])
+
+        mock_client.async_send_command.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_failure_message_names_device_and_omits_upstream_text(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Translated message names the device and does not leak upstream URL/credentials."""
+        from homeassistant.exceptions import HomeAssistantError
+
+        from custom_components.embymedia.exceptions import EmbyError
+
+        _, entity = _make_remote_entity_for_346(
+            send_side_effect=[EmbyError("https://user:[PASSWORD]@emby.local/Sessions")],
+        )
+
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_send_command(["GoHome"])
+
+        message = str(excinfo.value)
+        assert "Living Room TV" in message
+        assert "SECRETKEY" not in message
+        assert "emby.local" not in message
+        assert "http" not in message
+
+    @pytest.mark.asyncio
+    async def test_successful_sequence_still_sends_all_commands(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """Successful sequences are unchanged: every command is sent and nothing raises."""
+        mock_client, entity = _make_remote_entity_for_346(send_side_effect=[None, None, None])
+
+        await entity.async_send_command(["MoveDown", "MoveDown", "Select"])
+
+        assert mock_client.async_send_command.call_count == 3
