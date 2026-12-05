@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-06
+
+### Fixed
+- **Shared HTTP session applies explicit request deadlines to ordinary requests** (#375, partial; PR #415). Ordinary GET, POST and DELETE requests on the shared HTTP session now carry an explicit request deadline. Streams keep idle-based limits. The outage health warning logs once per outage and resets on any successful contact.
+  - Known regression risk: a 10 s hard total on ordinary GETs may cut large unpaged library queries.
+  - Discovery section warnings still log on every poll.
+  - Not yet covered (issue #375 stays open): the remaining scope of the issue, including paging for large library queries.
+
+- **Playback bookkeeping is keyed by device and play session and is retired on stop or when the server snapshot drops it** (#373, partial; PR #416). Bookkeeping is retired on `PlaybackStopped`, on `SessionEnded` for the device, or when the authoritative snapshot no longer lists the session. Stale retention uses a monotonic clock. A device that the snapshot lists as playing is never reaped by age.
+  - Known limitation: live-server verification of pause frames is outstanding.
+  - Not yet covered (issue #373 stays open): live-server verification of pause frames.
+
 ## [0.8.7] - 2026-12-06
 
 ### Performance
