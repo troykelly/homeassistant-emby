@@ -117,8 +117,8 @@ class TestParallelServiceExecution:
 
             # Verify both entities exist
             entity_registry = er.async_get(hass)
-            entity1 = entity_registry.async_get("media_player.player_one")
-            entity2 = entity_registry.async_get("media_player.player_two")
+            entity1 = entity_registry.async_get("media_player.player_one_player_one")
+            entity2 = entity_registry.async_get("media_player.player_two_player_two")
             assert entity1 is not None
             assert entity2 is not None
 
@@ -128,8 +128,8 @@ class TestParallelServiceExecution:
                 SERVICE_SEND_MESSAGE,
                 {
                     ATTR_ENTITY_ID: [
-                        "media_player.player_one",
-                        "media_player.player_two",
+                        "media_player.player_one_player_one",
+                        "media_player.player_two_player_two",
                     ],
                     ATTR_MESSAGE: "Test message",
                 },
@@ -214,8 +214,8 @@ class TestParallelServiceExecution:
                 SERVICE_MARK_PLAYED,
                 {
                     ATTR_ENTITY_ID: [
-                        "media_player.player_one",
-                        "media_player.player_two",
+                        "media_player.player_one_player_one",
+                        "media_player.player_two_player_two",
                     ],
                     ATTR_ITEM_ID: "item-123",
                 },
@@ -301,8 +301,8 @@ class TestParallelServiceExecution:
                     SERVICE_SEND_MESSAGE,
                     {
                         ATTR_ENTITY_ID: [
-                            "media_player.player_one",
-                            "media_player.player_two",
+                            "media_player.player_one_player_one",
+                            "media_player.player_two_player_two",
                         ],
                         ATTR_MESSAGE: "Test message",
                     },
@@ -365,7 +365,7 @@ class TestParallelServiceExecution:
                 DOMAIN,
                 SERVICE_SEND_MESSAGE,
                 {
-                    ATTR_ENTITY_ID: "media_player.player_one",
+                    ATTR_ENTITY_ID: "media_player.player_one_player_one",
                     ATTR_MESSAGE: "Test message",
                 },
                 blocking=True,

@@ -214,7 +214,7 @@ class TestEmbyRefreshLibraryButtonSuggestedObjectId:
 
         button = EmbyRefreshLibraryButton(mock_coordinator)
 
-        assert button.suggested_object_id == "Emby Refresh Library"
+        assert button.suggested_object_id == "Emby Test Server Refresh Library"
 
     def test_suggested_object_id_with_prefix_disabled(
         self,
@@ -235,7 +235,7 @@ class TestEmbyRefreshLibraryButtonSuggestedObjectId:
 
         button = EmbyRefreshLibraryButton(mock_coordinator)
 
-        assert button.suggested_object_id == "Refresh Library"
+        assert button.suggested_object_id == "Test Server Refresh Library"
 
 
 class TestEmbyRunLibraryScanButton:
@@ -424,4 +424,4 @@ class TestEmbyRunLibraryScanButton:
 
         button = EmbyRunLibraryScanButton(mock_coordinator)
 
-        assert button.suggested_object_id == "Emby Run Library Scan"
+        assert button.suggested_object_id == "Emby Test Server Run Library Scan"

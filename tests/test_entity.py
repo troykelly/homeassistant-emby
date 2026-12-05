@@ -418,7 +418,7 @@ class TestEmbyEntitySuggestedObjectId:
         mock_coordinator: MagicMock,
         mock_session: MagicMock,
     ) -> None:
-        """Test suggested_object_id defers to Home Assistant (device name prefixed by HA)."""
+        """Test suggested_object_id includes 'Emby' prefix when enabled."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -430,7 +430,7 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id is None
+        assert entity.suggested_object_id == "Emby Living Room TV"
 
     def test_suggested_object_id_with_prefix_disabled(
         self,
@@ -438,7 +438,7 @@ class TestEmbyEntitySuggestedObjectId:
         mock_coordinator: MagicMock,
         mock_session: MagicMock,
     ) -> None:
-        """Test suggested_object_id defers to Home Assistant when prefix disabled."""
+        """Test suggested_object_id excludes prefix when disabled."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -450,14 +450,14 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id is None
+        assert entity.suggested_object_id == "Living Room TV"
 
     def test_suggested_object_id_fallback_when_session_none(
         self,
         hass: HomeAssistant,
         mock_coordinator: MagicMock,
     ) -> None:
-        """Test suggested_object_id defers to Home Assistant when session is None."""
+        """Test suggested_object_id uses fallback when session is None."""
         from custom_components.embymedia.const import CONF_PREFIX_MEDIA_PLAYER
         from custom_components.embymedia.entity import EmbyEntity
 
@@ -469,4 +469,4 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id is None
+        assert entity.suggested_object_id == "Emby Client device-a"
