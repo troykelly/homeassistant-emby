@@ -208,8 +208,8 @@ def mock_coordinator_for_browse(hass: HomeAssistant) -> MagicMock:
     client.async_get_items = AsyncMock()
     client.async_get_seasons = AsyncMock()
     client.async_get_episodes = AsyncMock()
-    client.get_image_url = MagicMock(return_value="http://emby:8096/image.jpg")
     coordinator.client = client
+    coordinator.get_image_url = MagicMock(return_value="http://emby:8096/image.jpg")
 
     return coordinator
 
@@ -1176,9 +1176,7 @@ class TestItemToBrowseMedia:
         """Test _item_to_browse_media with MusicAlbum type."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.get_image_url.return_value = (
-            "http://emby.local/image.jpg"
-        )
+        mock_coordinator_for_browse.get_image_url.return_value = "http://emby.local/image.jpg"
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = player._item_to_browse_media(
@@ -1196,9 +1194,7 @@ class TestItemToBrowseMedia:
         """Test _item_to_browse_media with Playlist type."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.get_image_url.return_value = (
-            "http://emby.local/image.jpg"
-        )
+        mock_coordinator_for_browse.get_image_url.return_value = "http://emby.local/image.jpg"
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = player._item_to_browse_media(
@@ -1216,9 +1212,7 @@ class TestItemToBrowseMedia:
         """Test _album_to_browse_media generates thumbnail when Primary tag exists."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.get_image_url.return_value = (
-            "http://emby.local/album-image.jpg"
-        )
+        mock_coordinator_for_browse.get_image_url.return_value = "http://emby.local/album-image.jpg"
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = player._album_to_browse_media(
@@ -1231,7 +1225,7 @@ class TestItemToBrowseMedia:
         )
 
         assert result.thumbnail == "http://emby.local/album-image.jpg"
-        mock_coordinator_for_browse.client.get_image_url.assert_called_once_with(
+        mock_coordinator_for_browse.get_image_url.assert_called_once_with(
             "album-123", image_type="Primary", tag="tag123"
         )
 
@@ -1243,9 +1237,7 @@ class TestItemToBrowseMedia:
         """Test _track_to_browse_media generates thumbnail when Primary tag exists."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.get_image_url.return_value = (
-            "http://emby.local/track-image.jpg"
-        )
+        mock_coordinator_for_browse.get_image_url.return_value = "http://emby.local/track-image.jpg"
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = player._track_to_browse_media(
@@ -1258,7 +1250,7 @@ class TestItemToBrowseMedia:
         )
 
         assert result.thumbnail == "http://emby.local/track-image.jpg"
-        mock_coordinator_for_browse.client.get_image_url.assert_called_once_with(
+        mock_coordinator_for_browse.get_image_url.assert_called_once_with(
             "track-123", image_type="Primary", tag="tag456"
         )
 
@@ -1309,9 +1301,7 @@ class TestBrowseCollection:
         """Test _item_to_browse_media with BoxSet (collection) type."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.get_image_url.return_value = (
-            "http://emby.local/image.jpg"
-        )
+        mock_coordinator_for_browse.get_image_url.return_value = "http://emby.local/image.jpg"
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
         result = player._item_to_browse_media(

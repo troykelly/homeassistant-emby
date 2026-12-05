@@ -1662,7 +1662,7 @@ class TestMediaImageUrl:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.get_image_url.return_value = (
+        mock_coordinator.get_image_url.return_value = (
             "http://emby:8096/Items/movie-123/Images/Primary?api_key=key&tag=abc123"
         )
 
@@ -1671,7 +1671,7 @@ class TestMediaImageUrl:
         url = player.media_image_url
         assert url is not None
         assert "movie-123" in url
-        mock_coordinator.client.get_image_url.assert_called_once_with(
+        mock_coordinator.get_image_url.assert_called_once_with(
             "movie-123",
             image_type="Primary",
             tag="abc123",
@@ -1725,7 +1725,7 @@ class TestMediaImageUrl:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.get_image_url.return_value = (
+        mock_coordinator.get_image_url.return_value = (
             "http://emby:8096/Items/movie-123/Images/Primary?api_key=key"
         )
 
@@ -1734,7 +1734,7 @@ class TestMediaImageUrl:
         url = player.media_image_url
         assert url is not None
         # Called without tag when no Primary tag
-        mock_coordinator.client.get_image_url.assert_called_once_with(
+        mock_coordinator.get_image_url.assert_called_once_with(
             "movie-123",
             image_type="Primary",
             tag=None,
@@ -1757,7 +1757,7 @@ class TestMediaImageUrl:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.get_image_url.return_value = (
+        mock_coordinator.get_image_url.return_value = (
             "http://emby:8096/Items/series-456/Images/Primary?api_key=key"
         )
 
@@ -1766,7 +1766,7 @@ class TestMediaImageUrl:
         url = player.media_image_url
         assert url is not None
         # Should use series_id since episode has no Primary image tag
-        mock_coordinator.client.get_image_url.assert_called_once_with(
+        mock_coordinator.get_image_url.assert_called_once_with(
             "series-456",
             image_type="Primary",
             tag=None,
@@ -1789,7 +1789,7 @@ class TestMediaImageUrl:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.get_image_url.return_value = (
+        mock_coordinator.get_image_url.return_value = (
             "http://emby:8096/Items/album-456/Images/Primary?api_key=key"
         )
 
@@ -1798,7 +1798,7 @@ class TestMediaImageUrl:
         url = player.media_image_url
         assert url is not None
         # Should use album_id since track has no Primary image tag
-        mock_coordinator.client.get_image_url.assert_called_once_with(
+        mock_coordinator.get_image_url.assert_called_once_with(
             "album-456",
             image_type="Primary",
             tag=None,
@@ -1969,7 +1969,7 @@ class TestEmbyMediaPlayerSearchMedia:
                 },
             ]
         )
-        mock_coordinator.client.get_image_url = MagicMock(return_value="http://emby/image")
+        mock_coordinator.get_image_url = MagicMock(return_value="http://emby/image")
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 
@@ -2008,7 +2008,7 @@ class TestEmbyMediaPlayerSearchMedia:
         mock_coordinator.get_session.return_value = session
 
         mock_coordinator.client.async_search_items = AsyncMock(return_value=[])
-        mock_coordinator.client.get_image_url = MagicMock(return_value="http://emby/image")
+        mock_coordinator.get_image_url = MagicMock(return_value="http://emby/image")
 
         player = EmbyMediaPlayer(mock_coordinator, "device-123")
 

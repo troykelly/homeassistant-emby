@@ -32,12 +32,18 @@ if TYPE_CHECKING:
 def mock_client() -> MagicMock:
     """Create a mock Emby client."""
     client = MagicMock()
-    client.get_image_url = MagicMock(
-        side_effect=lambda item_id, image_type="Primary", max_width=None, max_height=None, tag=None: (
-            f"https://emby.local/Items/{item_id}/Images/{image_type}"
-        )
-    )
     return client
+
+
+def _fake_image_url(
+    item_id: str,
+    image_type: str = "Primary",
+    max_width: int | None = None,
+    max_height: int | None = None,
+    tag: str | None = None,
+) -> str:
+    """Stand-in for the coordinator's signed image URL helper."""
+    return f"https://emby.local/Items/{item_id}/Images/{image_type}"
 
 
 @pytest.fixture
@@ -50,6 +56,7 @@ def mock_coordinator(mock_client: MagicMock) -> MagicMock:
     coordinator.user_name = "testuser"
     coordinator.last_update_success = True
     coordinator.client = mock_client
+    coordinator.get_image_url = MagicMock(side_effect=_fake_image_url)
     coordinator.data = EmbyDiscoveryData(
         next_up=[],
         continue_watching=[],
@@ -69,6 +76,7 @@ def mock_coordinator_with_data(mock_client: MagicMock) -> MagicMock:
     coordinator.user_name = "testuser"
     coordinator.last_update_success = True
     coordinator.client = mock_client
+    coordinator.get_image_url = MagicMock(side_effect=_fake_image_url)
     coordinator.data = EmbyDiscoveryData(
         next_up=[
             {

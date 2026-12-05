@@ -16,7 +16,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN
+from .const import DOMAIN, HEADER_AUTHORIZATION
 from .coordinator_discovery import EmbyDiscoveryCoordinator
 
 if TYPE_CHECKING:
@@ -141,7 +141,7 @@ class EmbyDiscoveryImageBase(
         if not target_id:
             return None
 
-        # Build the Emby image URL
+        # Build the Emby image URL (no credentials in the URL)
         image_url = self.coordinator.client.get_image_url(
             item_id=target_id,
             image_type="Primary",
@@ -150,10 +150,11 @@ class EmbyDiscoveryImageBase(
             tag=tag,
         )
 
-        # Fetch the image
+        # Fetch the image server-side; the key travels in the header only
         session = async_get_clientsession(self.hass)
+        headers = {HEADER_AUTHORIZATION: self.coordinator.client.api_key}
         try:
-            async with session.get(image_url) as response:
+            async with session.get(image_url, headers=headers) as response:
                 if response.status == 200:
                     content_type = response.headers.get("Content-Type", "image/jpeg")
                     self._attr_content_type = content_type

@@ -334,11 +334,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         # Get the client for image URL generation
         # Type cast needed due to CoordinatorEntity generic type erasure
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         if primary_tag:
             # Item has its own Primary image
-            return client.get_image_url(
+            return coordinator.get_image_url(
                 now_playing.item_id,
                 image_type="Primary",
                 tag=primary_tag,
@@ -346,7 +345,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         # Fallback: Episode -> Series
         if now_playing.series_id:
-            return client.get_image_url(
+            return coordinator.get_image_url(
                 now_playing.series_id,
                 image_type="Primary",
                 tag=None,
@@ -354,14 +353,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         # Fallback: Audio -> Album
         if now_playing.album_id:
-            return client.get_image_url(
+            return coordinator.get_image_url(
                 now_playing.album_id,
                 image_type="Primary",
                 tag=None,
             )
 
         # Final fallback: Use item ID without tag
-        return client.get_image_url(
+        return coordinator.get_image_url(
             now_playing.item_id,
             image_type="Primary",
             tag=None,
@@ -1592,13 +1591,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the library.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Get thumbnail if available
         thumbnail: str | None = None
         image_tags = library.get("ImageTags", {})
         if "Primary" in image_tags:
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 library["Id"], image_type="Primary", tag=image_tags["Primary"]
             )
 
@@ -1640,7 +1638,6 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the item.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         item_type = item.get("Type", "Unknown")
         media_class = emby_type_to_media_class(item_type)
@@ -1667,7 +1664,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         thumbnail: str | None = None
         image_tags = item.get("ImageTags", {})
         if "Primary" in image_tags:
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 item["Id"], image_type="Primary", tag=image_tags["Primary"]
             )
 
@@ -1692,13 +1689,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the season.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Get thumbnail if available
         thumbnail: str | None = None
         image_tags = season.get("ImageTags", {})
         if "Primary" in image_tags:
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 season["Id"], image_type="Primary", tag=image_tags["Primary"]
             )
 
@@ -1722,13 +1718,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the album.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Get thumbnail if available
         thumbnail: str | None = None
         image_tags = album.get("ImageTags", {})
         if "Primary" in image_tags:
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 album["Id"], image_type="Primary", tag=image_tags["Primary"]
             )
 
@@ -1752,13 +1747,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the track.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Get thumbnail if available
         thumbnail: str | None = None
         image_tags = track.get("ImageTags", {})
         if "Primary" in image_tags:
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 track["Id"], image_type="Primary", tag=image_tags["Primary"]
             )
 
@@ -2309,14 +2303,13 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia representation of the person.
         """
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Get thumbnail if available
         thumbnail: str | None = None
         image_tags = person.get("ImageTags", {})
         if isinstance(image_tags, dict) and "Primary" in image_tags:
             person_id = str(person.get("Id", ""))
-            thumbnail = client.get_image_url(
+            thumbnail = coordinator.get_image_url(
                 person_id, image_type="Primary", tag=str(image_tags["Primary"])
             )
 

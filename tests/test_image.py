@@ -48,14 +48,13 @@ class TestEmbyImageProxyView:
         view = EmbyImageProxyView()
         assert view.name == "api:embymedia:image"
 
-    def test_view_requires_auth_is_false(self) -> None:
-        """Test that the view does not require authentication.
+    def test_view_requires_auth_is_true(self) -> None:
+        """The view requires HA auth; signed requests satisfy it, unsigned are 401.
 
-        Images should be accessible without HA authentication since
-        the proxy handles Emby authentication internally.
+        The Emby key never leaves the server; clients only hold HA-signed paths.
         """
         view = EmbyImageProxyView()
-        assert view.requires_auth is False
+        assert view.requires_auth is True
 
 
 class TestImageProxySetup:

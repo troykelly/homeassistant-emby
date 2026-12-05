@@ -1124,7 +1124,8 @@ class TestGetImageUrl:
             api_key="test-api-key",
         )
         url = client.get_image_url("item-123")
-        assert url == "http://emby.local:8096/Items/item-123/Images/Primary?api_key=test-api-key"
+        assert url == "http://emby.local:8096/Items/item-123/Images/Primary"
+        assert "api_key" not in url
 
     def test_get_image_url_with_image_type(self) -> None:
         """Test URL generation with different image type."""
@@ -1134,7 +1135,7 @@ class TestGetImageUrl:
             api_key="test-api-key",
         )
         url = client.get_image_url("item-123", image_type="Backdrop")
-        assert "/Images/Backdrop?" in url
+        assert url.endswith("/Images/Backdrop")
 
     def test_get_image_url_with_max_width(self) -> None:
         """Test URL generation with maxWidth parameter."""
@@ -1181,7 +1182,8 @@ class TestGetImageUrl:
             tag="mytag",
         )
         assert "/Items/item-123/Images/Thumb?" in url
-        assert "api_key=test-api-key" in url
+        assert "api_key" not in url
+        assert "test-api-key" not in url
         assert "maxWidth=300" in url
         assert "maxHeight=200" in url
         assert "tag=mytag" in url

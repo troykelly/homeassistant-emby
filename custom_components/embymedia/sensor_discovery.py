@@ -104,7 +104,7 @@ class EmbyDiscoverySensorBase(
         if image_tags and image_type in image_tags:
             tag = image_tags[image_type]
 
-        url: str | None = self.coordinator.client.get_image_url(
+        url: str | None = self.coordinator.get_image_url(
             item_id=item_id,
             image_type=image_type,
             max_width=max_width,
@@ -134,7 +134,7 @@ class EmbyDiscoverySensorBase(
         if not series_id:
             return None
 
-        url: str | None = self.coordinator.client.get_image_url(
+        url: str | None = self.coordinator.get_image_url(
             item_id=series_id,
             image_type="Primary",
             max_width=max_width,

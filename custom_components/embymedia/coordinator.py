@@ -35,6 +35,7 @@ from .const import (
     EmbyUserDataChangedData,
 )
 from .exceptions import EmbyConnectionError, EmbyError
+from .image_proxy import async_sign_image_path
 from .models import EmbySession, parse_session
 from .websocket import EmbyWebSocket
 
@@ -615,6 +616,35 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             _LOGGER.info("Recovery successful, server is responding")
         except EmbyError:
             _LOGGER.warning("Recovery failed, server still unreachable")
+
+    def get_image_url(
+        self,
+        item_id: str,
+        image_type: str = "Primary",
+        max_width: int | None = None,
+        max_height: int | None = None,
+        tag: str | None = None,
+    ) -> str:
+        """Return a HA-signed proxy path for an item image (no server key).
+
+        Args:
+            item_id: The item ID.
+            image_type: Image type (Primary, Backdrop, Thumb, etc.).
+            max_width: Optional maximum width.
+            max_height: Optional maximum height.
+            tag: Optional image tag for cache busting.
+
+        Returns:
+            Signed relative path to the HA image proxy.
+        """
+        params: dict[str, str] = {}
+        if tag is not None:
+            params["tag"] = tag
+        if max_width is not None:
+            params["maxWidth"] = str(max_width)
+        if max_height is not None:
+            params["maxHeight"] = str(max_height)
+        return async_sign_image_path(self.hass, self.server_id, item_id, image_type, params)
 
     def get_session(self, device_id: str) -> EmbySession | None:
         """Get a specific session by device ID.
