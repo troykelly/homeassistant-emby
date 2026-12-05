@@ -73,6 +73,10 @@ MAX_PLAYBACK_DELTA_SECONDS = 60
 # Default maximum age in seconds for stale playback session cleanup (1 hour)
 DEFAULT_STALE_SESSION_MAX_AGE = 3600
 
+# Issue #373: a playback record not refreshed within this monotonic window is
+# reaped unless the authoritative Sessions snapshot still lists it as active.
+STALE_PLAYBACK_WINDOW_SECONDS = DEFAULT_STALE_SESSION_MAX_AGE
+
 # WebSocket stability tracking - disable polling after N consecutive successful messages
 WEBSOCKET_STABLE_THRESHOLD = 5
 
@@ -166,7 +170,10 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._library_refresh_task: asyncio.Task[None] | None = None
         # Playback tracking (Phase 18) - per user
         # Key is "{user_id}:{session_id}" to track per-user sessions
-        self._playback_sessions: dict[str, dict[str, int | str]] = {}
+        self._playback_sessions: dict[str, dict[str, int | str | float]] = {}
+        # Issue #373: explicit DeviceId -> tracking keys index. Device-end cleanup
+        # is an exact keyed lookup instead of a substring scan over every record.
+        self._device_index: dict[str, set[str]] = {}
         # Per-user watch time: user_id -> seconds watched today
         self._user_watch_times: dict[str, int] = {}
         self._last_reset_date: date = date.today()
@@ -231,7 +238,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         return self._user_watch_times.get(user_id, 0)
 
     @property
-    def playback_sessions(self) -> dict[str, dict[str, int | str]]:
+    def playback_sessions(self) -> dict[str, dict[str, int | str | float]]:
         """Return currently tracked playback sessions.
 
         Returns:
@@ -403,6 +410,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Create a unique key combining user and session
         tracking_key = f"{user_id}:{session_id}"
 
+        # Issue #373: a snapshot frame carries no PlaySessionId. Reuse the device's
+        # existing play record instead of creating a second record for the same play
+        # (which would double-count watch time through two keys).
+        if not data.get("PlaySessionId"):
+            device_key = str(data.get("DeviceId") or "")
+            for known in self._device_index.get(device_key, ()):
+                if known.startswith(f"{user_id}:"):
+                    tracking_key = known
+                    break
+
         # Handle both direct PositionTicks and nested PlayState.PositionTicks
         position_ticks = data.get("PositionTicks")
         if position_ticks is None:
@@ -421,23 +438,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         item_name = str(data.get("ItemName") or now_playing.get("Name", ""))
         user_name = str(data.get("UserName") or "")
 
-        # Skip if paused (from PlayState)
+        # Skip if paused (from PlayState): keep the record fresh, count nothing.
         play_state = data.get("PlayState", {})
-        if isinstance(play_state, dict) and play_state.get("IsPaused"):
-            # Update position but don't count paused time
-            self._playback_sessions[tracking_key] = {
-                "position_ticks": position_ticks,
-                "last_update": datetime.now().isoformat(),
-                "item_id": item_id,
-                "item_name": item_name,
-                "user_id": user_id,
-                "user_name": user_name,
-            }
-            return
+        paused = isinstance(play_state, dict) and bool(play_state.get("IsPaused"))
 
         # Calculate watch time since last update (only for existing sessions)
-        if tracking_key in self._playback_sessions:
-            last_position = self._playback_sessions[tracking_key].get("position_ticks", 0)
+        existing = self._playback_sessions.get(tracking_key)
+        if not paused and existing is not None:
+            last_position = existing.get("position_ticks", 0)
             if isinstance(last_position, int) and position_ticks > last_position:
                 # Only count forward progress
                 ticks_delta = position_ticks - last_position
@@ -454,15 +462,37 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                         self._user_watch_times[user_id],
                     )
 
-        # Update session tracking
+        # Issue #373: one record per (user, play session), indexed by its device
+        # so SessionEnded retires it by exact key. Freshness is monotonic.
+        device_key = str(data.get("DeviceId") or "")
         self._playback_sessions[tracking_key] = {
             "position_ticks": position_ticks,
-            "last_update": datetime.now().isoformat(),
+            "last_seen": self._monotonic(),
+            "device_id": device_key,
             "item_id": item_id,
             "item_name": item_name,
             "user_id": user_id,
             "user_name": user_name,
         }
+        if device_key:
+            self._device_index.setdefault(device_key, set()).add(tracking_key)
+
+    def _remove_playback_record(self, tracking_key: str) -> bool:
+        """Remove one record and its device-index entry. Returns True if it existed.
+
+        Args:
+            tracking_key: The "{user_id}:{play_session_id}" record key.
+        """
+        record = self._playback_sessions.pop(tracking_key, None)
+        if record is None:
+            return False
+        device_key = str(record.get("device_id") or "")
+        keys = self._device_index.get(device_key)
+        if keys is not None:
+            keys.discard(tracking_key)
+            if not keys:
+                del self._device_index[device_key]
+        return True
 
     def _cleanup_playback_session(self, data: Mapping[str, Any]) -> None:
         """Remove playback session tracking when playback stops.
@@ -474,8 +504,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         device_id = str(data.get("DeviceId", ""))
         play_session_id = str(data.get("PlaySessionId", "")) or device_id
         tracking_key = f"{user_id}:{play_session_id}"
-        removed = self._playback_sessions.pop(tracking_key, None)
-        if removed:
+        if self._remove_playback_record(tracking_key):
             _LOGGER.debug("Cleaned up playback session: %s", tracking_key)
 
         # Invalidate discovery cache for this user (playback affected their discovery data)
@@ -483,52 +512,58 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._invalidate_discovery_cache_for_user(user_id)
 
     def _cleanup_session_tracking(self, data: Mapping[str, Any]) -> None:
-        """Remove all tracking for a session that ended.
+        """Remove all tracking for a device whose session ended (exact DeviceId).
+
+        Issue #373: a keyed lookup through the device index, not a substring scan.
 
         Args:
             data: SessionEnded WebSocket event data.
         """
-        device_id = str(data.get("DeviceId", ""))
+        device_id = str(data.get("DeviceId") or "")
         if not device_id:
             return
 
-        # Remove any entries containing this device_id
-        keys_to_remove = [k for k in self._playback_sessions if device_id in k]
-        for key in keys_to_remove:
-            self._playback_sessions.pop(key, None)
+        for key in list(self._device_index.get(device_id, ())):
+            self._remove_playback_record(key)
             _LOGGER.debug("Cleaned up session tracking for device: %s", key)
 
-    def _cleanup_stale_sessions(self, max_age_seconds: int = DEFAULT_STALE_SESSION_MAX_AGE) -> None:
-        """Remove playback sessions older than max_age_seconds.
+    def _cleanup_stale_sessions(
+        self, max_age_seconds: float = STALE_PLAYBACK_WINDOW_SECONDS
+    ) -> None:
+        """Reap records not refreshed within the monotonic window (Issue #373).
 
-        This prevents memory leaks from sessions that ended without proper cleanup
-        (e.g., client disconnected without sending PlaybackStopped).
+        A record is reaped when its monotonic age exceeds the window. Records
+        are retained while refreshed by progress or by an authoritative snapshot.
 
         Args:
-            max_age_seconds: Maximum age in seconds before a session is considered stale.
+            max_age_seconds: Monotonic window in seconds.
         """
-        now = datetime.now()
-        keys_to_remove: list[str] = []
-
-        for key, session_data in self._playback_sessions.items():
-            last_update_str = session_data.get("last_update")
-            if not last_update_str:
-                # No timestamp - treat as stale
-                keys_to_remove.append(key)
-                continue
-
-            try:
-                last_update = datetime.fromisoformat(str(last_update_str))
-                age = (now - last_update).total_seconds()
-                if age > max_age_seconds:
-                    keys_to_remove.append(key)
-            except (ValueError, TypeError):
-                # Invalid timestamp - treat as stale
-                keys_to_remove.append(key)
-
-        for key in keys_to_remove:
-            self._playback_sessions.pop(key, None)
+        now = self._monotonic()
+        stale = [
+            key
+            for key, record in self._playback_sessions.items()
+            if now - float(record.get("last_seen", 0.0)) > max_age_seconds
+        ]
+        for key in stale:
+            self._remove_playback_record(key)
             _LOGGER.debug("Cleaned up stale playback session: %s", key)
+
+    def _reconcile_playback_with_snapshot(self, active_device_ids: set[str]) -> None:
+        """Retire records the authoritative snapshot no longer lists as playing.
+
+        Issue #373: a record survives only while its device is still listed with
+        active or paused playback. Missed stop frames and disconnected devices are
+        reaped here, so retained state is bounded by the live snapshot.
+
+        Args:
+            active_device_ids: Device IDs whose snapshot entry has NowPlayingItem.
+        """
+        for device_id in list(self._device_index):
+            if device_id not in active_device_ids:
+                for key in list(self._device_index.get(device_id, ())):
+                    self._remove_playback_record(key)
+                    _LOGGER.debug("Snapshot no longer lists playback: %s", key)
+        self._cleanup_stale_sessions()
 
     def _invalidate_discovery_cache_for_user(self, user_id: str) -> None:
         """Invalidate discovery cache for a specific user.
@@ -612,6 +647,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Parse sessions and index by device_id
         sessions: dict[str, EmbySession] = {}
+        active_devices = _active_device_ids(sessions_data)
         ignore_web = self.ignore_web_players
         for session_data in sessions_data:
             try:
@@ -636,6 +672,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     session_data.get("DeviceName", "Unknown"),
                 )
                 continue
+
+        # Issue #373: the authoritative REST snapshot retires unlisted records too.
+        self._reconcile_playback_with_snapshot(active_devices)
 
         # Fire events for session and playback changes (Issue #285)
         # This ensures events fire on both polling and WebSocket paths
@@ -811,8 +850,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 self._handle_websocket_connection(False)
 
     async def async_shutdown_websocket(self) -> None:
-        """Shut down WebSocket connection."""
+        """Shut down WebSocket connection and release playback bookkeeping."""
         self._cancel_reconciliation()
+        # Issue #373: unload releases every remaining record and its index entry.
+        self._playback_sessions.clear()
+        self._device_index.clear()
         # Cancel the receive loop task first
         if self._websocket_receive_task is not None:
             self._websocket_receive_task.cancel()
@@ -1042,6 +1084,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             sessions_data: List of session data dictionaries from the API.
         """
         sessions: dict[str, EmbySession] = {}
+        active_devices = _active_device_ids(sessions_data)
 
         for session_data in sessions_data:
             try:
@@ -1059,6 +1102,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     session_data.get("DeviceName", "Unknown"),
                 )
                 continue
+
+        # Issue #373: the authoritative snapshot retires records it no longer lists.
+        self._reconcile_playback_with_snapshot(active_devices)
 
         # Fire events for session and playback changes using shared logic
         self._fire_session_change_events(sessions)
@@ -1487,6 +1533,26 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self.server_name,
             "deleted" if message_type == "UserDeleted" else "updated",
         )
+
+
+def _active_device_ids(sessions_data: list[EmbySessionResponse]) -> set[str]:
+    """Return device IDs the authoritative snapshot lists as playing (Issue #373).
+
+    Read from the raw frame, not the parsed session, so a frame that fails to
+    parse cannot drop a still-playing device and reap its live record.
+
+    Args:
+        sessions_data: Raw Sessions frames from the server.
+
+    Returns:
+        Device IDs whose frame carries a NowPlayingItem.
+    """
+    active: set[str] = set()
+    for frame in sessions_data:
+        device_id = frame.get("DeviceId")
+        if device_id and frame.get("NowPlayingItem"):
+            active.add(str(device_id))
+    return active
 
 
 def _non_empty_str(value: object) -> str | None:

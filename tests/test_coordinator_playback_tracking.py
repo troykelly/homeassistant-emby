@@ -769,17 +769,22 @@ class TestPlaybackSessionCleanup:
             config_entry=mock_config_entry,
         )
 
-        # Add tracked sessions - some with device IDs in the key
+        # Issue #373: records carry an explicit device_id and are indexed by it.
+        # Device cleanup is an exact keyed lookup, not a substring match on keys.
         coordinator._playback_sessions["user-abc:device-123"] = {
             "position_ticks": 100 * EMBY_TICKS_PER_SECOND,
             "item_id": "item-456",
             "user_id": "user-abc",
+            "device_id": "device-123",
         }
+        coordinator._device_index["device-123"] = {"user-abc:device-123"}
         coordinator._playback_sessions["user-xyz:device-456"] = {
             "position_ticks": 200 * EMBY_TICKS_PER_SECOND,
             "item_id": "item-789",
             "user_id": "user-xyz",
+            "device_id": "device-456",
         }
+        coordinator._device_index["device-456"] = {"user-xyz:device-456"}
 
         # Handle SessionEnded event
         data = {
@@ -799,7 +804,6 @@ class TestPlaybackSessionCleanup:
         mock_config_entry: MagicMock,
     ) -> None:
         """Test stale sessions are cleaned up after timeout."""
-        from datetime import datetime, timedelta
 
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
@@ -811,25 +815,22 @@ class TestPlaybackSessionCleanup:
             config_entry=mock_config_entry,
         )
 
-        # Add a stale session (2 hours old)
-        stale_time = (datetime.now() - timedelta(hours=2)).isoformat()
+        # Issue #373: staleness is monotonic (last_seen), not wall-clock text.
+        now = coordinator._monotonic()
         coordinator._playback_sessions["user-abc:session-stale"] = {
             "position_ticks": 100 * EMBY_TICKS_PER_SECOND,
             "item_id": "item-456",
             "user_id": "user-abc",
-            "last_update": stale_time,
+            "last_seen": now - 2 * 3600,
         }
-
-        # Add a recent session
-        recent_time = datetime.now().isoformat()
         coordinator._playback_sessions["user-xyz:session-recent"] = {
             "position_ticks": 200 * EMBY_TICKS_PER_SECOND,
             "item_id": "item-789",
             "user_id": "user-xyz",
-            "last_update": recent_time,
+            "last_seen": now,
         }
 
-        # Clean up stale sessions (default: 1 hour max age)
+        # Clean up stale sessions (default: 1 hour monotonic window)
         coordinator._cleanup_stale_sessions()
 
         # Stale session should be removed
@@ -844,8 +845,6 @@ class TestPlaybackSessionCleanup:
         mock_config_entry: MagicMock,
     ) -> None:
         """Test stale sessions cleanup with custom max age."""
-        from datetime import datetime, timedelta
-
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         coordinator = EmbyDataUpdateCoordinator(
@@ -856,11 +855,10 @@ class TestPlaybackSessionCleanup:
             config_entry=mock_config_entry,
         )
 
-        # Add a session that's 10 minutes old
-        old_time = (datetime.now() - timedelta(minutes=10)).isoformat()
+        # Issue #373: a record last seen 10 minutes ago on the monotonic clock.
         coordinator._playback_sessions["user-abc:session-123"] = {
             "position_ticks": 100 * EMBY_TICKS_PER_SECOND,
-            "last_update": old_time,
+            "last_seen": coordinator._monotonic() - 10 * 60,
         }
 
         # With 15 minute max age, session should NOT be removed
