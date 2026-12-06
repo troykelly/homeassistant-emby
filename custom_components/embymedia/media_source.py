@@ -14,6 +14,11 @@ from time import monotonic
 from typing import TYPE_CHECKING
 
 from homeassistant.components.media_player import MediaClass
+from homeassistant.components.media_player.browse_media import (
+    BrowseMedia,
+    SearchMedia,
+    SearchMediaQuery,
+)
 from homeassistant.components.media_source import (
     BrowseMediaSource,
     MediaSource,
@@ -48,6 +53,12 @@ if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Issue #353: media-source search (HA 2026.8+, core PR 175485) is opt-in by
+# feature detection. Older Home Assistant (for example the pinned 2026.2.3)
+# has no MediaSource.async_search_media, so search is never advertised there and
+# the media source still imports and browses. The minimum HA version is unchanged.
+SEARCH_CONTRACT_AVAILABLE: bool = hasattr(MediaSource, "async_search_media")
 
 # Issue #345: MIME type of the stream for each configurable video container.
 _CONTAINER_MIME: dict[str, str] = {
@@ -178,6 +189,23 @@ def _page_nodes(
         next_id = f"{base_id}/page/{start_index + BROWSE_PAGE_SIZE}"
         nodes.append(_nav_node(coordinator, content_type, next_id, "Next page", media_content_type))
     return nodes
+
+
+def _mark_searchable(node: BrowseMediaSource) -> BrowseMediaSource:
+    """Flag a browse node as searchable when this HA supports search (issue #353).
+
+    The attribute is only set when the contract is present, so an older Home
+    Assistant never receives the flag. Returns the node for chaining.
+
+    Args:
+        node: The browse node to flag (typically a server directory).
+
+    Returns:
+        The same node, flagged when search is available.
+    """
+    if SEARCH_CONTRACT_AVAILABLE:
+        node.can_search = True
+    return node
 
 
 def _nav_node(
@@ -448,6 +476,62 @@ class EmbyMediaSource(MediaSource):
             )
         return configured
 
+    async def async_search_media(
+        self,
+        item: MediaSourceItem,
+        query: SearchMediaQuery,
+    ) -> SearchMedia:
+        """Search one server's library as the entry's configured user (issue #353).
+
+        Scoping is the same as browse (issue #340): the entry's configured user,
+        never the order of active sessions, so no client needs to be active. Each
+        hit is built with the shared mapping (issue #354) and carries this
+        server's id, so it opens or resolves on the selected server only.
+
+        A blank term, an unscoped entry, or the aggregate root has no results and
+        returns an empty SearchMedia (not an error). An unknown server or a
+        failed upstream search is Unresolvable.
+
+        Args:
+            item: The media source item; its identifier names the server.
+            query: The search query (term and optional media type filter).
+
+        Returns:
+            SearchMedia with the matching items for the selected server.
+
+        Raises:
+            Unresolvable: If the server is unknown, the configured user cannot be
+                verified, or the Emby search fails.
+        """
+        if item.identifier is None:
+            return SearchMedia(result=[])
+
+        server_id, _, _ = parse_identifier(item.identifier)
+        coordinator = self._get_coordinator(server_id)
+        if coordinator is None:
+            raise Unresolvable(f"Server {server_id} not found")
+
+        term = query.search_query.strip()
+        if not term:
+            return SearchMedia(result=[])
+
+        user_id = await self._async_get_user_id(coordinator)
+        if user_id is None:
+            return SearchMedia(result=[])
+
+        try:
+            items = await coordinator.client.async_search_items(
+                user_id=user_id,
+                search_term=term,
+            )
+        except (EmbyError, ValueError) as err:
+            raise Unresolvable(f"Emby search failed on {server_id}: {err}") from err
+
+        results: list[BrowseMedia] = [
+            self._item_to_browse_media_source(coordinator, found) for found in items
+        ]
+        return SearchMedia(result=results)
+
     async def async_browse_media(
         self,
         item: MediaSourceItem,
@@ -618,15 +702,17 @@ class EmbyMediaSource(MediaSource):
 
         for server_id, coordinator in coordinators.items():
             children.append(
-                BrowseMediaSource(
-                    domain=DOMAIN,
-                    identifier=server_id,
-                    media_class=MediaClass.DIRECTORY,
-                    media_content_type="video/",
-                    title=coordinator.server_name,
-                    can_play=False,
-                    can_expand=True,
-                    thumbnail=None,
+                _mark_searchable(
+                    BrowseMediaSource(
+                        domain=DOMAIN,
+                        identifier=server_id,
+                        media_class=MediaClass.DIRECTORY,
+                        media_content_type="video/",
+                        title=coordinator.server_name,
+                        can_play=False,
+                        can_expand=True,
+                        thumbnail=None,
+                    )
                 )
             )
 
@@ -702,15 +788,17 @@ class EmbyMediaSource(MediaSource):
                     )
                 )
 
-        return BrowseMediaSource(
-            domain=DOMAIN,
-            identifier=coordinator.server_id,
-            media_class=MediaClass.DIRECTORY,
-            media_content_type="video/",
-            title=coordinator.server_name,
-            can_play=False,
-            can_expand=True,
-            children=children,
+        return _mark_searchable(
+            BrowseMediaSource(
+                domain=DOMAIN,
+                identifier=coordinator.server_id,
+                media_class=MediaClass.DIRECTORY,
+                media_content_type="video/",
+                title=coordinator.server_name,
+                can_play=False,
+                can_expand=True,
+                children=children,
+            )
         )
 
     async def _async_browse_library(
