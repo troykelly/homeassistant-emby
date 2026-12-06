@@ -403,7 +403,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         _LOGGER.debug("WebSocket disabled by configuration for %s", server_name)
 
     # Register cleanup callbacks
-    entry.async_on_unload(entry.add_update_listener(async_options_updated))
     entry.async_on_unload(session_coordinator.async_shutdown_websocket)
 
     _LOGGER.info(
@@ -477,14 +476,3 @@ async def _async_cleanup_entry_transcode_sessions(
             entry.entry_id,
             exc_info=True,
         )
-
-
-async def async_options_updated(hass: HomeAssistant, entry: EmbyConfigEntry) -> None:
-    """Handle options update.
-
-    Args:
-        hass: Home Assistant instance.
-        entry: Config entry with updated options.
-    """
-    _LOGGER.debug("Emby options updated, reloading integration")
-    await hass.config_entries.async_reload(entry.entry_id)
