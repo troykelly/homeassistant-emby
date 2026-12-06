@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-06
+
+### Changed (BREAKING behaviour)
+- **Credential reauthentication and options edits have a single reload owner** (#361, partial; PR #444). The reloading methods are now the single reload owner for credential reauthentication and options edits, and the update listener is removed. Reauthentication uses a single scheduled reload. The options flow uses `OptionsFlowWithReload`.
+  - **Behaviour change:** changes to entry data outside the options flow and reauthentication no longer trigger a reload. No in-repo writer relies on that reload.
+  - Not yet verified live: Home Assistant live verification is pending (follow-up #445). Issue #361 stays open. It is not closed.
+  - Not yet covered (issue #361 stays open): the remaining scope of the issue.
+
+### Changed (metadata and CI)
+- **Declared release versions agree, and the issue forms and stale-workflow messages are corrected** (#359, partial; PR #441). `pyproject.toml` is aligned to the manifest version. A release-version agreement check runs in pytest. Home Assistant version fields in the issue forms are exact-version text inputs and accept prereleases. Stale-workflow messages match the real interval, and the Backlog and confirmed labels are exempt. This is metadata and tooling, not a runtime feature.
+  - Not yet covered (issue #359 stays open): project-board Backlog status is not synced to a label (follow-up #442).
+  - Not yet covered: the integration and Emby version dropdowns still have fixed lists (follow-up #443).
+
 ## [0.9.3] - 2026-12-06
 
 ### Fixed
