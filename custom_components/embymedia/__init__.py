@@ -21,10 +21,12 @@ YAML Configuration Example:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
 import voluptuous as vol
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
+from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
@@ -78,12 +80,17 @@ from .exceptions import (
     EmbyError,
     EmbyWebSocketError,
 )
-from .families import enabled_discovery_families, enabled_server_families
+from .families import (
+    DiscoveryFamily,
+    ServerFamily,
+    enabled_discovery_families,
+    enabled_server_families,
+)
 from .image_proxy import async_setup_image_proxy
 from .services import async_setup_services, async_unload_services
 
 if TYPE_CHECKING:
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -179,6 +186,28 @@ def _effective_bool(entry: EmbyConfigEntry, key: str, default: bool) -> bool:
     return bool(entry.options.get(key, entry.data.get(key, default)))
 
 
+_FamilySignature = tuple[frozenset[ServerFamily], dict[str, frozenset[DiscoveryFamily]]]
+
+
+def _family_signature(
+    server_id: str, user_ids: tuple[str, ...], disabled_unique_ids: frozenset[str]
+) -> _FamilySignature:
+    """Return the enabled server and per-user discovery families (#366).
+
+    Args:
+        server_id: Emby server identifier.
+        user_ids: Users whose discovery families are included.
+        disabled_unique_ids: Unique ids of disabled registry entries.
+
+    Returns:
+        Enabled server families and enabled discovery families per user.
+    """
+    return (
+        enabled_server_families(server_id, disabled_unique_ids),
+        {uid: enabled_discovery_families(server_id, uid, disabled_unique_ids) for uid in user_ids},
+    )
+
+
 def _disabled_unique_ids(hass: HomeAssistant, entry: EmbyConfigEntry) -> frozenset[str]:
     """Return unique ids of this entry's registry entities that are disabled (#366).
 
@@ -198,6 +227,50 @@ def _disabled_unique_ids(hass: HomeAssistant, entry: EmbyConfigEntry) -> frozens
         for registry_entry in er.async_entries_for_config_entry(registry, entry.entry_id)
         if registry_entry.disabled_by is not None
     )
+
+
+@callback
+def _async_listen_for_consumer_disable(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+    server_id: str,
+    user_ids: tuple[str, ...],
+    baseline: _FamilySignature,
+) -> Callable[[], None]:
+    """Reload the entry when a disable removes a family from the setup baseline (#366).
+
+    Home Assistant reloads a config entry on entity enable but not on disable.
+    Family selection happens at setup, so a disable that changes the enabled
+    families must reload. A disable that keeps every family enabled does not.
+
+    Args:
+        hass: Home Assistant instance.
+        entry: The config entry whose consumers are watched.
+        server_id: Emby server identifier used to build unique ids.
+        user_ids: Users whose discovery consumers are watched.
+        baseline: Family signature computed at setup.
+
+    Returns:
+        Callable that removes the listener.
+    """
+    registry = er.async_get(hass)
+
+    @callback
+    def _on_registry_update(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        """Reload when a disable changes the enabled optional families."""
+        if event.data["action"] != "update":
+            return
+        registry_entry = registry.async_get(event.data["entity_id"])
+        if registry_entry is None or registry_entry.config_entry_id != entry.entry_id:
+            return
+        current = _family_signature(server_id, user_ids, _disabled_unique_ids(hass, entry))
+        if current != baseline:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    unsubscribe: CALLBACK_TYPE = hass.bus.async_listen(
+        er.EVENT_ENTITY_REGISTRY_UPDATED, _on_registry_update
+    )
+    return unsubscribe
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
@@ -411,6 +484,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
 
     # Register cleanup callbacks
     entry.async_on_unload(session_coordinator.async_shutdown_websocket)
+    # HA reloads on enable only. A disable must reload too so a family whose
+    # last consumer is disabled stops polling (#366).
+    entry.async_on_unload(
+        _async_listen_for_consumer_disable(
+            hass,
+            entry,
+            server_id,
+            tuple(discovery_coordinators),
+            _family_signature(server_id, tuple(discovery_coordinators), disabled_unique_ids),
+        )
+    )
 
     _LOGGER.info(
         "Connected to Emby server: %s (version %s)",
