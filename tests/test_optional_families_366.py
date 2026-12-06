@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.helpers import entity_registry as er
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator_discovery import EmbyDiscoveryCoordinator
@@ -36,7 +37,6 @@ from .conftest import (
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 SERVER_ID = "srv1"
 USER_ID = "userA"
@@ -424,3 +424,139 @@ class TestSetupWiresFamilies:
         families = server_cls.call_args.kwargs["families"]
         assert ServerFamily.PLUGINS not in families
         assert ServerFamily.TASKS in families
+
+
+class TestDisableAfterSetupDropsFamily:
+    """Disabling a consumer after setup reloads the entry so its family stops polling."""
+
+    async def test_disabling_plugin_entity_after_setup_drops_plugins_family(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_server_info: dict[str, str],
+    ) -> None:
+        """Disabling the plugin sensor after setup reloads the entry without the plugins family."""
+        mock_config_entry.add_to_hass(hass)
+        registry = er.async_get(hass)
+        plugin_entity = registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{mock_server_info['Id']}_plugins",
+            config_entry=mock_config_entry,
+        )
+
+        with (
+            patch("custom_components.embymedia.EmbyClient", autospec=True) as mock_client_class,
+            patch("custom_components.embymedia.EmbyDataUpdateCoordinator") as session_cls,
+            patch("custom_components.embymedia.EmbyServerCoordinator") as server_cls,
+            patch("custom_components.embymedia.EmbyLibraryCoordinator") as library_cls,
+        ):
+            client = mock_client_class.return_value
+            client.async_validate_connection = AsyncMock(return_value=True)
+            client.async_get_server_info = AsyncMock(return_value=mock_server_info)
+            client.async_get_users = AsyncMock(return_value=[])
+            session_cls.return_value = create_mock_session_coordinator()
+            server_cls.return_value = create_mock_server_coordinator()
+            library_cls.return_value = create_mock_library_coordinator()
+
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+            assert ServerFamily.PLUGINS in server_cls.call_args.kwargs["families"]
+
+            registry.async_update_entity(
+                plugin_entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+            await hass.async_block_till_done()
+
+        assert server_cls.call_count == 2
+        assert ServerFamily.PLUGINS not in server_cls.call_args.kwargs["families"]
+
+    async def test_disabling_one_of_two_consumers_keeps_family_without_reload(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_server_info: dict[str, str],
+    ) -> None:
+        """Disabling one of two tasks consumers leaves the family enabled, so no reload."""
+        mock_config_entry.add_to_hass(hass)
+        registry = er.async_get(hass)
+        server_id = mock_server_info["Id"]
+        registry.async_get_or_create(
+            "sensor", DOMAIN, f"{server_id}_running_tasks", config_entry=mock_config_entry
+        )
+        scan_entity = registry.async_get_or_create(
+            "binary_sensor",
+            DOMAIN,
+            f"{server_id}_library_scan_active",
+            config_entry=mock_config_entry,
+        )
+
+        with (
+            patch("custom_components.embymedia.EmbyClient", autospec=True) as mock_client_class,
+            patch("custom_components.embymedia.EmbyDataUpdateCoordinator") as session_cls,
+            patch("custom_components.embymedia.EmbyServerCoordinator") as server_cls,
+            patch("custom_components.embymedia.EmbyLibraryCoordinator") as library_cls,
+        ):
+            client = mock_client_class.return_value
+            client.async_validate_connection = AsyncMock(return_value=True)
+            client.async_get_server_info = AsyncMock(return_value=mock_server_info)
+            client.async_get_users = AsyncMock(return_value=[])
+            session_cls.return_value = create_mock_session_coordinator()
+            server_cls.return_value = create_mock_server_coordinator()
+            library_cls.return_value = create_mock_library_coordinator()
+
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+            registry.async_update_entity(
+                scan_entity.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+            await hass.async_block_till_done()
+
+        assert server_cls.call_count == 1
+        assert ServerFamily.TASKS in server_cls.call_args.kwargs["families"]
+
+    async def test_registry_create_and_other_entry_events_do_not_reload(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_server_info: dict[str, str],
+    ) -> None:
+        """Create events and disables of another entry's entity never reload this entry."""
+        mock_config_entry.add_to_hass(hass)
+        registry = er.async_get(hass)
+        other_entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id="other")
+        other_entry.add_to_hass(hass)
+        other_plugin = registry.async_get_or_create(
+            "sensor", DOMAIN, "other_plugins", config_entry=other_entry
+        )
+
+        with (
+            patch("custom_components.embymedia.EmbyClient", autospec=True) as mock_client_class,
+            patch("custom_components.embymedia.EmbyDataUpdateCoordinator") as session_cls,
+            patch("custom_components.embymedia.EmbyServerCoordinator") as server_cls,
+            patch("custom_components.embymedia.EmbyLibraryCoordinator") as library_cls,
+        ):
+            client = mock_client_class.return_value
+            client.async_validate_connection = AsyncMock(return_value=True)
+            client.async_get_server_info = AsyncMock(return_value=mock_server_info)
+            client.async_get_users = AsyncMock(return_value=[])
+            session_cls.return_value = create_mock_session_coordinator()
+            server_cls.return_value = create_mock_server_coordinator()
+            library_cls.return_value = create_mock_library_coordinator()
+
+            await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+            # Remove event for this entry's entity: action is not "update".
+            plugin_entity = registry.async_get_or_create(
+                "sensor",
+                DOMAIN,
+                f"{mock_server_info['Id']}_plugins",
+                config_entry=mock_config_entry,
+            )
+            registry.async_remove(plugin_entity.entity_id)
+            # Disable of another entry's entity: config_entry_id does not match.
+            registry.async_update_entity(
+                other_plugin.entity_id, disabled_by=er.RegistryEntryDisabler.USER
+            )
+            await hass.async_block_till_done()
+
+        assert server_cls.call_count == 1
