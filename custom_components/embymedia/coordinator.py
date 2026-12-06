@@ -1182,7 +1182,10 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                if session.supports_remote_control and not self._is_ignored_device(session):
+                # Ignored devices produce no sessions, playback tracking or events (#329).
+                if self._is_ignored_device(session):
+                    continue
+                if session.supports_remote_control:
                     sessions[session.device_id] = session
 
                 # Track playback progress for sessions with active playback (Phase 18)

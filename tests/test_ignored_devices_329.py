@@ -229,3 +229,53 @@ async def test_real_entry_ignored_devices_unchanged(hass: HomeAssistant) -> None
     coordinator, _client = _coordinator_for(hass, " Living Room TV ,, Den TV ", "srv-real")
 
     assert coordinator.ignored_devices == frozenset({"living room tv", "den tv"})
+
+
+def _playing_session(
+    session_id: str, device_id: str, device_name: str, user_id: str
+) -> dict[str, object]:
+    return {
+        "Id": session_id,
+        "Client": "Emby Theater",
+        "DeviceId": device_id,
+        "DeviceName": device_name,
+        "SupportsRemoteControl": True,
+        "UserId": user_id,
+        "UserName": "viewer",
+        "PlaySessionId": f"play-{device_id}",
+        "NowPlayingItem": {
+            "Id": "item-1",
+            "Name": "Film",
+            "Type": "Movie",
+            "RunTimeTicks": 72_000_000_000,
+        },
+        "PlayState": {"PositionTicks": 30_000_000, "IsPaused": False},
+    }
+
+
+def test_websocket_push_does_not_track_watch_time_for_ignored_device(
+    hass: HomeAssistant,
+) -> None:
+    """An ignored device pushed over WebSocket must not accrue watch time (#329).
+
+    Watch-time tracking must match the poll path: ignored devices produce no
+    playback tracking, while a kept device still does.
+    """
+    coordinator, _client = _coordinator_for(hass, "Living Room TV", "srv-watch")
+
+    def _frame(position_ticks: int) -> list[object]:
+        frames = [
+            _playing_session("s1", "dev-living", "Living Room TV", "user-a"),
+            _playing_session("s2", "dev-den", "Den TV", "user-b"),
+        ]
+        for frame in frames:
+            assert isinstance(frame, dict)
+            frame["PlayState"] = {"PositionTicks": position_ticks, "IsPaused": False}
+        return frames
+
+    # Baseline frame records a position; the second frame advances it.
+    coordinator._process_sessions_data(_frame(30_000_000))  # type: ignore[arg-type]
+    coordinator._process_sessions_data(_frame(120_000_000))  # type: ignore[arg-type]
+
+    assert "user-a" not in coordinator._user_watch_times
+    assert coordinator._user_watch_times.get("user-b", 0.0) > 0
