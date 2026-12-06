@@ -413,6 +413,24 @@ class EmbyMediaSource(MediaSource):
             device_id,
         )
 
+    def release_session(self, entry_id: str, play_session_id: str) -> None:
+        """Retire one tracked session because its playback completed (issue #422).
+
+        Only the named record is removed. No stop request is sent: Emby reports
+        the playback as stopped, so the transcode is already finished. An
+        unknown id leaves the registry unchanged.
+
+        Args:
+            entry_id: The owning config entry id.
+            play_session_id: The play session ID of the completed playback.
+        """
+        sessions = self._active_sessions.get(entry_id)
+        if sessions is None or sessions.pop(play_session_id, None) is None:
+            return
+        _LOGGER.debug("Released transcoding session %s on playback completion", play_session_id)
+        if not sessions:
+            del self._active_sessions[entry_id]
+
     def get_active_sessions(self, entry_id: str) -> dict[str, str]:
         """Get a copy of one entry's live transcoding sessions.
 
