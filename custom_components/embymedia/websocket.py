@@ -18,6 +18,8 @@ DEFAULT_RECONNECT_INTERVAL = 5.0  # seconds
 DEFAULT_MAX_RECONNECT_INTERVAL = 300.0  # 5 minutes
 # Maximum consecutive JSON decode errors before disconnecting
 MAX_JSON_DECODE_ERRORS = 10
+# Deadline for the WebSocket upgrade handshake (#375).
+WS_CONNECT_TIMEOUT = 10.0  # seconds
 
 
 class WebSocketConnectError(aiohttp.ClientError):
@@ -125,14 +127,22 @@ class EmbyWebSocket:
         )
 
         try:
-            self._ws = await self._session.ws_connect(
-                url,
-                heartbeat=30,
-            )
+            # The shared session carries no handshake deadline of its own (#375).
+            async with asyncio.timeout(WS_CONNECT_TIMEOUT):
+                self._ws = await self._session.ws_connect(
+                    url,
+                    heartbeat=30,
+                )
             _LOGGER.info("WebSocket connected to Emby server")
 
             if self._connection_callback:
                 self._connection_callback(True)
+
+        # ServerTimeoutError subclasses TimeoutError: intended, and still redacted.
+        except TimeoutError:
+            self._ws = None
+            _LOGGER.error("Timed out connecting to Emby WebSocket")
+            raise WebSocketConnectError("TimeoutError") from None
 
         except aiohttp.ClientError as err:
             self._ws = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Generator
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -1292,3 +1293,57 @@ class TestEmbyWebSocketNonObjectEnvelope:
 
         assert ws._process_message(mock_msg) is True
         callback.assert_not_called()
+
+
+class TestEmbyWebSocketConnectDeadline:
+    """Tests that the WebSocket handshake has an explicit deadline (#375)."""
+
+    @pytest.mark.asyncio
+    async def test_connect_handshake_hang_raises_connect_error(self) -> None:
+        """A handshake that never completes must fail at the integration deadline."""
+        mock_session = MagicMock()
+
+        async def _hang(*_args: object, **_kwargs: object) -> None:
+            await asyncio.Event().wait()
+
+        mock_session.ws_connect = AsyncMock(side_effect=_hang)
+
+        ws = EmbyWebSocket(
+            host="emby.local",
+            port=8096,
+            api_key="test-key",
+            ssl=False,
+            device_id="test-device",
+            session=mock_session,
+        )
+
+        with (
+            patch("custom_components.embymedia.websocket.WS_CONNECT_TIMEOUT", 0.05),
+            pytest.raises(WebSocketConnectError),
+        ):
+            await asyncio.wait_for(ws.async_connect(), timeout=2.0)
+
+        assert ws.connected is False
+
+    @pytest.mark.asyncio
+    async def test_connect_server_timeout_stays_redacted_connect_error(self) -> None:
+        """A server-side ServerTimeoutError (a TimeoutError subclass) stays a redacted connect error."""
+        mock_session = MagicMock()
+        mock_session.ws_connect = AsyncMock(
+            side_effect=aiohttp.ServerTimeoutError("api_key=test-key in url")
+        )
+
+        ws = EmbyWebSocket(
+            host="emby.local",
+            port=8096,
+            api_key="test-key",
+            ssl=False,
+            device_id="test-device",
+            session=mock_session,
+        )
+
+        with pytest.raises(WebSocketConnectError) as exc_info:
+            await ws.async_connect()
+
+        assert "test-key" not in str(exc_info.value)
+        assert ws.connected is False
