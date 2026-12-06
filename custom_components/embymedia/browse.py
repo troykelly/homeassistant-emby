@@ -33,12 +33,14 @@ _PLAYABLE_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# Emby types that can be expanded (have children)
+# Emby types that can be expanded (have children). "Album" is a legacy alias
+# for MusicAlbum that the media source has always treated as a container.
 _EXPANDABLE_TYPES: frozenset[str] = frozenset(
     {
         "Series",
         "Season",
         "MusicAlbum",
+        "Album",
         "MusicArtist",
         "Playlist",
         "BoxSet",
@@ -46,6 +48,11 @@ _EXPANDABLE_TYPES: frozenset[str] = frozenset(
         "Folder",
     }
 )
+
+# Lookups are case-insensitive so the media source (which passes lower-cased
+# types) and the media player (which passes Emby's PascalCase) share one answer.
+_PLAYABLE_KEYS: frozenset[str] = frozenset(t.lower() for t in _PLAYABLE_TYPES)
+_EXPANDABLE_KEYS: frozenset[str] = frozenset(t.lower() for t in _EXPANDABLE_TYPES)
 
 
 def encode_content_id(content_type: str, *ids: str) -> str:
@@ -113,7 +120,7 @@ def can_play_emby_type(emby_type: str) -> bool:
     Returns:
         True if the item can be played directly.
     """
-    return emby_type in _PLAYABLE_TYPES
+    return emby_type.lower() in _PLAYABLE_KEYS
 
 
 def can_expand_emby_type(emby_type: str) -> bool:
@@ -125,7 +132,7 @@ def can_expand_emby_type(emby_type: str) -> bool:
     Returns:
         True if the item can be expanded to show children.
     """
-    return emby_type in _EXPANDABLE_TYPES
+    return emby_type.lower() in _EXPANDABLE_KEYS
 
 
 __all__ = [
