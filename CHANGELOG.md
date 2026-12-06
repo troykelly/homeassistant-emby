@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (performance)
+- **Discovery attributes are projected once per source change and bulky attributes are kept out of recorder history** (#368, PARTIAL; Refs, not closed). Discovery sensor attribute lists (`items`) are reused while the source content is unchanged, and rebuilt when it changes or before signed image URLs expire (50 minutes, against a one-hour signature). Unrelated coordinator updates no longer rebuild the lists or their URLs.
+  - Discovery image entities compare (item ID, artwork tag) before invalidating or writing state. An unrelated update no longer writes the image state. A tag-only change on the first item refreshes its artwork once.
+  - **History change:** the bulky list attributes are excluded from recorder history via `_unrecorded_attributes`. Affected attributes: `items` on the next up, continue watching, recently added and suggestions sensors; `devices` on the connected devices sensor; `plugins` on the plugin count sensor. Their history is no longer stored in the database.
+  - **Unchanged:** scalar state (counts, versions), `user_id` and the attribute values returned to automations and templates stay recorded and identical.
+  - **Migration:** no action is needed. Automations or history graphs that read the stored history of these list attributes will see no new rows for them; live state still returns the full lists.
+  - **Not verified live:** recorder row counts and bytes against a real database and Emby server. Verified only by the entity class attribute and tests.
+  - Issue #368 stays open. It is not closed.
+
 ## [0.9.8] - 2026-12-06
 
 ### Changed (BREAKING behaviour)

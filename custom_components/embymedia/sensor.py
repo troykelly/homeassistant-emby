@@ -708,6 +708,8 @@ class EmbyConnectedDevicesSensor(EmbyServerSensorBase):
     _attr_icon = "mdi:devices"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "connected_devices"
+    # Device list is display-only and volatile; keep it out of recorder history (#368).
+    _unrecorded_attributes = frozenset({"devices"})
 
     def __init__(self, coordinator: EmbyServerCoordinator) -> None:
         """Initialize the sensor."""
@@ -759,6 +761,8 @@ class EmbyPluginCountSensor(EmbyServerSensorBase):
     _attr_icon = "mdi:puzzle"
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_translation_key = "plugins"
+    # Plugin list is display-only; keep it out of recorder history (#368).
+    _unrecorded_attributes = frozenset({"plugins"})
 
     def __init__(self, coordinator: EmbyServerCoordinator) -> None:
         """Initialize the sensor."""

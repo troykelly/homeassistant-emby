@@ -77,6 +77,7 @@ class EmbyDiscoveryImageBase(
         self._cache_hass = hass
         self._server_name = server_name
         self._current_image_id: str | None = None
+        self._current_image_tag: str | None = None
         self._update_image_id()
         if self._current_image_id:
             self._attr_image_last_updated = dt_util.utcnow()
@@ -142,9 +143,14 @@ class EmbyDiscoveryImageBase(
         return target_id, tag
 
     def _update_image_id(self) -> None:
-        """Update the current image ID from coordinator data."""
-        target_id, _ = self._get_image_info()
+        """Update the current image identity from coordinator data.
+
+        The identity is the (item ID, tag) pair, so a tag-only change on the
+        first item refreshes the artwork (#368).
+        """
+        target_id, tag = self._get_image_info()
         self._current_image_id = target_id
+        self._current_image_tag = tag
 
     async def async_image(self) -> bytes | None:
         """Return bytes of image by fetching from Emby server.
@@ -209,14 +215,20 @@ class EmbyDiscoveryImageBase(
             return ArtworkOutcome(status=response.status, content_type=content_type, body=body)
 
     def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        old_image_id = self._current_image_id
+        """Handle updated data from the coordinator.
+
+        Compare the (item ID, tag) identity before invalidating or publishing
+        (#368). An unchanged identity from an unrelated coordinator update does
+        not invalidate artwork and does not write the image state.
+        """
+        old_identity = (self._current_image_id, self._current_image_tag)
         self._update_image_id()
 
-        if self._current_image_id != old_image_id:
-            self._cached_image = None
-            self._attr_image_last_updated = dt_util.utcnow()
+        if (self._current_image_id, self._current_image_tag) == old_identity:
+            return
 
+        self._cached_image = None
+        self._attr_image_last_updated = dt_util.utcnow()
         super()._handle_coordinator_update()
 
 
