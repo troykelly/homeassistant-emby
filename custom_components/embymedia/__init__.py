@@ -434,6 +434,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
     unload_ok: bool = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 
     if unload_ok:
+        # Drop any handed-off server metadata that no refresh consumed (#464).
+        entry.runtime_data.server_coordinator.release_server_info()
+
         # Issue #347: stop and release only this entry's transcode sessions.
         await _async_cleanup_entry_transcode_sessions(hass, entry)
 

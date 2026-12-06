@@ -483,6 +483,9 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
+        # Drop any payload from an earlier validation first, so a failed attempt
+        # never leaves stale metadata behind (#372, #464).
+        self._transient_info = None
         response = await self._request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
         # Keep the authenticated payload for the immediately following identity
         # lookup of this same attempt (#372). A failed request raises above and
