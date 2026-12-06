@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.6] - 2026-12-06
+
+### Fixed
+- **Media-source search honours the requested media type and class** (#450, Fixes; PR #452). The requested media type and class map through one explicit mapping to Emby item types.
+  - Video includes `MusicVideo` and `Video`.
+  - Unmapped season, playlist, podcast and genre content types fall back to unfiltered results (documented behaviour).
+  - Not verified against a live Emby server or Home Assistant 2026.8+.
+  - Not covered: the media-player entity search path still has its own mapping (follow-up #453, not in this release).
+
 ## [0.9.5] - 2026-12-06
 
 ### Added
