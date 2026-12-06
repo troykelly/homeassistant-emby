@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-06
+
+### Changed (CI)
+- **CI test gates run as separate required steps** (#343, partial; PR #428). Ruff check, ruff format check, mypy and pytest with `--cov-fail-under=100` each run as their own required step, so a formatting failure no longer prevents mypy or pytest from running. The job prints the resolved Python, Home Assistant and pytest-homeassistant-custom-component versions. No gate was weakened. This is CI tooling, not a user-facing change.
+  - Not yet covered (issue #343 stays open): flow and teardown test repairs, the floor and stable Home Assistant matrix, and HACS alignment (follow-ups #429).
+
+### Fixed
+- **Library, letter, year, decade, genre, studio and collection browse views page past 100 items** (#338, partial; PR #430). These views show next and previous navigation nodes, with a page size of 100.
+  - Not yet covered (issue #338 stays open): album and artist letter views, playlists, and season or folder paths remain capped (follow-up #431).
+  - Known limitation: a missing `TotalRecordCount` stops paging after page 1 (follow-up #432).
+  - Browse identifiers without a page marker still open the first page.
+
 ## [0.9.0] - 2026-12-06
 
 ### Changed (BREAKING behaviour)
