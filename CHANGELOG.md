@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.10] - 2026-12-06
+
+### Fixed
+- **Ignored devices are applied on every session path** (#329, Fixes). The Ignored devices option is applied on both the polling and WebSocket push paths. Ignored sessions are excluded from published state and from playback tracking, so watch time no longer accrues for them.
+  - Matching is by exact device name, case-insensitive, comma-separated. A device name cannot contain a comma.
+  - The option description in `strings.json` and the translations now states this.
+- **Startup warning from integration tasks is closed as already fixed** (#323). The health-check and WebSocket loops already use the entry-scoped background task API on `main`, so this release has no code change for it.
+
 ## [0.9.9] - 2026-12-06
 
 ### Fixed
