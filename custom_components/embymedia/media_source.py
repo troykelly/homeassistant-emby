@@ -743,13 +743,17 @@ class EmbyMediaSource(MediaSource):
         if content_type == "musicartistletter" and item_id:
             parts = item_id.split("/")
             if len(parts) >= 2:
-                return await self._async_browse_artists_by_letter(coordinator, parts[0], parts[1])
+                return await self._async_browse_artists_by_letter(
+                    coordinator, parts[0], parts[1], start_index=start_index
+                )
         if content_type == "musicalbums" and item_id:
             return await self._async_browse_music_albums(coordinator, item_id)
         if content_type == "musicalbumletter" and item_id:
             parts = item_id.split("/")
             if len(parts) >= 2:
-                return await self._async_browse_albums_by_letter(coordinator, parts[0], parts[1])
+                return await self._async_browse_albums_by_letter(
+                    coordinator, parts[0], parts[1], start_index=start_index
+                )
         if content_type == "musicgenres" and item_id:
             return await self._async_browse_music_genres(coordinator, item_id)
         if content_type == "musicgenreitems" and item_id:
@@ -766,7 +770,9 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_container(coordinator, content_type, item_id)
 
         # Browse item (e.g., series, album)
-        return await self._async_browse_item(coordinator, content_type, item_id)
+        return await self._async_browse_item(
+            coordinator, content_type, item_id, start_index=start_index
+        )
 
     async def _async_browse_root(self) -> BrowseMediaSource:
         """Browse root - show all configured servers.
@@ -2148,20 +2154,23 @@ class EmbyMediaSource(MediaSource):
         coordinator: EmbyDataUpdateCoordinator,
         library_id: str,
         letter: str,
+        start_index: int = 0,
     ) -> BrowseMediaSource:
-        """Browse artists starting with a specific letter.
+        """Browse artists starting with a specific letter (issue #431 pages past 100).
 
         Args:
             coordinator: The server's coordinator.
             library_id: The music library ID.
             letter: The letter to filter by (# for numbers/symbols).
+            start_index: StartIndex of the page to show.
 
         Returns:
-            BrowseMediaSource with filtered artists as children.
+            BrowseMediaSource with one page of artists and navigation nodes.
         """
         children: list[BrowseMediaSource] = []
         user_id = await self._async_get_user_id(coordinator)
 
+        page_more = False
         if user_id:
             try:
                 # For "#", we need special handling - Emby uses empty string for non-alpha
@@ -2173,8 +2182,11 @@ class EmbyMediaSource(MediaSource):
                     include_item_types="MusicArtist",
                     recursive=True,
                     name_starts_with=name_filter if name_filter else None,
+                    limit=BROWSE_PAGE_SIZE,
+                    start_index=start_index,
                 )
                 items = result.get("Items", [])
+                page_more = has_more_pages(result, start_index)
 
                 # For "#", filter to non-alpha items manually
                 if letter == "#":
@@ -2183,17 +2195,20 @@ class EmbyMediaSource(MediaSource):
             except EmbyError as err:
                 _LOGGER.debug("Failed to get artists by letter %s: %s", letter, err)
                 items = []
+                page_more = False
 
             for item in items:
                 children.append(
                     self._item_to_browse_media_source(coordinator, item, content_type="artist")
                 )
 
+        base_id = f"{library_id}/{letter}"
+        children.extend(
+            _page_nodes(coordinator, "musicartistletter", base_id, start_index, page_more, "audio/")
+        )
         return BrowseMediaSource(
             domain=DOMAIN,
-            identifier=build_identifier(
-                coordinator.server_id, "musicartistletter", f"{library_id}/{letter}"
-            ),
+            identifier=build_identifier(coordinator.server_id, "musicartistletter", base_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
             title=f"Artists - {letter}",
@@ -2234,20 +2249,23 @@ class EmbyMediaSource(MediaSource):
         coordinator: EmbyDataUpdateCoordinator,
         library_id: str,
         letter: str,
+        start_index: int = 0,
     ) -> BrowseMediaSource:
-        """Browse albums starting with a specific letter.
+        """Browse albums starting with a specific letter (issue #431 pages past 100).
 
         Args:
             coordinator: The server's coordinator.
             library_id: The music library ID.
             letter: The letter to filter by.
+            start_index: StartIndex of the page to show.
 
         Returns:
-            BrowseMediaSource with filtered albums as children.
+            BrowseMediaSource with one page of albums and navigation nodes.
         """
         children: list[BrowseMediaSource] = []
         user_id = await self._async_get_user_id(coordinator)
 
+        page_more = False
         if user_id:
             try:
                 name_filter = "" if letter == "#" else letter
@@ -2258,8 +2276,11 @@ class EmbyMediaSource(MediaSource):
                     include_item_types="MusicAlbum",
                     recursive=True,
                     name_starts_with=name_filter if name_filter else None,
+                    limit=BROWSE_PAGE_SIZE,
+                    start_index=start_index,
                 )
                 items = result.get("Items", [])
+                page_more = has_more_pages(result, start_index)
 
                 # For "#", filter to non-alpha items manually
                 if letter == "#":
@@ -2268,17 +2289,20 @@ class EmbyMediaSource(MediaSource):
             except EmbyError as err:
                 _LOGGER.debug("Failed to get albums by letter %s: %s", letter, err)
                 items = []
+                page_more = False
 
             for item in items:
                 children.append(
                     self._item_to_browse_media_source(coordinator, item, content_type="album")
                 )
 
+        base_id = f"{library_id}/{letter}"
+        children.extend(
+            _page_nodes(coordinator, "musicalbumletter", base_id, start_index, page_more, "audio/")
+        )
         return BrowseMediaSource(
             domain=DOMAIN,
-            identifier=build_identifier(
-                coordinator.server_id, "musicalbumletter", f"{library_id}/{letter}"
-            ),
+            identifier=build_identifier(coordinator.server_id, "musicalbumletter", base_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
             title=f"Albums - {letter}",
@@ -2503,6 +2527,7 @@ class EmbyMediaSource(MediaSource):
         coordinator: EmbyDataUpdateCoordinator,
         content_type: str,
         item_id: str | None,
+        start_index: int = 0,
     ) -> BrowseMediaSource:
         """Browse an item's children (e.g., series seasons, album tracks).
 
@@ -2510,12 +2535,14 @@ class EmbyMediaSource(MediaSource):
             coordinator: The server's coordinator.
             content_type: The content type.
             item_id: The item ID to browse.
+            start_index: StartIndex of the page to show (season and folder paths).
 
         Returns:
-            Browse result with item children.
+            Browse result with item children and navigation nodes.
         """
         children: list[BrowseMediaSource] = []
         user_id = await self._async_get_user_id(coordinator)
+        page_more = False
 
         if user_id and item_id:
             if content_type == "series":
@@ -2533,7 +2560,10 @@ class EmbyMediaSource(MediaSource):
                     user_id,
                     parent_id=item_id,
                     include_item_types="Episode",
+                    limit=BROWSE_PAGE_SIZE,
+                    start_index=start_index,
                 )
+                page_more = has_more_pages(result, start_index)
                 for episode in result.get("Items", []):
                     ep_browse = self._item_to_browse_media_source(coordinator, episode)
                     children.append(ep_browse)
@@ -2546,11 +2576,21 @@ class EmbyMediaSource(MediaSource):
                     )
                     children.append(album_browse)
             else:
-                # Generic fallback for folders and other expandable types
-                result = await coordinator.client.async_get_items(
-                    user_id,
-                    parent_id=item_id,
-                )
+                # Generic fallback for folders, albums and other expandable types.
+                # Folders and albums page (issue #431); other types keep the unbounded call.
+                if content_type in ("folder", "album"):
+                    result = await coordinator.client.async_get_items(
+                        user_id,
+                        parent_id=item_id,
+                        limit=BROWSE_PAGE_SIZE,
+                        start_index=start_index,
+                    )
+                    page_more = has_more_pages(result, start_index)
+                else:
+                    result = await coordinator.client.async_get_items(
+                        user_id,
+                        parent_id=item_id,
+                    )
                 for child_item in result.get("Items", []):
                     child_browse = self._item_to_browse_media_source(coordinator, child_item)
                     children.append(child_browse)
@@ -2566,6 +2606,18 @@ class EmbyMediaSource(MediaSource):
             "track",
         )
         container_media_type = "audio/" if is_audio_container else "video/"
+
+        if content_type in ("season", "folder", "album") and item_id:
+            children.extend(
+                _page_nodes(
+                    coordinator,
+                    content_type,
+                    item_id,
+                    start_index,
+                    page_more,
+                    container_media_type,
+                )
+            )
 
         return BrowseMediaSource(
             domain=DOMAIN,
