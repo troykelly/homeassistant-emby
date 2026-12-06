@@ -417,3 +417,30 @@ class TestResolveStaysOnSelectedServer:
 
         coord_a.get_stream_url.assert_called_once()
         coord_b.get_stream_url.assert_not_called()
+
+
+class TestIdenticalTitleCrossEntryIsolation:
+    """AC2 (identical titles): entry A's search never returns or resolves entry B's item."""
+
+    @pytest.mark.asyncio
+    async def test_search_from_entry_a_never_returns_entry_b_item(
+        self, hass: HomeAssistant
+    ) -> None:
+        """Both entries hold an identically titled hit; A's search returns only A's identifier."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry_a = _make_entry(hass, SERVER_A, {CONF_USER_ID: USER_A})
+        entry_b = _make_entry(hass, SERVER_B, {CONF_USER_ID: USER_B})
+        users = [{"Id": USER_A, "Name": "Restricted"}, {"Id": USER_B, "Name": "Admin"}]
+        _make_coordinator(entry_a, SERVER_A, users=users, search_hits={USER_A: [_hit("same")]})
+        _make_coordinator(entry_b, SERVER_B, users=users, search_hits={USER_B: [_hit("same")]})
+
+        media_source = EmbyMediaSource(hass)
+        result = await media_source.async_search_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_A, None), _query()
+        )
+
+        identifiers = [hit.identifier for hit in result.result]
+        assert identifiers == [f"{SERVER_A}/movie/same"]
+        assert not any(identifier.startswith(f"{SERVER_B}/") for identifier in identifiers)
+        assert all(hit.title == SAME_TITLE for hit in result.result)
