@@ -5,7 +5,7 @@ Phase 18: User Activity & Statistics - Task 18.8
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -121,8 +121,8 @@ class TestPlaybackTrackingInitialization:
         )
 
         assert hasattr(coordinator, "_last_reset_date")
-        # Should be today's date
-        assert coordinator._last_reset_date == date.today()
+        # #355: today's date in the Home Assistant local time zone, not the process zone.
+        assert coordinator._last_reset_date == coordinator._local_today()
 
 
 class TestPlaybackProgressTracking:
@@ -351,20 +351,21 @@ class TestDailyWatchTimeReset:
 
         # Simulate some watch time for a user
         coordinator._user_watch_times["user-abc"] = 3600  # 1 hour
-        coordinator._last_reset_date = date.today() - timedelta(days=1)  # Yesterday
+        # Pin the Home Assistant local clock so "yesterday" is deterministic.
+        today = date(2026, 12, 6)
+        coordinator._last_reset_date = today - timedelta(days=1)
 
-        # Process a playback event (should trigger reset)
-        coordinator._track_playback_progress(
-            {
-                "PlaySessionId": "session-123",
-                "UserId": "user-abc",
-                "PositionTicks": 0,
-            }
-        )
+        # #355: rollover no longer rides on playback progress. A refresh
+        # (here: the roll-over step every refresh runs) resets the total.
+        with patch(
+            "custom_components.embymedia.coordinator.dt_util.now",
+            return_value=datetime(2026, 12, 6, 0, 1, tzinfo=UTC),
+        ):
+            coordinator._roll_over_if_new_day()
 
         # Watch time should be reset to 0
         assert coordinator.daily_watch_time == 0
-        assert coordinator._last_reset_date == date.today()
+        assert coordinator._last_reset_date == today
 
     def test_no_reset_on_same_day(
         self,
