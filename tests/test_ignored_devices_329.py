@@ -109,3 +109,123 @@ async def test_empty_ignored_devices_hides_nothing(hass: HomeAssistant) -> None:
     data = await coordinator._async_update_data()
 
     assert "dev-living" in data
+
+
+def _coordinator_for(
+    hass: HomeAssistant, options: dict[str, str], unique_id: str
+) -> tuple[EmbyDataUpdateCoordinator, MagicMock]:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={"host": "emby.local", "port": 8096, "api_key": "k"},
+        options={CONF_IGNORED_DEVICES: options},
+        unique_id=unique_id,
+    )
+    entry.add_to_hass(hass)
+    client = MagicMock()
+    client.async_get_sessions = AsyncMock(
+        return_value=[
+            _session("s1", "dev-living", "Living Room TV"),
+            _session("s2", "dev-kitchen", "Kitchen Fire"),
+            _session("s3", "dev-den", "Den TV"),
+        ]
+    )
+    coordinator = EmbyDataUpdateCoordinator(
+        hass=hass,
+        client=client,
+        server_id=unique_id,
+        server_name="Test Server",
+        config_entry=entry,  # type: ignore[arg-type]
+    )
+    return coordinator, client
+
+
+@pytest.mark.asyncio
+async def test_websocket_sessions_push_skips_ignored_devices(hass: HomeAssistant) -> None:
+    """WebSocket Sessions frames must honour the Ignored devices option (#329)."""
+    coordinator, _client = _coordinator_for(hass, "Living Room TV, Kitchen Fire", "srv-push")
+
+    # Drive the real WebSocket push handler with a Sessions frame.
+    coordinator._process_sessions_data(
+        [
+            _session("s1", "dev-living", "Living Room TV"),
+            _session("s2", "dev-kitchen", "Kitchen Fire"),
+            _session("s3", "dev-den", "Den TV"),
+        ]  # type: ignore[list-item]
+    )
+
+    assert coordinator.data is not None
+    assert "dev-living" not in coordinator.data
+    assert "dev-kitchen" not in coordinator.data
+    assert "dev-den" in coordinator.data
+
+
+@pytest.mark.asyncio
+async def test_ignored_device_stays_absent_after_push_then_poll(hass: HomeAssistant) -> None:
+    """A push followed by a REST poll must both keep ignored devices hidden (#329)."""
+    coordinator, _client = _coordinator_for(hass, "Living Room TV", "srv-both")
+
+    coordinator._process_sessions_data(
+        [
+            _session("s1", "dev-living", "Living Room TV"),
+            _session("s3", "dev-den", "Den TV"),
+        ]  # type: ignore[list-item]
+    )
+    assert coordinator.data is not None
+    assert "dev-living" not in coordinator.data
+
+    polled = await coordinator._async_update_data()
+
+    assert "dev-living" not in polled
+    assert "dev-den" in polled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [",", "", "   ", " , , "])
+async def test_degenerate_ignored_value_hides_nothing(hass: HomeAssistant, value: str) -> None:
+    """A comma-only, empty, or whitespace-only option hides no device (#329)."""
+    coordinator, _client = _coordinator_for(hass, value, f"srv-deg-{len(value)}")
+
+    data = await coordinator._async_update_data()
+
+    assert "dev-living" in data
+    assert "dev-kitchen" in data
+    assert "dev-den" in data
+
+
+@pytest.mark.asyncio
+async def test_config_entry_without_options_mapping_hides_nothing(hass: HomeAssistant) -> None:
+    """A coordinator whose config entry has no options mapping ignores nothing (#329).
+
+    The push path must not raise, and every remote-controllable device is kept.
+    """
+    from types import SimpleNamespace
+
+    client = MagicMock()
+    client.async_get_sessions = AsyncMock(return_value=[])
+    coordinator = EmbyDataUpdateCoordinator(
+        hass=hass,
+        client=client,
+        server_id="server-329-noopts",
+        server_name="Test Server",
+        config_entry=SimpleNamespace(),  # type: ignore[arg-type]
+    )
+
+    assert coordinator.ignored_devices == frozenset()
+    coordinator._process_sessions_data(
+        [
+            _session("s1", "dev-living", "Living Room TV"),
+            _session("s2", "dev-den", "Den TV"),
+        ]  # type: ignore[list-item]
+    )
+
+    assert coordinator.data is not None
+    assert "dev-living" in coordinator.data
+    assert "dev-den" in coordinator.data
+
+
+@pytest.mark.asyncio
+async def test_real_entry_ignored_devices_unchanged(hass: HomeAssistant) -> None:
+    """With a real entry the parsed set is unchanged: trimmed, lowercased, empties dropped."""
+    coordinator, _client = _coordinator_for(hass, " Living Room TV ,, Den TV ", "srv-real")
+
+    assert coordinator.ignored_devices == frozenset({"living room tv", "den tv"})

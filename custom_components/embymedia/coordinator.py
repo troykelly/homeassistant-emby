@@ -220,8 +220,19 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         The option is a comma-separated string (#329). Entries are trimmed,
         matched case-insensitively, and empty entries are dropped.
         """
-        raw = str(self.config_entry.options.get(CONF_IGNORED_DEVICES, "") or "")
+        # A coordinator without a real entry options mapping has nothing to ignore.
+        options = getattr(self.config_entry, "options", None)
+        if not isinstance(options, Mapping):
+            return frozenset()
+        raw = str(options.get(CONF_IGNORED_DEVICES, "") or "")
         return frozenset(name.strip().lower() for name in raw.split(",") if name.strip())
+
+    def _is_ignored_device(self, session: EmbySession) -> bool:
+        """Return True when a session's device is in the Ignored devices option (#329).
+
+        Shared by the REST polling and WebSocket push paths so the rule cannot diverge.
+        """
+        return session.device_name.strip().lower() in self.ignored_devices
 
     @property
     def daily_watch_time(self) -> int:
@@ -724,7 +735,6 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         sessions: dict[str, EmbySession] = {}
         active_devices = _active_device_ids(sessions_data)
         ignore_web = self.ignore_web_players
-        ignored_names = self.ignored_devices
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
@@ -733,7 +743,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 if not session.supports_remote_control:
                     continue
                 # Filter out devices listed in the Ignored devices option (#329)
-                if session.device_name.strip().lower() in ignored_names:
+                if self._is_ignored_device(session):
                     _LOGGER.debug("Ignoring device from options: %s", session.device_name)
                     continue
                 # Filter out web browser players if option is enabled
@@ -1172,7 +1182,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                if session.supports_remote_control:
+                if session.supports_remote_control and not self._is_ignored_device(session):
                     sessions[session.device_id] = session
 
                 # Track playback progress for sessions with active playback (Phase 18)
