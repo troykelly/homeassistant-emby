@@ -40,7 +40,8 @@ def _stream_response(status: int = HTTPStatus.OK) -> MagicMock:
 
     response.content = MagicMock()
     response.content.iter_chunked = iter_chunked
-    response.read = AsyncMock(return_value=b"")
+    response.content.read = AsyncMock(return_value=b"img")
+    response.read = AsyncMock(return_value=b"img")
     return response
 
 

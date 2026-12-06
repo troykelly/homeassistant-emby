@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.image import ImageEntity
@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 def mock_hass() -> MagicMock:
     """Create a mock Home Assistant instance."""
     hass = MagicMock()
+    hass.data = {}  # real HomeAssistant has a dict; the per-instance artwork cache lives here
     hass.config.api = MagicMock()
     hass.config.api.base_url = "http://localhost:8123"
     return hass
@@ -349,14 +350,16 @@ class TestAsyncImage:
         mock_coordinator_with_data: MagicMock,
     ) -> None:
         """Test async_image returns bytes on success."""
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
 
         image = EmbyNextUpImage(mock_hass, mock_coordinator_with_data, "Emby Server")
 
         mock_response = AsyncMock()
         mock_response.status = 200
         mock_response.headers = {"Content-Type": "image/png"}
-        mock_response.read = AsyncMock(return_value=b"fake image data")
+        # #374: the success body is read through a bounded content.read(n).
+        mock_response.content = MagicMock()
+        mock_response.content.read = AsyncMock(return_value=b"fake image data")
 
         mock_session = MagicMock()
         mock_context = AsyncMock()
@@ -391,7 +394,7 @@ class TestAsyncImage:
         mock_coordinator_with_data: MagicMock,
     ) -> None:
         """Test async_image returns None on HTTP error."""
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
 
         image = EmbyNextUpImage(mock_hass, mock_coordinator_with_data, "Emby Server")
 
@@ -420,7 +423,7 @@ class TestAsyncImage:
         mock_coordinator_with_data: MagicMock,
     ) -> None:
         """Test async_image returns None on network exception."""
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
 
         import aiohttp
 
@@ -540,7 +543,7 @@ class TestDiscoveryImageFetchAuth:
         mock_hass: MagicMock,
     ) -> None:
         """The upstream fetch uses X-Emby-Token and the URL has no api_key."""
-        from unittest.mock import AsyncMock, patch
+        from unittest.mock import patch
 
         from custom_components.embymedia.image_discovery import EmbyNextUpImage
 
