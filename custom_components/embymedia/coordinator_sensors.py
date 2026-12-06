@@ -25,6 +25,7 @@ from .const import (
     EmbyItemCounts,
     EmbyPlugin,
     EmbyScheduledTask,
+    EmbyServerInfo,
     EmbyVirtualFolder,
 )
 from .exceptions import EmbyConnectionError, EmbyError
@@ -199,6 +200,35 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
         self.server_name = server_name
         self.config_entry = config_entry
         self.families = families if families is not None else frozenset(ServerFamily)
+        # Transient /System/Info metadata validated during this setup attempt (#372).
+        # Consumed by the first refresh only; released on failure and unload.
+        self._pending_server_info: EmbyServerInfo | None = None
+
+    @property
+    def has_pending_server_info(self) -> bool:
+        """Return True while validated metadata is waiting for the first refresh (#372)."""
+        return self._pending_server_info is not None
+
+    def seed_server_info(self, server_info: EmbyServerInfo) -> None:
+        """Hand this setup attempt's validated server metadata to the first refresh (#372).
+
+        Args:
+            server_info: Payload from the authenticated /System/Info request that
+                validated this attempt's credentials and host.
+        """
+        self._pending_server_info = server_info
+
+    def release_server_info(self) -> None:
+        """Drop any unconsumed handed-off metadata so no stale data outlives the attempt."""
+        self._pending_server_info = None
+
+    async def _take_server_info(self) -> EmbyServerInfo:
+        """Return the seeded metadata once, else fetch fresh /System/Info (#372)."""
+        pending = self._pending_server_info
+        if pending is not None:
+            self._pending_server_info = None
+            return pending
+        return await self.client.async_get_server_info()
 
     async def _async_update_data(self) -> EmbyServerData:
         """Fetch server data from Emby server.
@@ -222,7 +252,7 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
                 devices_data,
                 plugins,
             ) = await asyncio.gather(
-                self.client.async_get_server_info(),
+                self._take_server_info(),
                 self._fetch_scheduled_tasks_safe()
                 if ServerFamily.TASKS in self.families
                 else _empty_tasks(),
