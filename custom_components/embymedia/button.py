@@ -123,19 +123,18 @@ class EmbyRefreshLibraryButton(CoordinatorEntity["EmbyDataUpdateCoordinator"], B
     def suggested_object_id(self) -> str | None:
         """Return suggested object ID for entity ID generation.
 
-        This ensures the entity ID includes the 'Emby' prefix when the option
-        is enabled, matching the device name.
+        Home Assistant prepends the device name, so only the 'Emby' prefix
+        (when enabled) and the entity name are returned here. Including the
+        server name would repeat it in the entity ID (#377).
 
         Returns:
-            Suggested object ID string (e.g., "emby_server_refresh_library").
+            Suggested object ID string (e.g., "Emby Refresh Library").
         """
         use_prefix: bool = self.coordinator.config_entry.options.get(
             CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
         )
-        server_name = self.coordinator.server_name
-        device_name = f"Emby {server_name}" if use_prefix else server_name
-        # Include the entity name suffix for the full object ID
-        return f"{device_name} Refresh Library"
+        prefix = "Emby " if use_prefix else ""
+        return f"{prefix}Refresh Library"
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -215,18 +214,18 @@ class EmbyRunLibraryScanButton(CoordinatorEntity["EmbyServerCoordinator"], Butto
     def suggested_object_id(self) -> str | None:
         """Return suggested object ID for entity ID generation.
 
-        This ensures the entity ID includes the 'Emby' prefix when the option
-        is enabled, matching the device name.
+        Home Assistant prepends the device name, so only the 'Emby' prefix
+        (when enabled) and the entity name are returned here. Including the
+        server name would repeat it in the entity ID (#377).
 
         Returns:
-            Suggested object ID string (e.g., "emby_server_run_library_scan").
+            Suggested object ID string (e.g., "Emby Run Library Scan").
         """
         use_prefix: bool = self.coordinator.config_entry.options.get(
             CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
         )
-        server_name = self.coordinator.server_name
-        device_name = f"Emby {server_name}" if use_prefix else server_name
-        return f"{device_name} Run Library Scan"
+        prefix = "Emby " if use_prefix else ""
+        return f"{prefix}Run Library Scan"
 
     @property
     def device_info(self) -> DeviceInfo:

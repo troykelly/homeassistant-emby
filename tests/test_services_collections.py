@@ -98,7 +98,7 @@ class TestCreateCollectionService:
                     DOMAIN,
                     "create_collection",
                     {
-                        ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                        ATTR_ENTITY_ID: "media_player.emby_test_device",
                         "collection_name": "Test Collection",
                     },
                     blocking=True,
@@ -169,7 +169,7 @@ class TestCreateCollectionService:
                     DOMAIN,
                     "create_collection",
                     {
-                        ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                        ATTR_ENTITY_ID: "media_player.emby_test_device",
                         "collection_name": "Movie Collection",
                         "item_ids": ["movie-1", "movie-2", "movie-3"],
                     },
@@ -257,7 +257,7 @@ class TestAddToCollectionService:
                     DOMAIN,
                     "add_to_collection",
                     {
-                        ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                        ATTR_ENTITY_ID: "media_player.emby_test_device",
                         "collection_id": "collection-123",
                         "item_ids": ["item-1", "item-2"],
                     },
@@ -327,7 +327,7 @@ class TestAddToCollectionService:
                         DOMAIN,
                         "add_to_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_id": "",  # Invalid - empty
                             "item_ids": ["item-1"],
                         },
@@ -409,7 +409,7 @@ class TestRemoveFromCollectionService:
                     DOMAIN,
                     "remove_from_collection",
                     {
-                        ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                        ATTR_ENTITY_ID: "media_player.emby_test_device",
                         "collection_id": "collection-123",
                         "item_ids": ["item-1", "item-2"],
                     },
@@ -489,7 +489,7 @@ class TestCollectionServicesConnectionErrors:
                         DOMAIN,
                         "create_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_name": "Test Collection",
                         },
                         blocking=True,
@@ -560,7 +560,7 @@ class TestCollectionServicesConnectionErrors:
                         DOMAIN,
                         "add_to_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_id": "collection-123",
                             "item_ids": ["item-1"],
                         },
@@ -632,7 +632,7 @@ class TestCollectionServicesConnectionErrors:
                         DOMAIN,
                         "remove_from_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_id": "collection-123",
                             "item_ids": ["item-1"],
                         },
@@ -708,7 +708,7 @@ class TestCollectionServicesEmbyErrors:
                         DOMAIN,
                         "create_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_name": "Test Collection",
                         },
                         blocking=True,
@@ -777,7 +777,7 @@ class TestCollectionServicesEmbyErrors:
                         DOMAIN,
                         "add_to_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_id": "collection-123",
                             "item_ids": ["item-1"],
                         },
@@ -849,7 +849,7 @@ class TestCollectionServicesEmbyErrors:
                         DOMAIN,
                         "remove_from_collection",
                         {
-                            ATTR_ENTITY_ID: "media_player.emby_test_device_emby_test_device",
+                            ATTR_ENTITY_ID: "media_player.emby_test_device",
                             "collection_id": "collection-123",
                             "item_ids": ["item-1"],
                         },
