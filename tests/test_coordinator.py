@@ -1295,8 +1295,11 @@ class TestCoordinatorRecovery:
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
+        mock_config_entry: MockConfigEntry,
     ) -> None:
-        """Test cached data is returned on connection error."""
+        """#404: a connection error raises UpdateFailed even with cached data."""
+        from homeassistant.helpers.update_coordinator import UpdateFailed
+
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
         from custom_components.embymedia.models import EmbySession
 
@@ -1321,10 +1324,11 @@ class TestCoordinatorRecovery:
         # Set cached data
         coordinator.data = {"device-1": cached_session}
 
-        result = await coordinator._async_update_data()
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
 
-        # Should return cached data
-        assert result == {"device-1": cached_session}
+        # The cache is retained, not returned as a successful update
+        assert coordinator.data == {"device-1": cached_session}
 
     @pytest.mark.asyncio
     async def test_attempt_recovery_success(

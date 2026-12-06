@@ -735,14 +735,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             # Check if recovery is needed
             if self._consecutive_failures >= self._max_consecutive_failures:
                 await self._attempt_recovery()
-            # Return cached data if available
+            # #404: an outage is a failed update. Returning the cached snapshot
+            # would keep last_update_success True and show stale state as success.
+            # The DataUpdateCoordinator keeps the previous data for diagnostics.
             if self.data is not None:
                 _LOGGER.warning(
-                    "Failed to fetch sessions, using cached data: %s",
+                    "Failed to fetch sessions; entities unavailable: %s",
                     err,
                 )
-                cached: dict[str, EmbySession] = self.data
-                return cached
             raise UpdateFailed(f"Failed to connect to Emby server: {err}") from err
         except EmbyError as err:
             self._consecutive_failures += 1
