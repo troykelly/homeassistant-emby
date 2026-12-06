@@ -23,5 +23,5 @@ repos:
       - id: mypy
         files: ^custom_components/embymedia/
         additional_dependencies:
-          - homeassistant-stubs
-          - aiohttp
+          - homeassistant-stubs==2026.2.3
+          - aiohttp>=3.8.0,<4.0.0
