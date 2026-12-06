@@ -390,3 +390,30 @@ class TestOlderHomeAssistantGuard:
 
         assert (root.children or [])[0].can_search is True
         assert server.can_search is True
+
+
+class TestResolveStaysOnSelectedServer:
+    """AC2: a hit from entry A resolves on A and never reaches entry B."""
+
+    @pytest.mark.asyncio
+    async def test_identical_title_hit_resolves_on_its_own_server(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A's identically titled hit resolves via A's client and user, not B's."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry_a = _make_entry(hass, SERVER_A, {CONF_USER_ID: USER_A})
+        entry_b = _make_entry(hass, SERVER_B, {CONF_USER_ID: USER_B})
+        users = [{"Id": USER_A, "Name": "Restricted"}, {"Id": USER_B, "Name": "Admin"}]
+        coord_a = _make_coordinator(entry_a, SERVER_A, users=users, search_hits={})
+        coord_b = _make_coordinator(entry_b, SERVER_B, users=users, search_hits={})
+        coord_a.get_stream_url = MagicMock(return_value="http://a/stream")
+        coord_b.get_stream_url = MagicMock(return_value="http://b/stream")
+
+        media_source = EmbyMediaSource(hass)
+        await media_source.async_resolve_media(
+            MediaSourceItem(hass, DOMAIN, f"{SERVER_A}/audio/item-a", None)
+        )
+
+        coord_a.get_stream_url.assert_called_once()
+        coord_b.get_stream_url.assert_not_called()
