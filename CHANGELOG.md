@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-06
+
+### Fixed
+- **Browse paging continues past a full page when the total count is unusable** (#432). A full browse page whose `TotalRecordCount` is missing, `None`, non-numeric, boolean, zero or negative now offers a next page instead of stopping after page 1. Valid counts are unchanged, and a short page still ends paging. A malformed page marker silently falls back to page one (follow-up #435).
+
 ## [0.9.1] - 2026-12-06
 
 ### Changed (CI)
