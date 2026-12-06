@@ -226,6 +226,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     )
 
     try:
+        # One authenticated /System/Info GET: validation stores it, identity reads it (#372).
         await client.async_validate_connection()
         server_info = await client.async_get_server_info()
     except EmbyAuthenticationError as err:
@@ -340,9 +341,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
                     err,
                 )
 
-    # Fetch initial data from all coordinators
-    await session_coordinator.async_config_entry_first_refresh()
-    await server_coordinator.async_config_entry_first_refresh()
+    # Hand this attempt's validated metadata to the first server refresh (#372).
+    # The seed is consumed by that refresh; release_server_info() clears it if the
+    # setup fails before or during the refresh, so no stale data outlives the attempt.
+    server_coordinator.seed_server_info(server_info)
+    try:
+        await session_coordinator.async_config_entry_first_refresh()
+        await server_coordinator.async_config_entry_first_refresh()
+    finally:
+        server_coordinator.release_server_info()
     await library_coordinator.async_config_entry_first_refresh()
     for coordinator in discovery_coordinators.values():
         await coordinator.async_config_entry_first_refresh()

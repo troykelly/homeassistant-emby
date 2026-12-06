@@ -142,6 +142,10 @@ class EmbyClient:
         self._session = session
         self._owns_session = session is None
         self._server_id: str | None = None
+        # Authenticated /System/Info payload from the last successful validation,
+        # handed to the next async_get_server_info() call once (#372). Never cached
+        # across attempts: consumed on first use and dropped on close().
+        self._transient_info: EmbyServerInfo | None = None
         # Browse cache for expensive API calls (5 minute TTL)
         self._browse_cache = BrowseCache(ttl_seconds=300.0, max_entries=500)
         # Metrics collector for API call tracking (#293)
@@ -479,13 +483,19 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
-        await self._request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
+        response = await self._request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
+        # Keep the authenticated payload for the immediately following identity
+        # lookup of this same attempt (#372). A failed request raises above and
+        # stores nothing.
+        self._transient_info = cast("EmbyServerInfo", response)
         return True
 
     async def async_get_server_info(self) -> EmbyServerInfo:
         """Get server information (requires authentication).
 
-        Uses request coalescing to prevent duplicate concurrent requests.
+        Returns the payload kept by the last successful validation exactly once
+        (#372), so a config-flow or setup attempt costs one /System/Info GET.
+        Otherwise uses request coalescing to prevent duplicate concurrent requests.
 
         Returns:
             Server information including ID, name, and version.
@@ -494,6 +504,11 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
+        transient = self._transient_info
+        if transient is not None:
+            self._transient_info = None
+            self._server_id = str(transient.get("Id", ""))
+            return transient
         response = await self._coalesced_request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
         # Cache server ID for later use
         self._server_id = str(response.get("Id", ""))
@@ -3259,6 +3274,8 @@ class EmbyClient:
         by this client. Sessions provided externally are not closed.
         """
         await self._coalescer.drain()
+        # Drop any validated-but-unconsumed metadata (#372).
+        self._transient_info = None
         if self._owns_session and self._session and not self._session.closed:
             await self._session.close()
 
