@@ -1270,3 +1270,153 @@ class TestBlankIdentifiersRejected:
 
         assert len(events) == 0
         coord.invalidate_cache_for_user.assert_not_called()
+
+
+class TestUserDeletedDiscoveryCleanup:
+    """Issue #394: UserDeleted removes and shuts down only the deleted user's discovery coordinator."""
+
+    @pytest.mark.asyncio
+    async def test_deleted_user_discovery_coordinator_is_removed_and_shut_down(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserDeleted for user X drops X's discovery coordinator and clears its cache."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_a = MagicMock()
+        coord_a.async_shutdown = AsyncMock()
+        coord_b = MagicMock()
+        coord_b.async_shutdown = AsyncMock()
+        runtime = MagicMock(discovery_coordinators={"userA": coord_a, "userB": coord_b})
+        mock_config_entry.runtime_data = runtime
+
+        coordinator._handle_websocket_message("UserDeleted", "userA")
+        await hass.async_block_till_done()
+
+        assert "userA" not in runtime.discovery_coordinators
+        coord_a.invalidate_cache_for_user.assert_called_once_with("userA")
+        coord_a.async_shutdown.assert_awaited_once()
+        assert runtime.discovery_coordinators == {"userB": coord_b}
+        coord_b.async_shutdown.assert_not_called()
+        coord_b.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_unknown_deleted_user_leaves_discovery_coordinators_unchanged(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserDeleted for a user without a discovery coordinator changes nothing."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_b = MagicMock()
+        coord_b.async_shutdown = AsyncMock()
+        runtime = MagicMock(discovery_coordinators={"userB": coord_b})
+        mock_config_entry.runtime_data = runtime
+
+        coordinator._handle_websocket_message("UserDeleted", "userX")
+        await hass.async_block_till_done()
+
+        assert runtime.discovery_coordinators == {"userB": coord_b}
+        coord_b.async_shutdown.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_user_updated_does_not_drop_discovery_coordinator(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserUpdated keeps the user's discovery coordinator in place."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_a = MagicMock()
+        coord_a.async_shutdown = AsyncMock()
+        runtime = MagicMock(discovery_coordinators={"userA": coord_a})
+        mock_config_entry.runtime_data = runtime
+
+        coordinator._handle_websocket_message("UserUpdated", {"UserId": "userA", "UserName": "A"})
+        await hass.async_block_till_done()
+
+        assert runtime.discovery_coordinators == {"userA": coord_a}
+        coord_a.async_shutdown.assert_not_called()
+
+
+class _PopRecordingDict(dict[str, MagicMock]):
+    """Dict that records every pop call so a test can assert none happened."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pop_calls: list[str] = []
+
+    def pop(self, key: str, default: object = None) -> object:
+        self.pop_calls.append(key)
+        return super().pop(key, default)
+
+
+class TestUserDeletedDiscoveryGuards:
+    """Issue #394: each early return in the UserDeleted cleanup leaves state untouched."""
+
+    @pytest.mark.asyncio
+    async def test_missing_runtime_data_is_a_no_op(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserDeleted without runtime_data neither raises nor creates tasks."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        if hasattr(mock_config_entry, "runtime_data"):
+            del mock_config_entry.runtime_data
+        unrelated = MagicMock()
+        unrelated.async_shutdown = AsyncMock()
+
+        events = async_capture_events(hass, "embymedia_user_changed")
+
+        coordinator._handle_websocket_message("UserDeleted", "userA")
+        await hass.async_block_till_done()
+
+        assert len(events) == 1
+        assert events[0].data["change_type"] == "deleted"
+        assert not hasattr(mock_config_entry, "runtime_data")
+        unrelated.async_shutdown.assert_not_called()
+        unrelated.invalidate_cache_for_user.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_empty_discovery_dict_is_a_no_op(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserDeleted with no discovery coordinators leaves the empty dict unchanged."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        discoveries = _PopRecordingDict()
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators=discoveries)
+
+        coordinator._handle_websocket_message("UserDeleted", "userA")
+        await hass.async_block_till_done()
+
+        assert discoveries == {}
+        assert discoveries.pop_calls == []
+
+    @pytest.mark.asyncio
+    async def test_unknown_user_has_no_side_effects(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """UserDeleted for an unknown user invalidates and shuts down no coordinator."""
+        coordinator = _make_user_event_coordinator(hass, mock_emby_client, mock_config_entry)
+        coord_b = MagicMock()
+        coord_b.async_shutdown = AsyncMock()
+        discoveries = {"userB": coord_b}
+        mock_config_entry.runtime_data = MagicMock(discovery_coordinators=discoveries)
+
+        coordinator._handle_websocket_message("UserDeleted", "userX")
+        await hass.async_block_till_done()
+
+        assert discoveries == {"userB": coord_b}
+        coord_b.invalidate_cache_for_user.assert_not_called()
+        coord_b.async_shutdown.assert_not_called()

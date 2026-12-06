@@ -1633,6 +1633,38 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             "deleted" if message_type == "UserDeleted" else "updated",
         )
 
+        if message_type == "UserDeleted":
+            self._drop_discovery_coordinator_for_user(user_id)
+
+    def _drop_discovery_coordinator_for_user(self, user_id: str) -> None:
+        """Remove and shut down the discovery coordinator of a deleted user (#394).
+
+        Removing the entry stops any rebuild of its cache. The coordinator's cache
+        is cleared and its scheduled refresh is shut down. Other users are untouched.
+
+        Args:
+            user_id: The deleted user's id.
+        """
+        discovery_coordinators = getattr(
+            getattr(self.config_entry, "runtime_data", None),
+            "discovery_coordinators",
+            None,
+        )
+        if not discovery_coordinators:
+            return
+
+        coordinator = discovery_coordinators.pop(user_id, None)
+        if coordinator is None:
+            return
+
+        coordinator.invalidate_cache_for_user(user_id)
+        self.hass.async_create_task(coordinator.async_shutdown())
+        _LOGGER.debug(
+            "Dropped discovery coordinator for deleted user %s on %s",
+            user_id,
+            self.server_name,
+        )
+
 
 def _is_stale(record: dict[str, int | str | float], now: float, max_age_seconds: float) -> bool:
     """Return True when a playback record is past its monotonic freshness window.
