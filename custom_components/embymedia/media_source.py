@@ -188,6 +188,10 @@ def split_page_marker(item_id: str | None) -> tuple[str | None, int]:
         return None, 0
     match = _PAGE_SUFFIX_RE.match(item_id)
     if match is None:
+        if "/page/" in item_id:
+            _LOGGER.debug(
+                "Unmatched page marker in item id %r; browsing from StartIndex 0", item_id
+            )
         return item_id, 0
     return match.group("base"), int(match.group("start"))
 
