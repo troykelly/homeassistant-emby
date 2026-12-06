@@ -586,6 +586,37 @@ class TestParseSession:
         assert session.supported_commands == ("PlayPause", "Stop", "Seek")
 
 
+class TestParseSessionNonDictNowPlayingItem:
+    """A non-dict NowPlayingItem is treated as absent (issue #396)."""
+
+    @pytest.mark.parametrize(
+        "now_playing",
+        ["Test Movie", ["movie-123"], 42, True],
+        ids=["string", "list", "number", "bool"],
+    )
+    def test_non_dict_now_playing_is_absent(self, now_playing: object) -> None:
+        """Non-dict truthy NowPlayingItem yields now_playing None, not an exception."""
+        from typing import cast
+
+        from custom_components.embymedia.const import EmbySessionResponse
+        from custom_components.embymedia.models import parse_session
+
+        data = cast(
+            EmbySessionResponse,
+            {
+                "Id": "session-123",
+                "Client": "Emby Theater",
+                "DeviceId": "device-abc",
+                "DeviceName": "Living Room TV",
+                "SupportsRemoteControl": True,
+                "NowPlayingItem": now_playing,
+            },
+        )
+        session = parse_session(data)
+        assert session.session_id == "session-123"
+        assert session.now_playing is None
+
+
 class TestQueueDataInSession:
     """Tests for queue data parsing in EmbySession."""
 
