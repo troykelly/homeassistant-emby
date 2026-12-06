@@ -426,14 +426,32 @@ class TestIdenticalTitleCrossEntryIsolation:
     async def test_search_from_entry_a_never_returns_entry_b_item(
         self, hass: HomeAssistant
     ) -> None:
-        """Both entries hold an identically titled hit; A's search returns only A's identifier."""
+        """Three entries share a title; A's search uses only A's user and returns only A's item.
+
+        Registration order is B, A, C, so neither the first nor the last registered
+        coordinator is entry A. An unscoped first or last pick therefore fails.
+        """
         from custom_components.embymedia.media_source import EmbyMediaSource
 
-        entry_a = _make_entry(hass, SERVER_A, {CONF_USER_ID: USER_A})
+        server_c = "server-c"
+        user_c = "user-c"
         entry_b = _make_entry(hass, SERVER_B, {CONF_USER_ID: USER_B})
-        users = [{"Id": USER_A, "Name": "Restricted"}, {"Id": USER_B, "Name": "Admin"}]
-        _make_coordinator(entry_a, SERVER_A, users=users, search_hits={USER_A: [_hit("same")]})
-        _make_coordinator(entry_b, SERVER_B, users=users, search_hits={USER_B: [_hit("same")]})
+        entry_a = _make_entry(hass, SERVER_A, {CONF_USER_ID: USER_A})
+        entry_c = _make_entry(hass, server_c, {CONF_USER_ID: user_c})
+        users = [
+            {"Id": USER_A, "Name": "Restricted"},
+            {"Id": USER_B, "Name": "Admin"},
+            {"Id": user_c, "Name": "Other"},
+        ]
+        coord_b = _make_coordinator(
+            entry_b, SERVER_B, users=users, search_hits={USER_B: [_hit("same")]}
+        )
+        coord_a = _make_coordinator(
+            entry_a, SERVER_A, users=users, search_hits={USER_A: [_hit("same")]}
+        )
+        coord_c = _make_coordinator(
+            entry_c, server_c, users=users, search_hits={user_c: [_hit("same")]}
+        )
 
         media_source = EmbyMediaSource(hass)
         result = await media_source.async_search_media(
@@ -444,3 +462,7 @@ class TestIdenticalTitleCrossEntryIsolation:
         assert identifiers == [f"{SERVER_A}/movie/same"]
         assert not any(identifier.startswith(f"{SERVER_B}/") for identifier in identifiers)
         assert all(hit.title == SAME_TITLE for hit in result.result)
+        coord_a.client.async_search_items.assert_awaited_once()
+        assert coord_a.client.async_search_items.call_args.kwargs["user_id"] == USER_A
+        coord_b.client.async_search_items.assert_not_called()
+        coord_c.client.async_search_items.assert_not_called()
