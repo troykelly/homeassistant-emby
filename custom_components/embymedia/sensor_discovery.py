@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from datetime import datetime, timedelta
+import time
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import (
@@ -14,7 +15,6 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator_discovery import EmbyDiscoveryCoordinator
@@ -89,7 +89,7 @@ class EmbyDiscoverySensorBase(
         super().__init__(coordinator)
         self._server_name = server_name
         self._projection_key: str | None = None
-        self._projection_built_at: datetime | None = None
+        self._projection_built_at: float | None = None
         self._projection: dict[str, Any] | None = None
 
     def _project_category(
@@ -106,14 +106,15 @@ class EmbyDiscoverySensorBase(
         """
         source = self.coordinator.data.get(category, []) if self.coordinator.data else []
         key = f"{category}:{_content_fingerprint(source)}"
-        now = dt_util.utcnow()
+        # Monotonic time never steps backwards with the wall clock (#368 review).
+        now = time.monotonic()
         cached = self._projection
         built_at = self._projection_built_at
         if (
             cached is not None
             and built_at is not None
             and key == self._projection_key
-            and now - built_at < _PROJECTION_MAX_AGE
+            and 0 <= now - built_at < _PROJECTION_MAX_AGE.total_seconds()
         ):
             return cached
         projection = build()

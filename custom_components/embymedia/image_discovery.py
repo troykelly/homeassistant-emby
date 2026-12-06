@@ -79,6 +79,8 @@ class EmbyDiscoveryImageBase(
         self._current_image_id: str | None = None
         self._current_image_tag: str | None = None
         self._update_image_id()
+        # Entities start as available; no coordinator state is read here.
+        self._last_published_available: bool = True
         if self._current_image_id:
             self._attr_image_last_updated = dt_util.utcnow()
         else:
@@ -217,18 +219,25 @@ class EmbyDiscoveryImageBase(
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator.
 
-        Compare the (item ID, tag) identity before invalidating or publishing
-        (#368). An unchanged identity from an unrelated coordinator update does
-        not invalidate artwork and does not write the image state.
+        An (item ID, tag) identity change invalidates the cached artwork and
+        publishes (#368). Availability (``last_update_success``) can flip on
+        outage and recovery with an unchanged identity, so an availability
+        transition also publishes. An unrelated update with the same identity
+        and availability writes nothing.
         """
         old_identity = (self._current_image_id, self._current_image_tag)
+        old_available = self._last_published_available
         self._update_image_id()
+        available = self.available
+        self._last_published_available = available
 
-        if (self._current_image_id, self._current_image_tag) == old_identity:
+        identity_changed = (self._current_image_id, self._current_image_tag) != old_identity
+        if identity_changed:
+            self._cached_image = None
+            self._attr_image_last_updated = dt_util.utcnow()
+        elif available == old_available:
             return
 
-        self._cached_image = None
-        self._attr_image_last_updated = dt_util.utcnow()
         super()._handle_coordinator_update()
 
 

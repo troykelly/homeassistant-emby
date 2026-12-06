@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -215,26 +214,17 @@ class TestProjectionSignedUrlExpiry:
         self, coordinator: MagicMock, url_counter: MagicMock
     ) -> None:
         """An unchanged source rebuilds once the projection passes its max age."""
-        from datetime import datetime as dt
-        from datetime import timedelta
-
         sensor = EmbyContinueWatchingSensor(coordinator, "Emby Server")
-        t0 = dt(2026, 12, 6, 8, 0, tzinfo=UTC)
-        with patch("custom_components.embymedia.sensor_discovery.dt_util.utcnow", return_value=t0):
+        clock = "custom_components.embymedia.sensor_discovery.time.monotonic"
+        with patch(clock, return_value=1000.0):
             _ = sensor.extra_state_attributes
         built = url_counter.call_count
 
-        with patch(
-            "custom_components.embymedia.sensor_discovery.dt_util.utcnow",
-            return_value=t0 + timedelta(minutes=49),
-        ):
+        with patch(clock, return_value=1000.0 + 49 * 60):
             _ = sensor.extra_state_attributes
         assert url_counter.call_count == built  # still fresh: reused
 
-        with patch(
-            "custom_components.embymedia.sensor_discovery.dt_util.utcnow",
-            return_value=t0 + timedelta(minutes=51),
-        ):
+        with patch(clock, return_value=1000.0 + 51 * 60):
             _ = sensor.extra_state_attributes
         assert url_counter.call_count > built  # past safety margin: rebuilt
 
@@ -338,3 +328,109 @@ def test_scalar_state_and_user_id_remain_recorded(
     assert "user_id" not in unrecorded
     assert "items" in sensor.extra_state_attributes
     assert sensor.extra_state_attributes["user_id"] == "user456"
+
+
+# ---------------------------------------------------------------------------
+# Review blocker 1: availability transitions must publish state
+# ---------------------------------------------------------------------------
+
+
+class TestImageAvailabilityTransitions:
+    """An availability flip with an unchanged item and tag still publishes state."""
+
+    @pytest.fixture
+    def image(self, coordinator: MagicMock) -> EmbyNextUpImage:
+        hass = MagicMock()
+        hass.data = {}
+        coordinator.data = EmbyDiscoveryData(
+            next_up=[{"Id": "ep1", "Type": "Movie", "ImageTags": {"Primary": "t1"}}],
+            continue_watching=[],
+            recently_added=[],
+            suggestions=[],
+        )
+        return EmbyNextUpImage(hass, coordinator, "Emby Server")
+
+    def test_outage_and_recovery_publish_state(
+        self, image: EmbyNextUpImage, coordinator: MagicMock
+    ) -> None:
+        """Unsuccessful then successful update with the same item and tag writes each time."""
+        with patch.object(CoordinatorEntity, "_handle_coordinator_update") as base:
+            coordinator.last_update_success = False
+            image._handle_coordinator_update()  # outage: availability flips to False
+            coordinator.last_update_success = True
+            image._handle_coordinator_update()  # recovery: availability flips to True
+
+        assert base.call_count == 2
+
+    def test_tag_only_change_still_refreshes_once(
+        self, image: EmbyNextUpImage, coordinator: MagicMock
+    ) -> None:
+        """A tag-only change still invalidates and publishes exactly once."""
+        with patch.object(CoordinatorEntity, "_handle_coordinator_update") as base:
+            coordinator.data = EmbyDiscoveryData(
+                next_up=[{"Id": "ep1", "Type": "Movie", "ImageTags": {"Primary": "t9"}}],
+                continue_watching=[],
+                recently_added=[],
+                suggestions=[],
+            )
+            image._handle_coordinator_update()
+
+        assert base.call_count == 1
+
+
+# ---------------------------------------------------------------------------
+# Review blocker 2: expiry uses a monotonic clock, not wall-clock time
+# ---------------------------------------------------------------------------
+
+
+class TestProjectionMonotonicExpiry:
+    """Projection age is measured with a monotonic clock."""
+
+    def test_backward_wall_clock_jump_does_not_extend_cache(
+        self, coordinator: MagicMock, url_counter: MagicMock
+    ) -> None:
+        """Stepping the wall clock backwards must not keep an aged projection alive."""
+        sensor = EmbyContinueWatchingSensor(coordinator, "Emby Server")
+        with patch(
+            "custom_components.embymedia.sensor_discovery.time.monotonic", return_value=1000.0
+        ):
+            _ = sensor.extra_state_attributes
+        built = url_counter.call_count
+
+        # Wall clock jumps far back; monotonic time has advanced past the margin.
+        with patch(
+            "custom_components.embymedia.sensor_discovery.time.monotonic",
+            return_value=1000.0 + 51 * 60,
+        ):
+            _ = sensor.extra_state_attributes
+
+        assert url_counter.call_count > built
+
+    def test_negative_age_is_treated_as_expired(
+        self, coordinator: MagicMock, url_counter: MagicMock
+    ) -> None:
+        """A projection stamped in the future (negative age) is rebuilt, not reused."""
+        sensor = EmbyContinueWatchingSensor(coordinator, "Emby Server")
+        clock = "custom_components.embymedia.sensor_discovery.time.monotonic"
+        with patch(clock, return_value=5000.0):
+            _ = sensor.extra_state_attributes
+        built = url_counter.call_count
+
+        # Clock reads earlier than the build time: age is negative.
+        with patch(clock, return_value=4000.0):
+            _ = sensor.extra_state_attributes
+
+        assert url_counter.call_count > built
+
+    def test_wall_clock_is_not_consulted(
+        self, coordinator: MagicMock, url_counter: MagicMock
+    ) -> None:
+        """Projection age is read from the monotonic clock, once per access."""
+        sensor = EmbyContinueWatchingSensor(coordinator, "Emby Server")
+        with patch(
+            "custom_components.embymedia.sensor_discovery.time.monotonic",
+            side_effect=[1000.0, 1000.0],
+        ) as clock:
+            _ = sensor.extra_state_attributes
+            _ = sensor.extra_state_attributes
+        assert clock.call_count == 2
