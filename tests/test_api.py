@@ -1021,6 +1021,36 @@ class TestSendPlaybackCommand:
             await client.close()
 
 
+class TestSendSeek:
+    """Test the Playing/Seek route uses the documented integer query shape."""
+
+    @pytest.mark.asyncio
+    async def test_send_seek_sends_integer_query_param(self) -> None:
+        """Seek posts SeekPositionTicks as an integer query parameter, no JSON body."""
+        with patch("aiohttp.ClientSession") as mock_session_class:
+            mock_response = MagicMock()
+            mock_response.status = 204
+            mock_response.reason = "No Content"
+            mock_response.__aenter__ = AsyncMock(return_value=mock_response)
+            mock_response.__aexit__ = AsyncMock(return_value=None)
+
+            mock_session = MagicMock()
+            mock_session.post = MagicMock(return_value=mock_response)
+            mock_session.closed = False
+            mock_session.close = AsyncMock()
+            mock_session_class.return_value = mock_session
+
+            client = EmbyClient(host="emby.local", port=8096, api_key="test-key")
+            await client.async_send_seek("session-123", 50000000)
+
+            mock_session.post.assert_called_once()
+            call_args = mock_session.post.call_args
+            assert str(call_args.args[0]).endswith("/Sessions/session-123/Playing/Seek")
+            assert call_args.kwargs.get("params") == {"SeekPositionTicks": "50000000"}
+            assert call_args.kwargs.get("json") is None
+            await client.close()
+
+
 class TestSendCommand:
     """Test sending general commands."""
 
