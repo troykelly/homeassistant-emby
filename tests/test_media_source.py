@@ -593,7 +593,9 @@ class TestBrowseLibraryAndItem:
         assert result is not None
         assert len(result.children) == 2
         assert result.children[0].title == "Show 1"
-        mock_client.async_get_items.assert_called_once_with("user-123", parent_id="folder-123")
+        mock_client.async_get_items.assert_called_once_with(
+            "user-123", parent_id="folder-123", limit=100, start_index=0
+        )
 
     @pytest.mark.asyncio
     async def test_browse_server_not_found(
@@ -2043,6 +2045,8 @@ class TestMediaSourceMusicBrowsing:
             include_item_types="MusicArtist",
             recursive=True,
             name_starts_with="A",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -2093,6 +2097,8 @@ class TestMediaSourceMusicBrowsing:
             include_item_types="MusicArtist",
             recursive=True,
             name_starts_with=None,
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -2172,6 +2178,8 @@ class TestMediaSourceMusicBrowsing:
             include_item_types="MusicAlbum",
             recursive=True,
             name_starts_with="B",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
