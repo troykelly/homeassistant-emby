@@ -111,7 +111,9 @@ class TestNavigateIntoPlaylist354:
 
         children = await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
 
-        coordinator.client.async_get_playlist_items.assert_awaited_once_with(USER_ID, PLAYLIST_ID)
+        coordinator.client.async_get_playlist_items.assert_awaited_once_with(
+            USER_ID, PLAYLIST_ID, start_index=0, limit=100
+        )
         assert [child.title for child in children] == ["Song", "Film", "Clip"]
 
     @pytest.mark.asyncio
@@ -136,7 +138,9 @@ class TestNavigateIntoPlaylist354:
 
         children = await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
 
-        coordinator.client.async_get_playlist_items.assert_awaited_once_with(USER_ID, PLAYLIST_ID)
+        coordinator.client.async_get_playlist_items.assert_awaited_once_with(
+            USER_ID, PLAYLIST_ID, start_index=0, limit=100
+        )
         assert children == []
 
 
@@ -151,7 +155,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID
+            USER_ID, COLLECTION_ID, start_index=0, limit=100
         )
         assert [child.title for child in children] == ["Sequel", "Show"]
 
@@ -165,7 +169,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/boxset/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID
+            USER_ID, COLLECTION_ID, start_index=0, limit=100
         )
         assert [child.title for child in children] == ["Sequel", "Show"]
 
@@ -177,7 +181,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID
+            USER_ID, COLLECTION_ID, start_index=0, limit=100
         )
         assert children == []
 

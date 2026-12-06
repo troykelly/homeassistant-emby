@@ -763,7 +763,9 @@ class EmbyMediaSource(MediaSource):
 
         # Issue #354: a playlist or collection opens into its own children.
         if content_type in ("playlist", "collection", "boxset") and item_id:
-            return await self._async_browse_container(coordinator, content_type, item_id)
+            return await self._async_browse_container(
+                coordinator, content_type, item_id, start_index=start_index
+            )
 
         # Browse item (e.g., series, album)
         return await self._async_browse_item(coordinator, content_type, item_id)
@@ -2454,6 +2456,7 @@ class EmbyMediaSource(MediaSource):
         coordinator: EmbyDataUpdateCoordinator,
         content_type: str,
         item_id: str,
+        start_index: int = 0,
     ) -> BrowseMediaSource:
         """Browse a playlist or collection into its own children (issue #354).
 
@@ -2473,25 +2476,37 @@ class EmbyMediaSource(MediaSource):
         children: list[BrowseMediaSource] = []
         user_id = await self._async_get_user_id(coordinator)
 
+        page_more = False
         if user_id:
             try:
                 if content_type == "playlist":
-                    items = await coordinator.client.async_get_playlist_items(user_id, item_id)
+                    items = await coordinator.client.async_get_playlist_items(
+                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE
+                    )
                 else:
-                    items = await coordinator.client.async_get_collection_items(user_id, item_id)
+                    items = await coordinator.client.async_get_collection_items(
+                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE
+                    )
             except EmbyError as err:
                 _LOGGER.debug("Failed to get %s items: %s", content_type, err)
                 items = []
 
+            page_more = len(items) >= BROWSE_PAGE_SIZE
             for item in items:
                 children.append(self._item_to_browse_media_source(coordinator, item))
 
         is_playlist = content_type == "playlist"
+        media_content_type = "audio/" if is_playlist else "video/"
+        children.extend(
+            _page_nodes(
+                coordinator, content_type, item_id, start_index, page_more, media_content_type
+            )
+        )
         return BrowseMediaSource(
             domain=DOMAIN,
             identifier=build_identifier(coordinator.server_id, content_type, item_id),
             media_class=MediaClass.PLAYLIST if is_playlist else MediaClass.DIRECTORY,
-            media_content_type="audio/" if is_playlist else "video/",
+            media_content_type=media_content_type,
             title="Playlist" if is_playlist else "Collection",
             can_play=False,
             can_expand=True,

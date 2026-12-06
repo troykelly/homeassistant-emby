@@ -1645,12 +1645,17 @@ class EmbyClient:
         self,
         user_id: str,
         playlist_id: str,
+        *,
+        start_index: int = 0,
+        limit: int | None = None,
     ) -> list[EmbyBrowseItem]:
         """Get items in a playlist.
 
         Args:
             user_id: The user ID.
             playlist_id: The playlist ID.
+            start_index: Pagination offset (issue #448).
+            limit: Maximum items to return; None returns every item.
 
         Returns:
             List of playlist items (audio, video, etc.).
@@ -1659,7 +1664,9 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
-        endpoint = f"/Playlists/{playlist_id}/Items?UserId={user_id}"
+        endpoint = f"/Playlists/{playlist_id}/Items?UserId={user_id}&StartIndex={start_index}"
+        if limit is not None:
+            endpoint += f"&Limit={limit}"
         response = await self._request(HTTP_GET, endpoint)
         items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
         return items
@@ -1823,12 +1830,17 @@ class EmbyClient:
         self,
         user_id: str,
         collection_id: str,
+        *,
+        start_index: int = 0,
+        limit: int | None = None,
     ) -> list[EmbyBrowseItem]:
         """Get items in a collection (BoxSet).
 
         Args:
             user_id: The user ID.
             collection_id: The collection (BoxSet) ID.
+            start_index: Pagination offset (issue #448).
+            limit: Maximum items to return; None returns every item.
 
         Returns:
             List of collection items.
@@ -1839,7 +1851,10 @@ class EmbyClient:
         """
         endpoint = (
             f"/Users/{user_id}/Items?ParentId={collection_id}&SortBy=SortName&SortOrder=Ascending"
+            f"&StartIndex={start_index}"
         )
+        if limit is not None:
+            endpoint += f"&Limit={limit}"
         response = await self._request(HTTP_GET, endpoint)
         items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
         return items
