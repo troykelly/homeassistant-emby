@@ -89,6 +89,23 @@ HEALTH_CHECK_INTERVAL = 300
 _LOGGER = logging.getLogger(__name__)
 
 
+# Issue #395: message types whose Data is a JSON object. A non-object payload
+# for these is logged and skipped instead of raising out of the receive loop.
+# UserDeleted is excluded: its documented Data is a bare user-id string.
+_OBJECT_DATA_MESSAGE_TYPES: frozenset[str] = frozenset(
+    {
+        "PlaybackProgress",
+        "PlaybackStarted",
+        "PlaybackStopped",
+        "SessionEnded",
+        "LibraryChanged",
+        "UserDataChanged",
+        "NotificationAdded",
+        "UserUpdated",
+    }
+)
+
+
 class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
     """Coordinator for fetching Emby session data.
 
@@ -975,11 +992,22 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Track WebSocket stability for polling optimization (Issue #287)
         self._on_websocket_message_success()
 
+        # Issue #395: a non-object Data payload is logged and skipped so the
+        # receive loop stays connected. Sessions carries a list; the rest carry an object.
         if message_type == "Sessions":
+            if not isinstance(data, list):
+                _LOGGER.debug("Ignoring non-list Sessions payload on %s", self.server_name)
+                return
             # Direct session update from WebSocket
             self._last_sessions_push = self._monotonic()
             self._process_sessions_data(data)
-        elif message_type == "PlaybackProgress":
+            return
+
+        if message_type in _OBJECT_DATA_MESSAGE_TYPES and not isinstance(data, dict):
+            _LOGGER.debug("Ignoring non-object %s payload on %s", message_type, self.server_name)
+            return
+
+        if message_type == "PlaybackProgress":
             # Track playback progress for watch time statistics (Phase 18)
             self._track_playback_progress(data)
             # Issue #365: a healthy push already carries session state, so only
