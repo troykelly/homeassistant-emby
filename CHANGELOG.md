@@ -11,16 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Supported versions
 - Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
-- Emby Server 4.10.2.0: tested (observed in release testing).
+- Emby Server 4.10.2.0: not tested in this repository (no recorded test evidence).
 - Emby Server 4.11 previews: not tested (beta-only; not supported).
 
 ### Known issues
 - Stored entity ids from earlier installs are not renamed (#377). Migration is open.
-- Live-server verification is not done for several changes in this release (#373, #374, #365, #363, #370). Follow-up issues track them.
-- Container paging: a container of exactly 100 items shows an empty next node (#448 follow-up).
+- Live-server verification is not done for several changes in this release; tracked in open issues #373, #374, #365, #363 and #370.
+- Container paging: a container of exactly 100 items shows an empty next node (tracked in #448).
 
 ### Fixed
-- Requests and bookkeeping: integer seek position, handshake deadline on WebSocket connect, bounded playback bookkeeping, library flush boundary test (#397, #375, #373, #412).
+- Requests and bookkeeping: integer seek position, handshake deadline on WebSocket connect, bounded playback bookkeeping, partial, #373 stays open (#397, #375, #373).
+- Tests: library flush boundary test added (#412; test-only).
 - Discovery and WebSocket: deleted user cache entries dropped, non-object WebSocket data handled, refresh re-arm guarded, entities unavailable during outage (#394, #395, #403, #404).
 - Media: now-playing type checks, transport controls gated on supported commands, entity search aligned with media-source search, playlist/collection/box set children and album/artist letter views paged (#396, #356, #453, #448, #431).
 - Sensors and services: projection caveat, optional families fetched for enabled consumers, library invalidation coalesced, one-item-per-call guard extended (#465, #366, #364, #459).
