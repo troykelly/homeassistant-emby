@@ -158,15 +158,33 @@ class TestMediaContentTypeFilter:
         assert _result_types(result) == {"series"}
 
     @pytest.mark.asyncio
-    async def test_video_query_sends_movie_series_and_episode(self, hass: HomeAssistant) -> None:
-        """A generic video query sends the movie and TV item types."""
+    async def test_video_query_sends_all_video_types_including_music_video(
+        self, hass: HomeAssistant
+    ) -> None:
+        """A generic video query sends every video type, so music videos are not dropped."""
         result, client = await _search(
             hass,
             SearchMediaQuery(search_query=TERM, media_content_type=MediaType.VIDEO),
+            hits=[*_mixed_hits(), {"Id": "mv-1", "Name": "Dark Video", "Type": "MusicVideo"}],
         )
 
-        assert _sent_types(client) == "Episode,Movie,Series"
-        assert _result_types(result) == {"movie", "series"}
+        assert _sent_types(client) == "Episode,Movie,MusicVideo,Series,Video"
+        assert "musicvideo" in _result_types(result)
+        assert _result_types(result) == {"movie", "series", "musicvideo"}
+
+    @pytest.mark.asyncio
+    async def test_video_media_class_sends_all_video_types_including_music_video(
+        self, hass: HomeAssistant
+    ) -> None:
+        """The video media class maps to the same full set, including MusicVideo."""
+        result, client = await _search(
+            hass,
+            SearchMediaQuery(search_query=TERM, media_filter_classes=[MediaClass.VIDEO]),
+            hits=[{"Id": "mv-1", "Name": "Dark Video", "Type": "MusicVideo"}],
+        )
+
+        assert _sent_types(client) == "Episode,Movie,MusicVideo,Series,Video"
+        assert _result_types(result) == {"musicvideo"}
 
     @pytest.mark.asyncio
     async def test_unmappable_content_type_falls_back_to_unfiltered(

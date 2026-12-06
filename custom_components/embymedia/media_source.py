@@ -71,7 +71,7 @@ _CONTENT_TYPE_TO_EMBY: dict[str, frozenset[str]] = {
     "track": frozenset({"Audio"}),
     "album": frozenset({"MusicAlbum"}),
     "artist": frozenset({"MusicArtist"}),
-    "video": frozenset({"Movie", "Series", "Episode"}),
+    "video": frozenset({"Movie", "Series", "Episode", "MusicVideo", "Video"}),
 }
 
 # Issue #450: HA media filter class -> Emby IncludeItemTypes. Keys are MediaClass
@@ -84,7 +84,7 @@ _MEDIA_CLASS_TO_EMBY: dict[str, frozenset[str]] = {
     "track": frozenset({"Audio"}),
     "album": frozenset({"MusicAlbum"}),
     "artist": frozenset({"MusicArtist"}),
-    "video": frozenset({"Movie", "Series", "Episode"}),
+    "video": frozenset({"Movie", "Series", "Episode", "MusicVideo", "Video"}),
 }
 
 
