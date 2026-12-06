@@ -111,6 +111,10 @@
   color: "e4e669"
   description: "This doesn't seem right"
 
+- name: "Backlog"
+  color: "d4c5f9"
+  description: "Triaged and accepted for later; exempt from stale closure"
+
 - name: "status: stale"
   color: "c2e0c6"
   description: "No activity for extended period"

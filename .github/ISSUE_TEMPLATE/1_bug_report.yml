@@ -71,24 +71,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: ha_version
     attributes:
       label: "Home Assistant Version"
-      description: "Which version of Home Assistant are you running? (Settings > About)"
-      options:
-        - "2026.3.x"
-        - "2026.2.x"
-        - "2026.1.x"
-        - "2025.12.x"
-        - "2025.11.x"
-        - "2025.10.x"
-        - "2025.9.x"
-        - "2025.8.x"
-        - "2025.7.x"
-        - "2025.6.x"
-        - "2025.5.x or older"
-        - "Not listed (please specify in additional context)"
+      description: "Enter the exact version, for example 2026.12.0 or a prerelease such as 2026.12.0b1 (Settings > About). Do not round to a series."
+      placeholder: "2026.12.0"
     validations:
       required: true
 
