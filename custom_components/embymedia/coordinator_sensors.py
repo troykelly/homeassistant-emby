@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
@@ -20,7 +21,6 @@ from .const import (
     DEFAULT_SERVER_SCAN_INTERVAL,
     DOMAIN,
     EmbyActivityLogEntry,
-    EmbyBrowseItem,
     EmbyDeviceInfo,
     EmbyItemCounts,
     EmbyPlugin,
@@ -349,13 +349,10 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
                 # Get recording count from recordings API
                 enabled_users: list[str] = live_tv_info.get("EnabledUsers", [])
                 if enabled_users:
-                    try:
-                        recordings = await self.client.async_get_recordings(
+                    with contextlib.suppress(EmbyError, TypeError, AttributeError):
+                        recording_count = await self.client.async_get_recording_count(
                             user_id=enabled_users[0]
                         )
-                        recording_count = len(recordings)
-                    except (EmbyError, TypeError, AttributeError):
-                        pass
 
             return {
                 "live_tv_enabled": live_tv_enabled,
@@ -548,8 +545,8 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                         favorites_count,
                         played_count,
                         resumable_count,
-                        playlists,
-                        collections,
+                        playlist_count,
+                        user_collection_count,
                     ),
                 ) = await asyncio.gather(
                     self._fetch_base_data(),
@@ -558,7 +555,9 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
 
                 # Use boxset_count from API, but if user has collections use that count
                 # (user collections may differ from global count)
-                final_collection_count = len(collections) if collections else boxset_count
+                final_collection_count = (
+                    user_collection_count if user_collection_count else boxset_count
+                )
 
                 return EmbyLibraryData(
                     movie_count=counts.get("MovieCount", 0),
@@ -571,7 +570,7 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                     user_favorites_count=favorites_count,
                     user_played_count=played_count,
                     user_resumable_count=resumable_count,
-                    playlist_count=len(playlists),
+                    playlist_count=playlist_count,
                     collection_count=final_collection_count,
                 )
             else:
@@ -618,14 +617,17 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
     async def _fetch_user_data(
         self,
         user_id: str,
-    ) -> tuple[int, int, int, list[EmbyBrowseItem], list[EmbyBrowseItem]]:
-        """Fetch user-specific library data in parallel.
+    ) -> tuple[int, int, int, int, int]:
+        """Fetch user-specific library data in parallel (#367).
+
+        Playlist and collection counts use TotalRecordCount, not the list.
 
         Args:
             user_id: The user ID to fetch data for.
 
         Returns:
-            Tuple of (favorites_count, played_count, resumable_count, playlists, collections).
+            Tuple of (favorites_count, played_count, resumable_count,
+            playlist_count, collection_count).
         """
         return await asyncio.gather(
             self.client.async_get_user_item_count(
@@ -640,8 +642,8 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                 user_id=user_id,
                 filters="IsResumable",
             ),
-            self.client.async_get_playlists(user_id=user_id),
-            self.client.async_get_collections(user_id=user_id),
+            self.client.async_get_playlist_count(user_id=user_id),
+            self.client.async_get_collection_count(user_id=user_id),
         )
 
 

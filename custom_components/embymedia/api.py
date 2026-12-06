@@ -76,6 +76,13 @@ _LOGGER = logging.getLogger(__name__)
 YEARS_FALLBACK_PAGE_SIZE = 500
 YEARS_FALLBACK_MAX_PAGES = 200
 
+# Count paging fallback (#367). Used only when a server omits TotalRecordCount.
+# Each page requests Fields=Id so a response carries at most COUNT_PAGE_SIZE
+# minimal rows, and each page is released after its rows are counted. The page
+# cap bounds a server that never reports a short page.
+COUNT_PAGE_SIZE = 100
+COUNT_FALLBACK_MAX_PAGES = 200
+
 # Version for User-Agent header
 __version__ = "0.5.1"
 
@@ -1915,6 +1922,104 @@ class EmbyClient:
         total_count = response.get("TotalRecordCount", 0)
         return int(total_count) if isinstance(total_count, int | float | str) else 0
 
+    async def _count_items(self, endpoint: str) -> int:
+        """Count rows for a /Items-style endpoint without materialising them (#367).
+
+        Requests Limit=0 and reads TotalRecordCount. When the server omits the
+        total, pages a minimal Fields=Id projection and counts rows, releasing
+        each page before the next request. Paging stops at a short page or at
+        COUNT_FALLBACK_MAX_PAGES.
+
+        Args:
+            endpoint: Endpoint path with query string, without Limit/Fields.
+
+        Returns:
+            Exact count of matching items.
+
+        Raises:
+            EmbyConnectionError: Connection failed.
+            EmbyAuthenticationError: API key is invalid.
+        """
+        separator = "&" if "?" in endpoint else "?"
+        response = await self._request(HTTP_GET, f"{endpoint}{separator}Limit=0")
+        total = response.get("TotalRecordCount")
+        if isinstance(total, int | float | str):
+            return int(total)
+
+        counted = 0
+        short_page_seen = False
+        for page in range(COUNT_FALLBACK_MAX_PAGES):
+            start = page * COUNT_PAGE_SIZE
+            paged = await self._request(
+                HTTP_GET,
+                f"{endpoint}{separator}Fields=Id&Limit={COUNT_PAGE_SIZE}&StartIndex={start}",
+            )
+            rows = paged.get("Items", [])
+            row_count = len(rows) if isinstance(rows, list) else 0
+            counted += row_count
+            if row_count < COUNT_PAGE_SIZE:
+                short_page_seen = True
+                break
+        if not short_page_seen:
+            _LOGGER.warning(
+                "Count for %s capped at %d (%d pages of %d): server omitted "
+                "TotalRecordCount and never returned a short page; the count is a lower bound",
+                endpoint,
+                COUNT_FALLBACK_MAX_PAGES * COUNT_PAGE_SIZE,
+                COUNT_FALLBACK_MAX_PAGES,
+                COUNT_PAGE_SIZE,
+            )
+        return counted
+
+    async def async_get_playlist_count(self, user_id: str) -> int:
+        """Count a user's playlists without materialising the list (#367).
+
+        Args:
+            user_id: The user ID.
+
+        Returns:
+            Exact playlist count for the user.
+
+        Raises:
+            EmbyConnectionError: Connection failed.
+            EmbyAuthenticationError: API key is invalid.
+        """
+        return await self._count_items(
+            f"/Users/{user_id}/Items?IncludeItemTypes=Playlist&Recursive=true"
+        )
+
+    async def async_get_collection_count(self, user_id: str) -> int:
+        """Count a user's collections (BoxSets) without materialising the list (#367).
+
+        Args:
+            user_id: The user ID.
+
+        Returns:
+            Exact collection count for the user.
+
+        Raises:
+            EmbyConnectionError: Connection failed.
+            EmbyAuthenticationError: API key is invalid.
+        """
+        return await self._count_items(
+            f"/Users/{user_id}/Items?IncludeItemTypes=BoxSet&Recursive=true"
+        )
+
+    async def async_get_recording_count(self, user_id: str) -> int:
+        """Count Live TV recordings without materialising the list (#367).
+
+        Args:
+            user_id: The user ID.
+
+        Returns:
+            Exact recording count for the user.
+
+        Raises:
+            EmbyConnectionError: Connection failed.
+            EmbyAuthenticationError: API key is invalid.
+        """
+        return await self._count_items(f"/LiveTv/Recordings?UserId={user_id}")
+
     async def async_get_all_user_counts(
         self,
         user_id: str,
@@ -1947,18 +2052,18 @@ class EmbyClient:
             >>> print(f"Played: {counts['played_count']}")
         """
         # Fetch all counts in parallel for efficiency
-        favorites, played, resumable, playlists = await asyncio.gather(
+        favorites, played, resumable, playlist_count = await asyncio.gather(
             self.async_get_user_item_count(user_id=user_id, filters="IsFavorite"),
             self.async_get_user_item_count(user_id=user_id, filters="IsPlayed"),
             self.async_get_user_item_count(user_id=user_id, filters="IsResumable"),
-            self.async_get_playlists(user_id=user_id),
+            self.async_get_playlist_count(user_id=user_id),
         )
 
         return {
             "favorites_count": favorites,
             "played_count": played,
             "resumable_count": resumable,
-            "playlist_count": len(playlists),
+            "playlist_count": playlist_count,
         }
 
     async def async_get_artist_count(

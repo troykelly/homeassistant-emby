@@ -99,7 +99,7 @@ def mock_emby_client() -> MagicMock:
     )
     client.async_get_timers = AsyncMock(return_value=[])
     client.async_get_series_timers = AsyncMock(return_value=[])
-    client.async_get_recordings = AsyncMock(return_value=[])
+    client.async_get_recording_count = AsyncMock(return_value=0)
     return client
 
 
@@ -376,9 +376,9 @@ class TestEmbyLibraryCoordinator:
 
         mock_emby_client.async_get_user_item_count = AsyncMock(side_effect=[42, 500, 8])
         # Phase 17: Add playlist mock
-        mock_emby_client.async_get_playlists = AsyncMock(return_value=[])
-        # Phase 19: Add collection mock
-        mock_emby_client.async_get_collections = AsyncMock(return_value=[])
+        mock_emby_client.async_get_playlist_count = AsyncMock(return_value=0)
+        # Phase 19: Add collection mock (#367: count, not list)
+        mock_emby_client.async_get_collection_count = AsyncMock(return_value=0)
 
         coordinator = EmbyLibraryCoordinator(
             hass=hass,
@@ -642,8 +642,8 @@ class TestCoordinatorParallelExecution:
         - async_get_artist_count (workaround for Emby bug)
         - async_get_boxset_count (workaround for Emby bug)
         - async_get_user_item_count x3 (favorites, played, resumable)
-        - async_get_playlists
-        - async_get_collections
+        - async_get_playlist_count
+        - async_get_collection_count
 
         Sequential would take 450ms at 50ms each.
         """
@@ -673,13 +673,13 @@ class TestCoordinatorParallelExecution:
             await asyncio.sleep(delay_seconds)
             return 0
 
-        async def slow_playlists(*args: object, **kwargs: object) -> list[object]:
+        async def slow_playlists(*args: object, **kwargs: object) -> int:
             await asyncio.sleep(delay_seconds)
-            return []
+            return 0
 
-        async def slow_collections(*args: object, **kwargs: object) -> list[object]:
+        async def slow_collections(*args: object, **kwargs: object) -> int:
             await asyncio.sleep(delay_seconds)
-            return []
+            return 0
 
         async def slow_artist_count(*args: object, **kwargs: object) -> int:
             await asyncio.sleep(delay_seconds)
@@ -695,8 +695,8 @@ class TestCoordinatorParallelExecution:
         mock_client.async_get_artist_count = AsyncMock(side_effect=slow_artist_count)
         mock_client.async_get_boxset_count = AsyncMock(side_effect=slow_boxset_count)
         mock_client.async_get_user_item_count = AsyncMock(side_effect=slow_user_count)
-        mock_client.async_get_playlists = AsyncMock(side_effect=slow_playlists)
-        mock_client.async_get_collections = AsyncMock(side_effect=slow_collections)
+        mock_client.async_get_playlist_count = AsyncMock(side_effect=slow_playlists)
+        mock_client.async_get_collection_count = AsyncMock(side_effect=slow_collections)
 
         coordinator = EmbyLibraryCoordinator(
             hass=hass,
@@ -844,7 +844,7 @@ class TestCoordinatorParallelExecution:
         # Timer fetch fails
         mock_client.async_get_timers = AsyncMock(side_effect=EmbyError("Timer error"))
         mock_client.async_get_series_timers = AsyncMock(return_value=[])
-        mock_client.async_get_recordings = AsyncMock(return_value=[])
+        mock_client.async_get_recording_count = AsyncMock(return_value=0)
         mock_client.async_get_activity_log = AsyncMock(
             return_value={"Items": [], "TotalRecordCount": 0}
         )
@@ -899,7 +899,7 @@ class TestCoordinatorParallelExecution:
         mock_client.async_get_timers = AsyncMock(return_value=[])
         mock_client.async_get_series_timers = AsyncMock(return_value=[])
         # Recording fetch fails
-        mock_client.async_get_recordings = AsyncMock(side_effect=EmbyError("Recordings error"))
+        mock_client.async_get_recording_count = AsyncMock(side_effect=EmbyError("Recordings error"))
         mock_client.async_get_activity_log = AsyncMock(
             return_value={"Items": [], "TotalRecordCount": 0}
         )
