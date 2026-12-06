@@ -366,6 +366,7 @@ class TestImageAvailabilityTransitions:
         self, image: EmbyNextUpImage, coordinator: MagicMock
     ) -> None:
         """A tag-only change still invalidates and publishes exactly once."""
+        image._cached_image = Image(content_type="image/jpeg", content=b"old")
         with patch.object(CoordinatorEntity, "_handle_coordinator_update") as base:
             coordinator.data = EmbyDiscoveryData(
                 next_up=[{"Id": "ep1", "Type": "Movie", "ImageTags": {"Primary": "t9"}}],
@@ -376,6 +377,7 @@ class TestImageAvailabilityTransitions:
             image._handle_coordinator_update()
 
         assert base.call_count == 1
+        assert image._cached_image is None
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +424,7 @@ class TestProjectionMonotonicExpiry:
 
         assert url_counter.call_count > built
 
-    def test_wall_clock_is_not_consulted(
+    def test_projection_age_reads_monotonic_clock_once_per_access(
         self, coordinator: MagicMock, url_counter: MagicMock
     ) -> None:
         """Projection age is read from the monotonic clock, once per access."""

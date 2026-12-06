@@ -50,6 +50,14 @@ def _as_str_or_none(value: object) -> str | None:
 # A projection holds signed image URLs. Rebuild it well before the signature
 # expires (IMAGE_SIGN_EXPIRY is one hour) so a reused projection never serves
 # an expired URL.
+#
+# Caveat (#465): projection age is measured with time.monotonic(), which does
+# not advance while the host is suspended. A projection built before a long
+# suspend can therefore look younger than its wall-clock age after resume, and
+# its signed URLs may outlive the safety margin in wall-clock terms. The
+# monotonic clock is kept because it never steps backwards; no wall-clock
+# sanity check is added, so this gap, which grows with the suspend duration,
+# is accepted and documented.
 _PROJECTION_MAX_AGE = timedelta(minutes=50)
 
 
