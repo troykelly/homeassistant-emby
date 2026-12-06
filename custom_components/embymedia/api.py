@@ -70,6 +70,12 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+# Years fallback paging (#370). Each page requests only ProductionYear, so a
+# response carries at most YEARS_FALLBACK_PAGE_SIZE rows. The page cap bounds a
+# server that never reports a short page or TotalRecordCount.
+YEARS_FALLBACK_PAGE_SIZE = 500
+YEARS_FALLBACK_MAX_PAGES = 200
+
 # Version for User-Agent header
 __version__ = "0.5.1"
 
@@ -1465,12 +1471,50 @@ class EmbyClient:
             # /Years endpoint failed, use fallback
             pass
 
-        # Fallback: Extract years from items with ProductionYear field
-        items = await self._extract_years_from_items(user_id, parent_id, include_item_types)
+        # Fallback: page ProductionYear rows, sharing one in-flight walk per scope
+        items = await self._years_fallback_shared(user_id, parent_id, include_item_types)
 
         # Cache the result
         self._browse_cache.set(cache_key, items)
         return items
+
+    def _years_scope_key(
+        self,
+        user_id: str,
+        parent_id: str | None,
+        include_item_types: str | None,
+    ) -> str:
+        """Build the in-flight sharing key for one years scan (#370).
+
+        The key includes the server id and the configured user id so results
+        are never shared between users or between servers.
+        """
+        return "|".join(
+            (
+                "years-fallback",
+                self._server_id or "",
+                user_id,
+                parent_id or "",
+                include_item_types or "",
+            )
+        )
+
+    async def _years_fallback_shared(
+        self,
+        user_id: str,
+        parent_id: str | None,
+        include_item_types: str | None,
+    ) -> list[EmbyBrowseItem]:
+        """Run the years fallback through the request coalescer.
+
+        Simultaneous cold browses of the same scope await one traversal. Each
+        caller detaches independently, and the walk stops once every caller has
+        cancelled (see RequestCoalescer).
+        """
+        return await self._coalescer.coalesce(
+            self._years_scope_key(user_id, parent_id, include_item_types),
+            lambda: self._extract_years_from_items(user_id, parent_id, include_item_types),
+        )
 
     async def _extract_years_from_items(
         self,
@@ -1478,9 +1522,12 @@ class EmbyClient:
         parent_id: str | None = None,
         include_item_types: str | None = None,
     ) -> list[EmbyBrowseItem]:
-        """Extract unique years from library items.
+        """Extract distinct years by paging minimal item rows.
 
-        Fetches items with ProductionYear field and builds a list of unique years.
+        Each request asks only for ProductionYear and at most
+        YEARS_FALLBACK_PAGE_SIZE rows. Paging stops on a short page, when
+        TotalRecordCount is reached, or at YEARS_FALLBACK_MAX_PAGES. Only the
+        distinct years are kept, so memory does not grow with the item count.
 
         Args:
             user_id: The user ID.
@@ -1490,31 +1537,45 @@ class EmbyClient:
         Returns:
             List of year items sorted newest first.
         """
-        # Fetch items with ProductionYear field
-        params = [
-            f"UserId={user_id}",
-            "SortBy=ProductionYear",
-            "SortOrder=Descending",
-            "Fields=ProductionYear",
-            "Recursive=true",
-            "Limit=10000",  # Get all items to extract years
-        ]
-        if parent_id:
-            params.append(f"ParentId={parent_id}")
-        if include_item_types:
-            params.append(f"IncludeItemTypes={include_item_types}")
-
-        query_string = "&".join(params)
-        endpoint = f"/Users/{user_id}/Items?{query_string}"
-        response = await self._request(HTTP_GET, endpoint)
-
-        # Extract unique years
         years_set: set[int] = set()
-        response_dict = cast(dict[str, list[dict[str, int | str]]], response)
-        for item in response_dict.get("Items", []):
-            year = item.get("ProductionYear")
-            if year and isinstance(year, int):
-                years_set.add(year)
+        start_index = 0
+        for _page in range(YEARS_FALLBACK_MAX_PAGES):
+            params = [
+                f"UserId={user_id}",
+                "SortBy=ProductionYear",
+                "SortOrder=Descending",
+                "Fields=ProductionYear",
+                "Recursive=true",
+                f"StartIndex={start_index}",
+                f"Limit={YEARS_FALLBACK_PAGE_SIZE}",
+            ]
+            if parent_id:
+                params.append(f"ParentId={parent_id}")
+            if include_item_types:
+                params.append(f"IncludeItemTypes={include_item_types}")
+
+            query_string = "&".join(params)
+            endpoint = f"/Users/{user_id}/Items?{query_string}"
+            response = await self._request(HTTP_GET, endpoint)
+
+            response_dict = cast(dict[str, list[dict[str, int | str]]], response)
+            rows = response_dict.get("Items", [])
+            for item in rows:
+                year = item.get("ProductionYear")
+                if year and isinstance(year, int):
+                    years_set.add(year)
+
+            total = response.get("TotalRecordCount")
+            start_index += len(rows)
+            if len(rows) < YEARS_FALLBACK_PAGE_SIZE:
+                break
+            if isinstance(total, int) and start_index >= total:
+                break
+        else:
+            _LOGGER.warning(
+                "Years fallback stopped at the page limit (%d pages); some years may be missing",
+                YEARS_FALLBACK_MAX_PAGES,
+            )
 
         # Convert to EmbyBrowseItem format, sorted newest first
         items: list[EmbyBrowseItem] = []

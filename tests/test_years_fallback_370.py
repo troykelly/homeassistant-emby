@@ -1,0 +1,253 @@
+"""Tests for the bounded, paged years fallback and per-scope sharing (#370).
+
+The fake library below serves ``/Users/{id}/Items`` pages honouring
+``StartIndex`` and ``Limit`` exactly like Emby does, so the tests observe the
+real call pattern (peak rows per response, number of traversals, cancellation)
+rather than a single mocked response.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import math
+from contextlib import suppress
+from dataclasses import dataclass, field
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+
+from custom_components.embymedia.api import EmbyClient
+from custom_components.embymedia.exceptions import EmbyServerError
+
+
+@dataclass
+class FakeLibrary:
+    """A library whose rows carry an optional ProductionYear per row."""
+
+    years_by_user: dict[str, list[int | None]]
+    report_total: bool = True
+    block_at_item_call: int | None = None
+    calls: list[str] = field(default_factory=list)
+    item_calls: list[str] = field(default_factory=list)
+    peak_rows: int = 0
+    reached_block: asyncio.Event = field(default_factory=asyncio.Event)
+    gate: asyncio.Event = field(default_factory=asyncio.Event)
+
+    async def request(
+        self,
+        method: str,
+        endpoint: str,
+        include_auth: bool = True,
+    ) -> dict[str, object]:
+        """Serve one endpoint; /Years always fails so the fallback runs."""
+        self.calls.append(endpoint)
+        await asyncio.sleep(0)
+        if endpoint.startswith("/Years"):
+            raise EmbyServerError("500 Internal Server Error")
+
+        self.item_calls.append(endpoint)
+        if self.block_at_item_call is not None and len(self.item_calls) == self.block_at_item_call:
+            self.reached_block.set()
+            await self.gate.wait()
+
+        path = urlsplit(endpoint).path
+        user_id = path.split("/")[2]
+        params = parse_qs(urlsplit(endpoint).query)
+        # Legacy single-request fallback sends no StartIndex and Limit=10000.
+        start = int(params.get("StartIndex", ["0"])[0])
+        limit = int(params.get("Limit", ["10000"])[0])
+        library = self.years_by_user[user_id]
+        rows: list[dict[str, object]] = []
+        for index in range(start, min(start + limit, len(library))):
+            row: dict[str, object] = {"Id": str(index), "Name": f"item {index}", "Type": "Movie"}
+            year = library[index]
+            if year is not None:
+                row["ProductionYear"] = year
+            rows.append(row)
+        self.peak_rows = max(self.peak_rows, len(rows))
+        response: dict[str, object] = {"Items": rows}
+        if self.report_total:
+            response["TotalRecordCount"] = len(library)
+        return response
+
+
+def _library_with_late_year(total: int = 10_001) -> list[int | None]:
+    """Rows of year 2000 with one row carrying 1901 at position 10,001 (index 10000)."""
+    years: list[int | None] = [2000] * (total - 1)
+    years.append(1901)
+    return years
+
+
+def _years(result: list[dict[str, str]]) -> list[str]:
+    return [item["Name"] for item in result]
+
+
+class TestPagedYearsFallback:
+    """Acceptance (1): a year beyond row 10,000 is found; peak rows are bounded."""
+
+    @pytest.mark.asyncio
+    async def test_year_first_seen_at_item_10001_is_included(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": _library_with_late_year()})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            result = await client.async_get_years("user-1")
+
+        assert "1901" in _years(result)
+        assert "2000" in _years(result)
+
+    @pytest.mark.asyncio
+    async def test_peak_rows_per_response_never_exceed_page_limit(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": _library_with_late_year()})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            await client.async_get_years("user-1")
+
+        page_limit = int(parse_qs(urlsplit(library.item_calls[0]).query)["Limit"][0])
+        assert 0 < page_limit <= 500
+        assert library.peak_rows <= page_limit
+        # Pages advance by StartIndex and cover all 10,001 rows exactly once.
+        starts = [int(parse_qs(urlsplit(c).query)["StartIndex"][0]) for c in library.item_calls]
+        assert starts == [i * page_limit for i in range(len(starts))]
+        assert len(library.item_calls) == math.ceil(10_001 / page_limit)
+
+    @pytest.mark.asyncio
+    async def test_stops_when_total_record_count_is_reached(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2001] * 1000})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            await client.async_get_years("user-1")
+
+        # Two full pages reach TotalRecordCount=1000; no third request is made.
+        assert len(library.item_calls) == 2
+
+    @pytest.mark.asyncio
+    async def test_stops_on_short_page_without_total_record_count(self) -> None:
+        library = FakeLibrary(
+            years_by_user={"user-1": [2001] * 1000},
+            report_total=False,
+        )
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            result = await client.async_get_years("user-1")
+
+        assert _years(result) == ["2001"]
+        # Third page is the empty short page that terminates the walk.
+        assert len(library.item_calls) == 3
+
+    @pytest.mark.asyncio
+    async def test_rows_without_production_year_are_ignored(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [None, 1999, None, 1999]})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            result = await client.async_get_years("user-1")
+
+        assert _years(result) == ["1999"]
+
+    @pytest.mark.asyncio
+    async def test_page_cap_bounds_a_server_that_never_ends(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        library = FakeLibrary(
+            years_by_user={"user-1": [2005] * 3000},
+            report_total=False,
+        )
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with (
+            patch("custom_components.embymedia.api.YEARS_FALLBACK_MAX_PAGES", 2),
+            patch.object(client, "_request", new=library.request),
+            caplog.at_level(logging.WARNING),
+        ):
+            result = await client.async_get_years("user-1")
+
+        assert len(library.item_calls) == 2
+        assert _years(result) == ["2005"]
+        assert "page limit" in caplog.text
+
+
+class TestCancellation:
+    """Acceptance (1): a cancelled browse stops paging."""
+
+    @pytest.mark.asyncio
+    async def test_cancelled_browse_makes_no_further_calls(self) -> None:
+        library = FakeLibrary(
+            years_by_user={"user-1": _library_with_late_year()},
+            block_at_item_call=2,
+        )
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            task = asyncio.create_task(client.async_get_years("user-1"))
+            await asyncio.wait_for(library.reached_block.wait(), timeout=5)
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+            calls_at_cancel = len(library.calls)
+            for _ in range(20):
+                await asyncio.sleep(0)
+
+        assert len(library.item_calls) == 2
+        assert len(library.calls) == calls_at_cancel
+
+
+class TestSharedScans:
+    """Acceptance (2): identical cold browses share one traversal; users never do."""
+
+    @pytest.mark.asyncio
+    async def test_two_simultaneous_cold_browses_traverse_once(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2010] * 1200 + [1901]})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            first, second = await asyncio.gather(
+                client.async_get_years("user-1"),
+                client.async_get_years("user-1"),
+            )
+
+        page_limit = int(parse_qs(urlsplit(library.item_calls[0]).query)["Limit"][0])
+        assert first == second
+        assert "1901" in _years(first)
+        # One traversal: every page is fetched once, shared by both browses.
+        assert len(library.item_calls) == math.ceil(1201 / page_limit)
+        starts = [int(parse_qs(urlsplit(c).query)["StartIndex"][0]) for c in library.item_calls]
+        assert len(set(starts)) == len(starts)
+
+    @pytest.mark.asyncio
+    async def test_different_users_never_share_results(self) -> None:
+        library = FakeLibrary(
+            years_by_user={
+                "user-1": [2020] * 10,
+                "user-2": [1950] * 10,
+            },
+        )
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            first, second = await asyncio.gather(
+                client.async_get_years("user-1"),
+                client.async_get_years("user-2"),
+            )
+
+        assert _years(first) == ["2020"]
+        assert _years(second) == ["1950"]
+        users_hit = {c.split("/")[2] for c in library.item_calls}
+        assert users_hit == {"user-1", "user-2"}
+
+    def test_scope_key_includes_server_and_user(self) -> None:
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        client._server_id = "server-a"
+        key_a = client._years_scope_key("user-1", None, None)
+        client._server_id = "server-b"
+        key_b = client._years_scope_key("user-1", None, None)
+
+        assert key_a != key_b
+        assert client._years_scope_key("user-1", None, None) != client._years_scope_key(
+            "user-2", None, None
+        )
