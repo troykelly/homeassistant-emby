@@ -251,3 +251,58 @@ class TestSharedScans:
         assert client._years_scope_key("user-1", None, None) != client._years_scope_key(
             "user-2", None, None
         )
+
+
+class TestCapReachedNotCached:
+    """Review fix (1): a walk that hits the page cap is partial and must not be cached."""
+
+    @pytest.mark.asyncio
+    async def test_capped_walk_is_not_cached_and_next_browse_retraverses(self) -> None:
+        library = FakeLibrary(
+            years_by_user={"user-1": [2005] * 3000},
+            report_total=False,
+        )
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with (
+            patch("custom_components.embymedia.api.YEARS_FALLBACK_MAX_PAGES", 2),
+            patch.object(client, "_request", new=library.request),
+        ):
+            first = await client.async_get_years("user-1")
+            calls_after_first = len(library.item_calls)
+            second = await client.async_get_years("user-1")
+
+        assert _years(first) == ["2005"]
+        assert _years(second) == ["2005"]
+        # The partial walk was not cached, so the second browse traverses again.
+        assert calls_after_first == 2
+        assert len(library.item_calls) == 4
+
+    @pytest.mark.asyncio
+    async def test_complete_walk_is_still_cached(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2001] * 1000})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            await client.async_get_years("user-1")
+            calls_after_first = len(library.item_calls)
+            await client.async_get_years("user-1")
+
+        # A complete walk is cached: the second browse makes no item calls.
+        assert len(library.item_calls) == calls_after_first
+
+
+class TestStableSecondarySort:
+    """Review fix (2): paging needs a stable secondary sort key at page boundaries."""
+
+    @pytest.mark.asyncio
+    async def test_fallback_request_carries_secondary_sort_key(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2000] * 3})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            await client.async_get_years("user-1")
+
+        query = parse_qs(urlsplit(library.item_calls[0]).query)
+        assert query["SortBy"] == ["ProductionYear,SortName"]
+        assert query["SortOrder"] == ["Descending"]

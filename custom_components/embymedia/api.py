@@ -1472,10 +1472,12 @@ class EmbyClient:
             pass
 
         # Fallback: page ProductionYear rows, sharing one in-flight walk per scope
-        items = await self._years_fallback_shared(user_id, parent_id, include_item_types)
+        items, complete = await self._years_fallback_shared(user_id, parent_id, include_item_types)
 
-        # Cache the result
-        self._browse_cache.set(cache_key, items)
+        # Cache only a complete walk. A capped walk is partial, so it is returned
+        # for this call only and the next browse traverses again (#370 review).
+        if complete:
+            self._browse_cache.set(cache_key, items)
         return items
 
     def _years_scope_key(
@@ -1504,7 +1506,7 @@ class EmbyClient:
         user_id: str,
         parent_id: str | None,
         include_item_types: str | None,
-    ) -> list[EmbyBrowseItem]:
+    ) -> tuple[list[EmbyBrowseItem], bool]:
         """Run the years fallback through the request coalescer.
 
         Simultaneous cold browses of the same scope await one traversal. Each
@@ -1521,7 +1523,7 @@ class EmbyClient:
         user_id: str,
         parent_id: str | None = None,
         include_item_types: str | None = None,
-    ) -> list[EmbyBrowseItem]:
+    ) -> tuple[list[EmbyBrowseItem], bool]:
         """Extract distinct years by paging minimal item rows.
 
         Each request asks only for ProductionYear and at most
@@ -1535,14 +1537,16 @@ class EmbyClient:
             include_item_types: Optional item types filter.
 
         Returns:
-            List of year items sorted newest first.
+            Tuple of (year items sorted newest first, complete). ``complete`` is
+            False only when the page cap stopped the walk, so the result is partial.
         """
         years_set: set[int] = set()
         start_index = 0
+        complete = False
         for _page in range(YEARS_FALLBACK_MAX_PAGES):
             params = [
                 f"UserId={user_id}",
-                "SortBy=ProductionYear",
+                "SortBy=ProductionYear,SortName",
                 "SortOrder=Descending",
                 "Fields=ProductionYear",
                 "Recursive=true",
@@ -1568,8 +1572,10 @@ class EmbyClient:
             total = response.get("TotalRecordCount")
             start_index += len(rows)
             if len(rows) < YEARS_FALLBACK_PAGE_SIZE:
+                complete = True
                 break
             if isinstance(total, int) and start_index >= total:
+                complete = True
                 break
         else:
             _LOGGER.warning(
@@ -1588,7 +1594,7 @@ class EmbyClient:
                 }
             )
 
-        return items
+        return items, complete
 
     async def async_get_playlist_items(
         self,
