@@ -77,9 +77,11 @@ class BrowseCache:
             key: The cache key.
             value: The value to cache.
         """
-        # Remove oldest entries if at max capacity
-        while len(self._cache) >= self._max_entries:
-            self._cache.popitem(last=False)
+        # Replacing an existing key does not grow the cache, so it must not
+        # evict anything. Only a distinct new key can require eviction.
+        if key not in self._cache:
+            while len(self._cache) >= self._max_entries:
+                self._cache.popitem(last=False)
 
         self._cache[key] = (time.time(), value)
         # Move to end (most recently added)
