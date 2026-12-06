@@ -19,7 +19,9 @@ REQUIRED_GATES: dict[str, str] = {
     "ruff_check": "ruff check custom_components/embymedia tests",
     "ruff_format": "ruff format --check custom_components/embymedia tests",
     "mypy": "mypy custom_components/embymedia",
-    "pytest": "pytest tests/ --cov=custom_components.embymedia",
+    "pytest": (
+        "pytest tests/ --cov=custom_components.embymedia --cov-report=xml --cov-fail-under=100"
+    ),
 }
 PYTEST_THRESHOLD = "--cov-fail-under=100"
 
@@ -49,8 +51,12 @@ def _run_lines(step: dict[str, object]) -> list[str]:
     return [line.strip() for line in run.splitlines() if line.strip()]
 
 
-def _gate_steps(prefix: str) -> list[dict[str, object]]:
-    return [s for s in _steps() if any(line.startswith(prefix) for line in _run_lines(s))]
+def _gate_matches(steps: list[dict[str, object]], command: str) -> list[str]:
+    return [line for step in steps for line in _run_lines(step) if line == command]
+
+
+def _gate_steps(command: str) -> list[dict[str, object]]:
+    return [s for s in _steps() if _gate_matches([s], command)]
 
 
 def test_workflow_parses_as_yaml() -> None:
@@ -59,10 +65,32 @@ def test_workflow_parses_as_yaml() -> None:
 
 def test_each_required_gate_appears_exactly_once() -> None:
     for name, command in REQUIRED_GATES.items():
-        matches = [
-            line for step in _steps() for line in _run_lines(step) if line.startswith(command)
-        ]
+        matches = _gate_matches(_steps(), command)
         assert len(matches) == 1, f"{name}: expected 1 run line for {command!r}, got {matches}"
+
+
+def test_gate_matching_rejects_suffixed_command() -> None:
+    """A gate with extra flags (e.g. --ignore) must not satisfy the exact match."""
+    steps: list[dict[str, object]] = [
+        {
+            "name": "Run ruff check",
+            "if": "always()",
+            "run": "ruff check custom_components/embymedia tests --ignore E501",
+        }
+    ]
+    assert _gate_matches(steps, REQUIRED_GATES["ruff_check"]) == []
+
+
+def test_yaml_dependency_declared_in_requirements_test() -> None:
+    requirements = (WORKFLOW.parent.parent.parent / "requirements_test.txt").read_text(
+        encoding="utf-8"
+    )
+    names = {
+        line.split("==")[0].split(">=")[0].split("<")[0].strip().lower()
+        for line in requirements.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    }
+    assert "pyyaml" in names, "requirements_test.txt must declare PyYAML explicitly"
 
 
 def test_pytest_keeps_coverage_threshold() -> None:

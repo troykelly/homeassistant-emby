@@ -7,3 +7,4 @@ mypy>=1.0.0
 homeassistant-stubs==2026.2.3
 ruff>=0.1.0
 pre-commit>=3.0.0
+pyyaml>=6.0
