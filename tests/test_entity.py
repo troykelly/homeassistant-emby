@@ -430,7 +430,7 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Emby Living Room TV"
+        assert entity.suggested_object_id is None
 
     def test_suggested_object_id_with_prefix_disabled(
         self,
@@ -450,7 +450,7 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Living Room TV"
+        assert entity.suggested_object_id is None
 
     def test_suggested_object_id_fallback_when_session_none(
         self,
@@ -469,4 +469,4 @@ class TestEmbyEntitySuggestedObjectId:
             device_id="device-abc-123",
         )
 
-        assert entity.suggested_object_id == "Emby Client device-a"
+        assert entity.suggested_object_id is None

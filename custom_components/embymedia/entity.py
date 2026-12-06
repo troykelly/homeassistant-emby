@@ -115,15 +115,16 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
     def suggested_object_id(self) -> str | None:
         """Return suggested object ID for entity ID generation.
 
-        This ensures the entity ID includes the 'Emby' prefix when the option
-        is enabled, matching the device name. Without this override, the entity
-        ID would be generated from the device name in the registry, which may
-        not yet have the prefix applied during initial entity registration.
+        Home Assistant prepends the device name to the suggested object ID.
+        The device name already carries the optional 'Emby' prefix (see
+        device_info), so this entity returns None and lets Home Assistant
+        derive the entity ID from the device name alone. Returning the device
+        name here would repeat it in the entity ID (#377).
 
         Returns:
-            Suggested object ID string (e.g., "emby_macos" or "macos").
+            None, so the entity ID is derived from the device name.
         """
-        return self._get_device_name(self._prefix_key, self._prefix_default)
+        return None
 
     def _get_device_name(self, prefix_key: str, prefix_default: bool) -> str:
         """Get device name with optional 'Emby' prefix.
