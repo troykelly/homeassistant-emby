@@ -196,6 +196,10 @@ class TestPollingIntervalsFromOptions:
                     CONF_ENABLE_WEBSOCKET: False,
                 },
             )
+            # #361: the integration no longer registers an update listener, so a raw
+            # options write does not reload. A real options submit reloads once via
+            # the flow; perform that same reload here before asserting.
+            await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
 
             runtime = entry.runtime_data
@@ -259,6 +263,8 @@ class TestWebSocketOption:
             websocket_class.assert_not_called()
 
             hass.config_entries.async_update_entry(entry, options={CONF_ENABLE_WEBSOCKET: True})
+            # #361: no update listener; perform the reload a real options submit performs.
+            await hass.config_entries.async_reload(entry.entry_id)
             await hass.async_block_till_done()
 
             websocket_class.assert_called_once()
