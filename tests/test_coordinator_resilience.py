@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
@@ -63,14 +64,14 @@ class TestGracefulDegradation:
     """Test graceful degradation on partial failures."""
 
     @pytest.mark.asyncio
-    async def test_coordinator_uses_cached_data_on_failure(
+    async def test_coordinator_raises_update_failed_on_outage_with_cache(
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
         mock_config_entry: EmbyConfigEntry,
         mock_session_data: list[dict[str, object]],
     ) -> None:
-        """Test coordinator returns cached data on connection failure."""
+        """Test coordinator raises UpdateFailed on connection failure, keeping the cache (#404)."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         # First call succeeds with data
@@ -94,11 +95,42 @@ class TestGracefulDegradation:
             side_effect=EmbyConnectionError("Connection refused")
         )
 
-        # Should return cached data instead of raising UpdateFailed
-        data = await coordinator._async_update_data()
-        assert data is not None
-        assert len(data) == 1
-        assert "device-abc" in data
+        # #404: an outage must surface as a failed update, not stale success
+        with pytest.raises(UpdateFailed):
+            await coordinator._async_update_data()
+
+    @pytest.mark.asyncio
+    async def test_outage_marks_entities_unavailable_not_stale(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+        mock_session_data: list[dict[str, object]],
+    ) -> None:
+        """#404: after a refresh fails during an outage, last_update_success is False."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=mock_session_data)
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is True
+
+        mock_emby_client.async_get_sessions = AsyncMock(
+            side_effect=EmbyConnectionError("Connection refused")
+        )
+        await coordinator.async_refresh()
+
+        assert coordinator.last_update_success is False
+        # The last snapshot is kept for diagnostics but is not reported as success.
+        assert coordinator.data is not None
+        assert "device-abc" in coordinator.data
 
     @pytest.mark.asyncio
     async def test_coordinator_raises_on_first_failure(
@@ -173,7 +205,7 @@ class TestGracefulDegradation:
         assert "device-def" in data
 
     @pytest.mark.asyncio
-    async def test_cached_data_warning_logged(
+    async def test_outage_warning_logged(
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
@@ -181,7 +213,7 @@ class TestGracefulDegradation:
         mock_session_data: list[dict[str, object]],
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Test warning is logged when using cached data."""
+        """Test the unavailable-entities warning is logged during an outage (#404)."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.async_get_sessions = AsyncMock(return_value=mock_session_data)
@@ -202,10 +234,10 @@ class TestGracefulDegradation:
             side_effect=EmbyConnectionError("Connection refused")
         )
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("WARNING"), pytest.raises(UpdateFailed):
             await coordinator._async_update_data()
 
-        assert "Failed to fetch sessions, using cached data" in caplog.text
+        assert "Failed to fetch sessions; entities unavailable" in caplog.text
 
 
 class TestAutomaticRecovery:
@@ -242,10 +274,12 @@ class TestAutomaticRecovery:
         )
 
         # Each call should increment failure count
-        await coordinator._async_update_data()
+        with contextlib.suppress(UpdateFailed):
+            await coordinator._async_update_data()
         assert coordinator._consecutive_failures == 1
 
-        await coordinator._async_update_data()
+        with contextlib.suppress(UpdateFailed):
+            await coordinator._async_update_data()
         assert coordinator._consecutive_failures == 2
 
     @pytest.mark.asyncio
@@ -284,7 +318,8 @@ class TestAutomaticRecovery:
         # Fail 3 times (threshold)
         with caplog.at_level("INFO"):
             for _ in range(3):
-                await coordinator._async_update_data()
+                with contextlib.suppress(UpdateFailed):
+                    await coordinator._async_update_data()
 
         assert "Attempting automatic recovery" in caplog.text
 
@@ -316,8 +351,10 @@ class TestAutomaticRecovery:
         mock_emby_client.async_get_sessions = AsyncMock(
             side_effect=EmbyConnectionError("Connection refused")
         )
-        await coordinator._async_update_data()
-        await coordinator._async_update_data()
+        with contextlib.suppress(UpdateFailed):
+            await coordinator._async_update_data()
+        with contextlib.suppress(UpdateFailed):
+            await coordinator._async_update_data()
         assert coordinator._consecutive_failures == 2
 
         # Recover
@@ -359,7 +396,8 @@ class TestAutomaticRecovery:
             side_effect=EmbyConnectionError("Connection refused")
         )
 
-        await coordinator._async_update_data()
+        with contextlib.suppress(UpdateFailed):
+            await coordinator._async_update_data()
 
         # Should have attempted to reconnect websocket
         mock_ws.async_start_reconnect_loop.assert_called_once()
@@ -394,7 +432,7 @@ class TestAutomaticRecovery:
             side_effect=EmbyConnectionError("Connection refused")
         )
 
-        with caplog.at_level("INFO"):
+        with caplog.at_level("INFO"), contextlib.suppress(UpdateFailed):
             await coordinator._async_update_data()
 
         assert "Recovery successful" in caplog.text
@@ -432,7 +470,7 @@ class TestAutomaticRecovery:
             side_effect=EmbyConnectionError("Still failing")
         )
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("WARNING"), contextlib.suppress(UpdateFailed):
             await coordinator._async_update_data()
 
         assert "Recovery failed" in caplog.text
