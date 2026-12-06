@@ -48,11 +48,13 @@ class TestBatchUserCountsMethod:
         # Mock the individual count methods
         with (
             patch.object(client, "async_get_user_item_count", new_callable=AsyncMock) as mock_count,
-            patch.object(client, "async_get_playlists", new_callable=AsyncMock) as mock_playlists,
+            patch.object(
+                client, "async_get_playlist_count", new_callable=AsyncMock
+            ) as mock_playlists,
         ):
             # Set up mock return values
             mock_count.side_effect = [100, 500, 25]  # favorites, played, resumable
-            mock_playlists.return_value = [{"Id": "1"}, {"Id": "2"}]  # 2 playlists
+            mock_playlists.return_value = 2  # 2 playlists (#367: total, not list)
 
             result = await client.async_get_all_user_counts(user_id="user-123")
 
@@ -90,17 +92,17 @@ class TestBatchUserCountsMethod:
             await asyncio.sleep(0.05)  # Simulate network delay
             return 10
 
-        async def mock_playlists(user_id: str) -> list:
+        async def mock_playlists(user_id: str) -> int:
             import time
 
             call_times.append(time.time())
             call_order.append("playlists")
             await asyncio.sleep(0.05)
-            return []
+            return 0
 
         with (
             patch.object(client, "async_get_user_item_count", side_effect=mock_count),
-            patch.object(client, "async_get_playlists", side_effect=mock_playlists),
+            patch.object(client, "async_get_playlist_count", side_effect=mock_playlists),
         ):
             await client.async_get_all_user_counts(user_id="user-123")
 
@@ -175,10 +177,12 @@ class TestBatchUserCountsReturnType:
 
         with (
             patch.object(client, "async_get_user_item_count", new_callable=AsyncMock) as mock_count,
-            patch.object(client, "async_get_playlists", new_callable=AsyncMock) as mock_playlists,
+            patch.object(
+                client, "async_get_playlist_count", new_callable=AsyncMock
+            ) as mock_playlists,
         ):
             mock_count.side_effect = [10, 20, 30]
-            mock_playlists.return_value = []
+            mock_playlists.return_value = 0
 
             result = await client.async_get_all_user_counts(user_id="user-123")
 

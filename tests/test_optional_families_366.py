@@ -55,7 +55,7 @@ def server_client() -> MagicMock:
     )
     client.async_get_timers = AsyncMock(return_value=[])
     client.async_get_series_timers = AsyncMock(return_value=[])
-    client.async_get_recordings = AsyncMock(return_value=[])
+    client.async_get_recording_count = AsyncMock(return_value=0)
     client.async_get_activity_log = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
     client.async_get_devices = AsyncMock(return_value={"Items": []})
     client.async_get_plugins = AsyncMock(return_value=[])
