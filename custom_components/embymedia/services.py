@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable
-from typing import TYPE_CHECKING
+from collections.abc import Awaitable, Callable, Hashable, Iterable
+from functools import partial
+from typing import TYPE_CHECKING, Final
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntryState
@@ -24,6 +25,10 @@ if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Upper bound on service operations in flight at once (issue #371). Operations
+# are created lazily by workers, so this also bounds live asyncio tasks.
+MAX_CONCURRENT_SERVICE_CALLS: Final = 8
 
 # Service names
 SERVICE_SEND_MESSAGE = "send_message"
@@ -318,7 +323,9 @@ def _get_entity_ids_from_call(hass: HomeAssistant, call: ServiceCall) -> list[st
     if not entity_ids:
         raise ServiceValidationError("No valid targets provided. Specify entity_id.")
 
-    return entity_ids
+    # The same player can arrive as an entity and via its device, or twice in one
+    # list. Keep the first occurrence so ordering is stable (issue #371).
+    return list(dict.fromkeys(entity_ids))
 
 
 def _describe_configured_entries(hass: HomeAssistant) -> str:
@@ -378,38 +385,77 @@ def _get_admin_coordinator(
     return coordinator
 
 
-async def _execute_parallel(
-    coroutines: list[Awaitable[None]],
-) -> None:
-    """Execute multiple async operations in parallel.
-
-    Runs all provided coroutines concurrently using asyncio.gather().
-    If any operation fails, the first exception is raised.
+def _unique_by[T, K: Hashable](items: Iterable[T], key: Callable[[T], K]) -> list[T]:
+    """Return items with later duplicates removed, keeping first occurrence order.
 
     Args:
-        coroutines: List of coroutines to execute in parallel.
+        items: Targets to deduplicate.
+        key: Operation identity; two items with equal keys are the same operation.
+
+    Returns:
+        The first item for each distinct key, in original order.
+    """
+    seen: set[K] = set()
+    unique: list[T] = []
+    for item in items:
+        item_key = key(item)
+        if item_key not in seen:
+            seen.add(item_key)
+            unique.append(item)
+    return unique
+
+
+async def _execute_parallel(
+    operations: list[Callable[[], Awaitable[None]]],
+) -> None:
+    """Run service operations with bounded concurrency (issue #371).
+
+    Each operation is a zero-argument callable. Its coroutine is created only when
+    a worker starts it, so queued-but-unstarted work holds no task. At most
+    ``min(MAX_CONCURRENT_SERVICE_CALLS, len(operations))`` worker tasks exist and
+    at most that many operations are in flight.
+
+    Partial failure: a failing operation does not stop its siblings. Every
+    operation is attempted, and the first failure in target order is raised after
+    all have finished. Successful operations are not rolled back.
+
+    Cancellation: cancelling the caller cancels the workers and any in-flight
+    operation. No operation that has not started is begun afterwards. Operations
+    that already finished are not undone.
+
+    Args:
+        operations: Zero-argument callables, each returning an awaitable.
 
     Raises:
-        The first exception encountered from any operation.
+        The first ``Exception`` raised by any operation, in target order.
     """
-    if not coroutines:
+    if not operations:
         return
 
-    if len(coroutines) == 1:
-        # Optimize single operation case - no need for gather overhead
-        await coroutines[0]
+    if len(operations) == 1:
+        # Optimize single operation case - no worker overhead
+        await operations[0]()
         return
 
-    # Execute all operations in parallel
-    results = await asyncio.gather(
-        *coroutines,
-        return_exceptions=True,
-    )
+    errors: list[Exception | None] = [None] * len(operations)
+    next_index = 0
 
-    # Check for any exceptions and raise the first one
-    for result in results:
-        if isinstance(result, Exception):
-            raise result
+    async def worker() -> None:
+        nonlocal next_index
+        while next_index < len(operations):
+            index = next_index
+            next_index += 1
+            try:
+                await operations[index]()
+            except Exception as err:
+                errors[index] = err
+
+    worker_count = min(MAX_CONCURRENT_SERVICE_CALLS, len(operations))
+    await asyncio.gather(*(worker() for _ in range(worker_count)))
+
+    for error in errors:
+        if error is not None:
+            raise error
 
 
 async def async_setup_services(hass: HomeAssistant) -> None:
@@ -460,7 +506,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [send_to_entity(eid, coord, sid) for eid, coord, sid in entity_data]
+            [
+                partial(send_to_entity, eid, coord, sid)
+                for eid, coord, sid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_send_command(call: ServiceCall) -> None:
@@ -497,7 +548,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [send_to_entity(eid, coord, sid) for eid, coord, sid in entity_data]
+            [
+                partial(send_to_entity, eid, coord, sid)
+                for eid, coord, sid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_mark_played(call: ServiceCall) -> None:
@@ -542,7 +598,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [mark_for_entity(eid, coord, uid) for eid, coord, uid in entity_data]
+            [
+                partial(mark_for_entity, eid, coord, uid)
+                for eid, coord, uid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_mark_unplayed(call: ServiceCall) -> None:
@@ -587,7 +648,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [mark_for_entity(eid, coord, uid) for eid, coord, uid in entity_data]
+            [
+                partial(mark_for_entity, eid, coord, uid)
+                for eid, coord, uid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_add_favorite(call: ServiceCall) -> None:
@@ -630,7 +696,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [add_for_entity(eid, coord, uid) for eid, coord, uid in entity_data]
+            [
+                partial(add_for_entity, eid, coord, uid)
+                for eid, coord, uid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_remove_favorite(call: ServiceCall) -> None:
@@ -675,7 +746,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [remove_for_entity(eid, coord, uid) for eid, coord, uid in entity_data]
+            [
+                partial(remove_for_entity, eid, coord, uid)
+                for eid, coord, uid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     async def async_refresh_library(call: ServiceCall) -> None:
@@ -708,7 +784,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([refresh_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(refresh_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_play_instant_mix(call: ServiceCall) -> None:
         """Play instant mix based on an item."""
@@ -774,7 +855,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [play_for_entity(eid, coord, uid, sid) for eid, coord, uid, sid in entity_data]
+            [
+                partial(play_for_entity, eid, coord, uid, sid)
+                for eid, coord, uid, sid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[3])
+                )
+            ]
         )
 
     async def async_play_similar(call: ServiceCall) -> None:
@@ -841,7 +927,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [play_for_entity(eid, coord, uid, sid) for eid, coord, uid, sid in entity_data]
+            [
+                partial(play_for_entity, eid, coord, uid, sid)
+                for eid, coord, uid, sid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[3])
+                )
+            ]
         )
 
     # Live TV Services (Phase 16)
@@ -890,7 +981,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([schedule_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(schedule_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_cancel_recording(call: ServiceCall) -> None:
         """Cancel a scheduled recording."""
@@ -919,7 +1015,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([cancel_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(cancel_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_cancel_series_timer(call: ServiceCall) -> None:
         """Cancel a series recording timer."""
@@ -948,7 +1049,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([cancel_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(cancel_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     # Playlist Services (Phase 17)
     async def async_create_playlist(call: ServiceCall) -> None:
@@ -989,7 +1095,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([create_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(create_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_add_to_playlist(call: ServiceCall) -> None:
         """Add items to a playlist."""
@@ -1027,7 +1138,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([add_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(add_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_remove_from_playlist(call: ServiceCall) -> None:
         """Remove items from a playlist."""
@@ -1060,7 +1176,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([remove_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(remove_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     # Collection services (Phase 19)
     async def async_create_collection(call: ServiceCall) -> None:
@@ -1096,7 +1217,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([create_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(create_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_add_to_collection(call: ServiceCall) -> None:
         """Add items to a collection."""
@@ -1131,7 +1257,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([add_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(add_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     async def async_remove_from_collection(call: ServiceCall) -> None:
         """Remove items from a collection."""
@@ -1166,7 +1297,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 ) from err
 
         # Execute in parallel
-        await _execute_parallel([remove_for_entity(eid, coord) for eid, coord in entity_data])
+        await _execute_parallel(
+            [
+                partial(remove_for_entity, eid, coord)
+                for eid, coord in _unique_by(entity_data, lambda item: item[1].server_id)
+            ]
+        )
 
     # Server administration services (Phase 20)
     async def async_run_scheduled_task(call: ServiceCall) -> None:
@@ -1242,7 +1378,12 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
         # Execute in parallel
         await _execute_parallel(
-            [clear_for_entity(eid, coord, sid) for eid, coord, sid in entity_data]
+            [
+                partial(clear_for_entity, eid, coord, sid)
+                for eid, coord, sid in _unique_by(
+                    entity_data, lambda item: (item[1].server_id, item[2])
+                )
+            ]
         )
 
     # Register services

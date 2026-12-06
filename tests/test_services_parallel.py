@@ -223,15 +223,10 @@ class TestParallelServiceExecution:
                 blocking=True,
             )
 
-            # Verify both were called
-            assert client.async_mark_played.call_count == 2
-
-            # Verify parallel execution
-            start_indices = [i for i, x in enumerate(call_order) if x.startswith("start_")]
-            end_indices = [i for i, x in enumerate(call_order) if x.startswith("end_")]
-            assert max(start_indices) < min(end_indices), (
-                f"Expected parallel execution, got order: {call_order}"
-            )
+            # #371: both players share one server and one configured user, so
+            # mark_played is one operation and runs once (no duplicate mutation).
+            assert client.async_mark_played.call_count == 1
+            assert call_order == ["start_user-123", "end_user-123"]
 
     @pytest.mark.asyncio
     async def test_parallel_execution_propagates_first_error(

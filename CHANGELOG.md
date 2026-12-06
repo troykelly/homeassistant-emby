@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Multi-target services send each operation once, with bounded concurrency** (#371, Fixes). Duplicate targets (the same player as entity and device, or repeated) are resolved once. Operations dedupe by operation semantics: session commands by (server, session); user item actions by (server, user); server-wide, timer and library actions by server (config entry).
+  - Before: a player given as entity and device sent two commands; a server-wide refresh over two players on one server sent two refreshes.
+  - After: one command or refresh per distinct operation. Distinct session commands all still execute.
+  - Concurrency is bounded by `MAX_CONCURRENT_SERVICE_CALLS` (8). A 100-target call peaked at 100 in-flight calls before and 8 after (fake client, measured).
+  - **Partial failure:** every unique operation is attempted. The first failure in target order is raised after all finish. Successful operations are not rolled back.
+  - **Cancellation:** cancelling the service call cancels in-flight work and starts no new operations. Completed operations are not undone.
+  - Unknown targets still fail fast before any command is sent.
+  - Not verified live against an Emby server (tests use a fake client).
+
 ## [0.9.7] - 2026-12-06
 
 ### Changed (behaviour: accuracy)
