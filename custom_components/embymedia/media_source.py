@@ -22,6 +22,7 @@ from homeassistant.components.media_source import (
     Unresolvable,
 )
 
+from .browse import can_expand_emby_type, can_play_emby_type
 from .const import (
     CONF_DIRECT_PLAY,
     CONF_MAX_AUDIO_BITRATE,
@@ -598,6 +599,10 @@ class EmbyMediaSource(MediaSource):
                 )
         if content_type == "musicplaylists" and item_id:
             return await self._async_browse_music_playlists(coordinator, item_id)
+
+        # Issue #354: a playlist or collection opens into its own children.
+        if content_type in ("playlist", "collection", "boxset") and item_id:
+            return await self._async_browse_container(coordinator, content_type, item_id)
 
         # Browse item (e.g., series, album)
         return await self._async_browse_item(coordinator, content_type, item_id)
@@ -2279,6 +2284,55 @@ class EmbyMediaSource(MediaSource):
             children=children,
         )
 
+    async def _async_browse_container(
+        self,
+        coordinator: EmbyDataUpdateCoordinator,
+        content_type: str,
+        item_id: str,
+    ) -> BrowseMediaSource:
+        """Browse a playlist or collection into its own children (issue #354).
+
+        A playlist lists its playlist items; a collection (BoxSet) lists its
+        collection items. Each child keeps its own type, so playable, expandable
+        and MIME flags are accurate for mixed media. An empty container, or a
+        failed lookup, yields no children rather than a dead tile.
+
+        Args:
+            coordinator: The server's coordinator.
+            content_type: "playlist" for a playlist, "collection" or "boxset" for a collection.
+            item_id: The playlist or collection ID.
+
+        Returns:
+            BrowseMediaSource whose children are the container's items.
+        """
+        children: list[BrowseMediaSource] = []
+        user_id = await self._async_get_user_id(coordinator)
+
+        if user_id:
+            try:
+                if content_type == "playlist":
+                    items = await coordinator.client.async_get_playlist_items(user_id, item_id)
+                else:
+                    items = await coordinator.client.async_get_collection_items(user_id, item_id)
+            except EmbyError as err:
+                _LOGGER.debug("Failed to get %s items: %s", content_type, err)
+                items = []
+
+            for item in items:
+                children.append(self._item_to_browse_media_source(coordinator, item))
+
+        is_playlist = content_type == "playlist"
+        return BrowseMediaSource(
+            domain=DOMAIN,
+            identifier=build_identifier(coordinator.server_id, content_type, item_id),
+            media_class=MediaClass.PLAYLIST if is_playlist else MediaClass.DIRECTORY,
+            media_content_type="audio/" if is_playlist else "video/",
+            title="Playlist" if is_playlist else "Collection",
+            can_play=False,
+            can_expand=True,
+            children=children,
+        )
+
     async def _async_browse_item(
         self,
         coordinator: EmbyDataUpdateCoordinator,
@@ -2382,19 +2436,17 @@ class EmbyMediaSource(MediaSource):
         if content_type is None:
             content_type = item_type
 
-        can_play = item_type in ("movie", "episode", "audio", "musicvideo", "tvchannel")
-        can_expand = item_type in (
-            "series",
-            "season",
-            "album",
-            "musicalbum",
-            "folder",
-            "musicartist",
-        )
+        # Issue #354: the shared mapping (browse.py) decides playable and expandable,
+        # so the media source and the media player always agree. A container is
+        # expandable and never played directly, so a playlist or collection tile opens.
+        can_expand = can_expand_emby_type(item_type)
+        can_play = can_play_emby_type(item_type) and not can_expand
 
         media_class = self._get_media_class_for_type(item_type)
         # Use MIME type prefixes so audio devices can filter properly
         # Cast and similar players filter with item.media_content_type.startswith("audio/")
+        # Issue #354: a mixed playlist marks each child by its own type; a playlist
+        # tile itself stays audio/ so audio-only devices still offer it.
         is_audio = item_type in ("audio", "album", "musicalbum", "musicartist", "playlist")
         media_content_type = "audio/" if is_audio else "video/"
 
