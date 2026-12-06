@@ -239,6 +239,27 @@ RESTART_SERVER_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY): cv.string})
 
 SHUTDOWN_SERVER_SCHEMA = vol.Schema({vol.Optional(ATTR_CONFIG_ENTRY): cv.string})
 
+# One-item-per-call invariant behind service dedupe (#459).
+#
+# _unique_by keys user item actions by (server, user) without item_id, and timer,
+# series timer and library actions by server only. Dedupe is correct only because
+# each of these calls takes exactly one target value. If a schema accepted a list
+# for the single-target field, dedupe would drop operations silently. Each entry
+# below names a dedupe-keyed service, its schema and its single-target field.
+# tests/test_services_one_item_invariant_459.py fails if a declared schema accepts
+# more than one value for that field.
+DEDUPE_SINGLE_TARGET_SCHEMAS: dict[str, tuple[vol.Schema, str]] = {
+    SERVICE_MARK_PLAYED: (ITEM_ACTION_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_MARK_UNPLAYED: (ITEM_ACTION_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_ADD_FAVORITE: (ITEM_ACTION_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_REMOVE_FAVORITE: (ITEM_ACTION_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_PLAY_INSTANT_MIX: (PLAY_MIX_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_PLAY_SIMILAR: (PLAY_MIX_SCHEMA, ATTR_ITEM_ID),
+    SERVICE_REFRESH_LIBRARY: (REFRESH_LIBRARY_SCHEMA, ATTR_LIBRARY_ID),
+    SERVICE_CANCEL_RECORDING: (CANCEL_RECORDING_SCHEMA, ATTR_TIMER_ID),
+    SERVICE_CANCEL_SERIES_TIMER: (CANCEL_SERIES_TIMER_SCHEMA, ATTR_SERIES_TIMER_ID),
+}
+
 # Queue management service schemas (Phase 14)
 CLEAR_QUEUE_SCHEMA = vol.Schema(
     {
@@ -387,6 +408,11 @@ def _get_admin_coordinator(
 
 def _unique_by[T, K: Hashable](items: Iterable[T], key: Callable[[T], K]) -> list[T]:
     """Return items with later duplicates removed, keeping first occurrence order.
+
+    Dedupe keys drop the per-target value (item_id, timer_id, series_timer_id,
+    library_id). That is correct only under the one-item-per-call invariant (#459):
+    each call takes one such value, listed in DEDUPE_SINGLE_TARGET_SCHEMAS. A schema
+    that accepted several values would make these keys drop operations.
 
     Args:
         items: Targets to deduplicate.
