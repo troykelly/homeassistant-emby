@@ -20,10 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Container paging: a container of exactly 100 items shows an empty next node (tracked in #448).
 
 ### Fixed
-- Requests and bookkeeping: integer seek position, handshake deadline on WebSocket connect, bounded playback bookkeeping, partial, #373 stays open (#397, #375, #373).
+- Requests and bookkeeping: integer seek position, handshake deadline on WebSocket connect, bounded playback bookkeeping (#373 partial, still open); integer seek position (#397) and handshake deadline (#375).
 - Tests: library flush boundary test added (#412; test-only).
 - Discovery and WebSocket: deleted user cache entries dropped, non-object WebSocket data handled, refresh re-arm guarded, entities unavailable during outage (#394, #395, #403, #404).
-- Media: now-playing type checks, transport controls gated on supported commands, entity search aligned with media-source search, playlist/collection/box set children and album/artist letter views paged (#396, #356, #453, #448, #431).
+- Media: now-playing type checks, transport controls gated on supported commands, entity search aligned with media-source search, playlist/collection/box set children and album/artist letter views paged (#396, #356, #453, #431; #448 partial, tracked there).
 - Sensors and services: projection caveat, optional families fetched for enabled consumers, library invalidation coalesced, one-item-per-call guard extended (#465, #366, #364, #459).
 - Setup and CI: transient server-info handoff tidied, pinned mypy hook, issue form version fields, release notes gate, structural CI test (#464, #469, #443, #487, #429).
 
