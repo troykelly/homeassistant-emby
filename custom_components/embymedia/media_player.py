@@ -740,10 +740,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         from .api import seconds_to_ticks
 
         position_ticks = seconds_to_ticks(position)
-        await self.coordinator.client.async_send_playback_command(
+        await self.coordinator.client.async_send_seek(
             session.session_id,
-            "Seek",
-            {"SeekPositionTicks": position_ticks},
+            position_ticks,
         )
 
     async def async_set_shuffle(self, shuffle: bool) -> None:

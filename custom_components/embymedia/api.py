@@ -842,6 +842,26 @@ class EmbyClient:
         endpoint = f"/Sessions/{session_id}/Playing/{command}"
         await self._request_post(endpoint, data=args)
 
+    async def async_send_seek(self, session_id: str, position_ticks: int) -> None:
+        """Seek a session to an absolute position.
+
+        Emby's Playing/Seek route takes SeekPositionTicks as an integer query
+        parameter. It is not part of the GeneralCommand envelope.
+
+        Args:
+            session_id: The session ID to seek.
+            position_ticks: Absolute position in Emby ticks.
+
+        Raises:
+            EmbyConnectionError: Connection failed.
+            EmbyAuthenticationError: API key is invalid.
+        """
+        endpoint = f"/Sessions/{session_id}/Playing/Seek"
+        await self._request_post(
+            endpoint,
+            params={"SeekPositionTicks": str(int(position_ticks))},
+        )
+
     async def async_stop_playback(self, session_id: str) -> None:
         """Stop playback on a session.
 

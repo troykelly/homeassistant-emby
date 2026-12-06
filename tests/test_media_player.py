@@ -1506,17 +1506,16 @@ class TestPlaybackControlServices:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.async_send_playback_command = AsyncMock()
+        mock_coordinator.client.async_send_seek = AsyncMock()
 
         player = EmbyMediaPlayer(mock_coordinator, "device-abc")
 
         # Seek to 5 seconds = 50,000,000 ticks
         await player.async_media_seek(5.0)
 
-        mock_coordinator.client.async_send_playback_command.assert_called_once_with(
+        mock_coordinator.client.async_send_seek.assert_called_once_with(
             "session-xyz",
-            "Seek",
-            {"SeekPositionTicks": 50000000},
+            50000000,
         )
 
     @pytest.mark.asyncio
@@ -1533,17 +1532,16 @@ class TestPlaybackControlServices:
 
         mock_coordinator.get_session.return_value = session
         mock_coordinator.client = MagicMock()
-        mock_coordinator.client.async_send_playback_command = AsyncMock()
+        mock_coordinator.client.async_send_seek = AsyncMock()
 
         player = EmbyMediaPlayer(mock_coordinator, "device-abc")
 
         # Seek to 1.5 seconds = 15,000,000 ticks
         await player.async_media_seek(1.5)
 
-        mock_coordinator.client.async_send_playback_command.assert_called_once_with(
+        mock_coordinator.client.async_send_seek.assert_called_once_with(
             "session-xyz",
-            "Seek",
-            {"SeekPositionTicks": 15000000},
+            15000000,
         )
 
     @pytest.mark.asyncio
