@@ -120,10 +120,13 @@ def split_page_marker(item_id: str | None) -> tuple[str | None, int]:
 
 
 def has_more_pages(result: EmbyItemsResponse, start_index: int) -> bool:
-    """Return True when another page follows this one (issue #338).
+    """Return True when another page follows this one (issues #338, #432).
 
-    A full page (BROWSE_PAGE_SIZE items) that ends before TotalRecordCount means
-    more items exist. A short page always ends paging.
+    A short page (fewer than BROWSE_PAGE_SIZE items) always ends paging. For a
+    full page, a usable positive TotalRecordCount decides: paging continues only
+    while start_index + len(items) is below it. When the count is missing, None,
+    non-numeric, a bool, or 0, it is unusable and a full page is treated as
+    maybe-more, so the library is never fetched whole just to count it.
 
     Args:
         result: The items response for the page just fetched.
@@ -133,8 +136,12 @@ def has_more_pages(result: EmbyItemsResponse, start_index: int) -> bool:
         True when a next-page node should be emitted.
     """
     items = result.get("Items", [])
-    total = result.get("TotalRecordCount", 0)
-    return len(items) >= BROWSE_PAGE_SIZE and start_index + len(items) < total
+    if len(items) < BROWSE_PAGE_SIZE:
+        return False
+    total: object = result.get("TotalRecordCount")
+    if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
+        return True
+    return start_index + len(items) < total
 
 
 def _page_nodes(

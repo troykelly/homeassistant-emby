@@ -15,6 +15,7 @@ Acceptance criteria:
 
 from __future__ import annotations
 
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -22,8 +23,8 @@ from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
-from custom_components.embymedia.media_source import EmbyMediaSource
+from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyItemsResponse
+from custom_components.embymedia.media_source import EmbyMediaSource, has_more_pages
 
 SERVER_ID = "test-server-id-12345"
 USER_ID = "user-a"
@@ -261,3 +262,76 @@ class TestPagingEdgeCases338:
         assert next_nodes == []
         assert previous == [f"{SERVER_ID}/moviecollection/lib-movies"]
         assert coordinator.client.async_get_items.await_count == 2
+
+
+# ---------------------------------------------------------------------------
+# Issue #432: a full page with an unusable TotalRecordCount must keep paging.
+# ---------------------------------------------------------------------------
+
+
+def _full_page(count: int = PAGE_SIZE) -> list[dict[str, str]]:
+    """Return `count` placeholder browse items."""
+    return [{"Id": f"id-{n}", "Name": f"n{n}"} for n in range(count)]
+
+
+def _response(items: list[dict[str, str]], **extra: object) -> EmbyItemsResponse:
+    """Build a response with the given items and optional extra/override keys."""
+    payload: dict[str, object] = {"Items": items, "StartIndex": 0, **extra}
+    return cast(EmbyItemsResponse, payload)
+
+
+class TestHasMorePagesIssue432:
+    """Rule table for has_more_pages (issue #432)."""
+
+    def test_missing_total_with_full_page_returns_true(self) -> None:
+        """(a) TotalRecordCount absent and page full: maybe-more."""
+        assert has_more_pages(_response(_full_page()), 0) is True
+
+    def test_zero_total_with_full_page_returns_true(self) -> None:
+        """(b) TotalRecordCount 0 and page full: maybe-more, not a stop."""
+        assert has_more_pages(_response(_full_page(), TotalRecordCount=0), 0) is True
+
+    @pytest.mark.parametrize("bad", [None, "abc", "12", True, False, 3.5])
+    def test_unusable_total_with_full_page_returns_true(self, bad: object) -> None:
+        """(c) None, non-numeric, string, bool or float count: maybe-more."""
+        assert has_more_pages(_response(_full_page(), TotalRecordCount=bad), 0) is True
+
+    def test_valid_total_reached_returns_false(self) -> None:
+        """(d) Full page whose end reaches a valid count: no more pages."""
+        assert has_more_pages(_response(_full_page(), TotalRecordCount=100), 0) is False
+
+    def test_valid_total_beyond_page_returns_true(self) -> None:
+        """Full page with a positive count past start+len: more pages."""
+        assert has_more_pages(_response(_full_page(), TotalRecordCount=250), 0) is True
+
+    @pytest.mark.parametrize("total", [None, 0, 250, 1000])
+    def test_short_page_returns_false_regardless_of_count(self, total: int | None) -> None:
+        """(e) A short page always ends paging, whatever the count says."""
+        items = _full_page(PAGE_SIZE - 1)
+        result = _response(items) if total is None else _response(items, TotalRecordCount=total)
+        assert has_more_pages(result, 0) is False
+
+    def test_empty_full_page_is_not_a_full_page(self) -> None:
+        """An empty page is short, so paging stops even with no count."""
+        assert has_more_pages(_response([]), 0) is False
+
+
+class TestMalformedPageMarkerIssue432:
+    """Malformed /page/<x> marker resolves to page 1 of the base view."""
+
+    @pytest.mark.asyncio
+    async def test_non_numeric_marker_browses_page_one_of_base_view(
+        self, hass: HomeAssistant
+    ) -> None:
+        """/page/abc is ignored: StartIndex 0 and the base view is returned."""
+        coordinator = _make_paged_coordinator(_make_entry(hass))
+
+        titles, next_nodes, previous = _split(
+            await _browse(hass, f"{SERVER_ID}/movieazletter/lib-movies/S/page/abc")
+        )
+
+        assert len(titles) == PAGE_SIZE
+        assert titles[0] == "Item 000"
+        assert previous == []
+        assert next_nodes == [f"{SERVER_ID}/movieazletter/lib-movies/S/page/100"]
+        assert coordinator.client.async_get_items.call_args.kwargs["start_index"] == 0
