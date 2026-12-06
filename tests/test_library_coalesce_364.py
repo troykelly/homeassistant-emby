@@ -21,6 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+import custom_components.embymedia.coordinator as coordinator_module
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -189,6 +191,21 @@ class TestBurstReplayCoalesces:
 
         assert _pending_flush_count(coordinator) == 1
         assert spy.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_burst_arms_one_timer_not_one_per_frame(self, hass: HomeAssistant) -> None:
+        """1000 frames call async_call_later exactly once, not once per frame."""
+        coordinator, _client, _entry, _clock = _make_coordinator(hass)
+
+        with patch(
+            "custom_components.embymedia.coordinator.async_call_later",
+            wraps=coordinator_module.async_call_later,
+        ) as arm:
+            for index in range(BURST_FRAMES):
+                coordinator._handle_websocket_message("LibraryChanged", _library_frame(index))
+            await _settle()
+
+        assert arm.call_count == 1
 
     @pytest.mark.asyncio
     async def test_burst_clears_browse_cache_once_per_flush(self, hass: HomeAssistant) -> None:
