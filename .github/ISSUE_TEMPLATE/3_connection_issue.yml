@@ -109,18 +109,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: integration_version
     attributes:
       label: "Integration Version"
-      description: "Which version of the Emby Media integration?"
-      options:
-        - "0.6.0"
-        - "0.5.x"
-        - "0.4.x"
-        - "0.3.x"
-        - "0.2.x or older"
-        - "Not listed (specify below)"
+      description: "Enter the exact integration version, for example 0.9.10 (Settings > Devices & Services > Emby Media > 3 dots > Integration info)."
+      placeholder: "0.9.10"
     validations:
       required: true
 
@@ -146,17 +140,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: emby_version
     attributes:
       label: "Emby Server Version"
-      options:
-        - "4.9.x (Latest)"
-        - "4.8.x"
-        - "4.7.x"
-        - "4.6.x or older"
-        - "Emby Premiere Beta"
-        - "Not listed (specify below)"
+      description: "Enter the exact Emby Server version, for example 4.9.1.90 (Emby Dashboard > About)."
+      placeholder: "4.9.1.90"
     validations:
       required: true
 
