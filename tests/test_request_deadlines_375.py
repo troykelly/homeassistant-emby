@@ -277,6 +277,9 @@ class TestOutageFlagClearedOnAnyContact:
         coordinator._playback_sessions = {}
         coordinator._device_index = {}
         coordinator._monotonic = time.monotonic
+        # #355: the poll path also rolls the daily watch-time over on each refresh.
+        coordinator._user_watch_times = {}
+        coordinator._last_reset_date = coordinator._local_today()
         return coordinator
 
     @pytest.mark.asyncio

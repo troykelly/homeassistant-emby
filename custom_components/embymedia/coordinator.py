@@ -21,6 +21,7 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
+from homeassistant.util import dt as dt_util
 
 from .api import EmbyClient
 from .const import (
@@ -175,9 +176,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Issue #373: explicit DeviceId -> tracking keys index. Device-end cleanup
         # is an exact keyed lookup instead of a substring scan over every record.
         self._device_index: dict[str, set[str]] = {}
-        # Per-user watch time: user_id -> seconds watched today
-        self._user_watch_times: dict[str, int] = {}
-        self._last_reset_date: date = date.today()
+        # Per-user watch time: user_id -> seconds watched today. Kept as float
+        # seconds so sub-second deltas (e.g. 1.5 s push intervals) accumulate
+        # exactly; presented as whole seconds by the accessors below (#355).
+        self._user_watch_times: dict[str, float] = {}
+        self._last_reset_date: date = self._local_today()
         # WebSocket stability tracking (Issue #287)
         self._ws_consecutive_success: int = 0
         self._polling_disabled: bool = False
@@ -211,21 +214,21 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
     @property
     def daily_watch_time(self) -> int:
-        """Return total watch time today in seconds (all users combined).
+        """Return total watch time today in whole seconds (all users combined).
 
         Returns:
-            Total seconds of video watched today.
+            Total seconds of video watched today, rounded down.
         """
-        return sum(self._user_watch_times.values())
+        return int(sum(self._user_watch_times.values()))
 
     @property
     def user_watch_times(self) -> dict[str, int]:
         """Return per-user watch times.
 
         Returns:
-            Dictionary mapping user_id to seconds watched today.
+            Dictionary mapping user_id to whole seconds watched today.
         """
-        return self._user_watch_times
+        return {user_id: int(seconds) for user_id, seconds in self._user_watch_times.items()}
 
     def get_user_watch_time(self, user_id: str) -> int:
         """Return watch time for a specific user.
@@ -234,9 +237,30 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             user_id: The Emby user ID.
 
         Returns:
-            Seconds watched today by the specified user.
+            Whole seconds watched today by the specified user.
         """
-        return self._user_watch_times.get(user_id, 0)
+        return int(self._user_watch_times.get(user_id, 0.0))
+
+    @staticmethod
+    def _local_today() -> date:
+        """Return today's date in the Home Assistant local time zone (#355)."""
+        return dt_util.now().date()
+
+    def _roll_over_if_new_day(self) -> None:
+        """Reset daily watch time when the Home Assistant local date changes.
+
+        Runs on every coordinator refresh, independent of playback, so an idle
+        server clears yesterday's total at local midnight. Notifies listeners
+        when a non-zero total is cleared so the sensor reflects the reset.
+        """
+        today = self._local_today()
+        if today == self._last_reset_date:
+            return
+        had_watch_time = bool(self._user_watch_times)
+        self._user_watch_times.clear()
+        self._last_reset_date = today
+        if had_watch_time:
+            self.async_update_listeners()
 
     @property
     def playback_sessions(self) -> dict[str, dict[str, int | str | float]]:
@@ -392,11 +416,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Args:
             data: PlaybackProgress WebSocket event data or session data with PlayState.
         """
-        # Reset daily counters if it's a new day
-        today = date.today()
-        if today != self._last_reset_date:
-            self._user_watch_times.clear()
-            self._last_reset_date = today
+        # Daily rollover is handled on every refresh (_roll_over_if_new_day),
+        # not here, so an idle server still resets at local midnight (#355).
 
         # Extract user ID - required for per-user tracking
         user_id = str(data.get("UserId") or "")
@@ -451,19 +472,20 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if not paused and existing is not None:
             last_position = existing.get("position_ticks", 0)
             if isinstance(last_position, int) and position_ticks > last_position:
-                # Only count forward progress
-                ticks_delta = position_ticks - last_position
-                seconds_delta = ticks_delta // EMBY_TICKS_PER_SECOND
-                # Sanity check: don't count huge jumps (likely seeks)
+                # Only count forward progress. Keep the exact fractional delta so
+                # repeated sub-second intervals sum correctly (#355).
+                seconds_delta = (position_ticks - last_position) / EMBY_TICKS_PER_SECOND
+                # A jump longer than the threshold is a seek, not playback: count
+                # nothing. The baseline still advances below so progress resumes
+                # from the new position.
                 if seconds_delta <= MAX_PLAYBACK_DELTA_SECONDS:
-                    # Add to user's watch time
-                    current_user_time = self._user_watch_times.get(user_id, 0)
+                    current_user_time = self._user_watch_times.get(user_id, 0.0)
                     self._user_watch_times[user_id] = current_user_time + seconds_delta
                     _LOGGER.debug(
-                        "Watch time added for user %s: %d seconds (user total: %d)",
+                        "Watch time added for user %s: %.3f seconds (user total: %d)",
                         user_name or user_id,
                         seconds_delta,
-                        self._user_watch_times[user_id],
+                        int(self._user_watch_times[user_id]),
                     )
 
         # Issue #373: one record per (user, play session), indexed by its device
@@ -717,6 +739,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Issue #373: the authoritative REST snapshot retires unlisted records too.
         self._reconcile_playback_with_snapshot(active_devices)
+
+        # #355: roll over at local midnight on every refresh, not only on playback.
+        self._roll_over_if_new_day()
 
         # Fire events for session and playback changes (Issue #285)
         # This ensures events fire on both polling and WebSocket paths
@@ -1147,6 +1172,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Issue #373: the authoritative snapshot retires records it no longer lists.
         self._reconcile_playback_with_snapshot(active_devices)
+
+        # #355: roll over at local midnight on every refresh, not only on playback.
+        self._roll_over_if_new_day()
 
         # Fire events for session and playback changes using shared logic
         self._fire_session_change_events(sessions)
