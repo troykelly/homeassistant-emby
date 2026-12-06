@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.7] - 2026-12-06
+
+### Changed (behaviour: accuracy)
+- **Playlist, collection and recording counts are exact, taken from the server's total** (#367, PARTIAL). Counts come from `TotalRecordCount`; previously they were the length of the first page, so a 10,001-item library reported 100.
+  - **Behaviour change:** counts can rise on libraries larger than one page. This is an accuracy fix, not a regression.
+  - The missing-total fallback pages minimal projections and logs a warning when it hits the 200-page cap.
+  - Not verified: `Limit=0` on recordings and playlists against a live Emby server.
+  - Issue #367 stays open. It is not closed.
+
+### Changed (performance)
+- **The years fallback pages through the library and shares in-flight scans per scope** (#370, PARTIAL). Requests use 500-row pages with a stable sort (`SortBy=ProductionYear,SortName`), keep distinct years, share in-flight work per scope (server, user, parent, item types), and do not cache a walk that hit the page cap.
+  - Residual: the walk is capped at 100,000 rows. Oldest years beyond the cap are dropped and a WARNING is logged.
+  - Not measured: event-loop lag and payload size.
+  - Not implemented: a user-scoped grouped response.
+  - Issue #370 stays open. It is not closed.
+
 ## [0.9.6] - 2026-12-06
 
 ### Fixed
@@ -486,7 +502,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.6...v0.9.7
 [0.6.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.4.1...v0.5.0
