@@ -422,7 +422,12 @@ def parse_session(data: EmbySessionResponse) -> EmbySession:
     now_playing_data = data.get("NowPlayingItem")
     play_state_data = data.get("PlayState")
 
-    now_playing = parse_media_item(now_playing_data) if now_playing_data else None
+    # A non-dict NowPlayingItem (string, list, number) is treated as absent.
+    now_playing = (
+        parse_media_item(now_playing_data)
+        if isinstance(now_playing_data, dict) and now_playing_data
+        else None
+    )
     play_state = parse_play_state(play_state_data) if play_state_data else None
 
     last_activity_str = data.get("LastActivityDate")
