@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.5] - 2026-12-06
+
+### Added
+- **Emby is exposed in Home Assistant's media-source search** (#353, PARTIAL; PR #449). The media source implements `async_search_media` and is advertised only on Home Assistant versions that provide that contract. Search is limited to the entry's configured user, and results resolve on the selected server.
+  - Not covered (issue #353 stays open): media-type filters are ignored (follow-up #450).
+  - Not covered: no live Home Assistant 2026.8+ check has been run.
+
+### Fixed
+- **Playlists, collections and box sets are expandable from the media source, with their own children** (#354, Fixes; PR #447). Empty and failed containers show no dead tiles.
+  - Containers are not paged yet (follow-up #448).
+
+### Changed (BREAKING behaviour)
+- **Trailer items are now playable from the media source.** Trailers were previously dead tiles in the media source and were already playable in the player.
+- **The Album alias is now expandable in the shared mapping.** This also changes the player's `can_expand` for Album items. Emby does not normally return Album, so this is rarely observed.
+- **CollectionFolder and BoxSet are expandable from the media source.** Playlist is expandable-only in the media source and playable in the player, by design.
+
 ## [0.9.4] - 2026-12-06
 
 ### Changed (BREAKING behaviour)
