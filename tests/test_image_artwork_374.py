@@ -713,3 +713,46 @@ class TestSharedTimeoutFanout:
         assert calls == 1
         assert all(isinstance(result, TimeoutError) for result in results)
         assert len(cache) == 0
+
+
+class TestOversizedStreamStatusCheck:
+    """The streaming fetch for an oversized 200 must not relay a non-200 body."""
+
+    async def test_second_fetch_error_is_not_streamed_as_ok(self, hass: HomeAssistant) -> None:
+        """Oversized 200 then 500 with a body: reply is not 200 and carries no upstream bytes."""
+        entry = _entry()
+        view = _proxy_view(hass, entry)
+        secret = b"PRIVATE-STREAM-ERROR-BODY"
+        first = FakeUpstream(body=b"y" * (ARTWORK_CACHE_MAX_ENTRY_BYTES + 1))
+        second = FakeUpstream(status=500, body=secret)
+        sessions = iter([first.session(), second.session()])
+
+        with patch(
+            "custom_components.embymedia.image_proxy.async_get_clientsession",
+            side_effect=lambda _hass: next(sessions),
+        ):
+            result = await _get_artwork(view, entry)
+
+        assert result.status != HTTPStatus.OK
+        assert secret not in result.sink.body
+        assert secret not in result.body
+        assert result.headers["Cache-Control"] == "no-store"
+
+    async def test_second_fetch_redirect_is_not_streamed(self, hass: HomeAssistant) -> None:
+        """Oversized 200 then 302: reply is a body-free 502, never a relayed redirect."""
+        entry = _entry()
+        view = _proxy_view(hass, entry)
+        first = FakeUpstream(body=b"y" * (ARTWORK_CACHE_MAX_ENTRY_BYTES + 1))
+        second = FakeUpstream(status=302, body=b"Location: http://elsewhere")
+        sessions = iter([first.session(), second.session()])
+
+        with patch(
+            "custom_components.embymedia.image_proxy.async_get_clientsession",
+            side_effect=lambda _hass: next(sessions),
+        ):
+            result = await _get_artwork(view, entry)
+
+        assert result.status == HTTPStatus.BAD_GATEWAY
+        assert result.sink.body == b""
+        assert b"elsewhere" not in result.body
+        assert result.headers["Cache-Control"] == "no-store"

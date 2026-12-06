@@ -233,6 +233,14 @@ class EmbyImageProxyView(HomeAssistantView):
             timeout=timeout,
             allow_redirects=False,
         ) as response:
+            # Only a 200 may be streamed. Any other status (error or redirect) gets a
+            # small, body-free reply; the upstream body is never relayed (#374 c).
+            if response.status != HTTPStatus.OK:
+                if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
+                    return _error_response(
+                        HTTPStatus.BAD_GATEWAY, "Unexpected redirect from Emby server"
+                    )
+                return _error_response(response.status, "Image unavailable")
             stream_response = web.StreamResponse(status=HTTPStatus.OK, headers=headers)
             await stream_response.prepare(request)
             async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
