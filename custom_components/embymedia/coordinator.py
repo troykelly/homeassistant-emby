@@ -1172,7 +1172,10 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             # Re-arm the poll timer (#326). Assigning update_interval does not
             # schedule anything; without this the fallback poll never runs and
             # entities keep the stale snapshot after the server returns.
-            self._schedule_refresh()
+            # #403: with no listeners (unload) nothing consumes the poll, so
+            # do not arm a timer that would fire one extra poll.
+            if self._listeners:
+                self._schedule_refresh()
 
         # Notify library coordinator of WebSocket status change (#289)
         # When WebSocket is active, LibraryChanged events trigger immediate refreshes,
