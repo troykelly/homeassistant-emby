@@ -273,7 +273,12 @@ class TestSetupIssuesOneInfoFetch:
 
     @pytest.mark.asyncio
     async def test_transient_info_is_released_on_unload(self, hass: HomeAssistant) -> None:
-        """Unloading a loaded entry leaves no transient metadata on its server coordinator."""
+        """Unload releases a seed that no refresh has consumed yet.
+
+        The entry is set up normally, then a fresh unconsumed seed is handed to its
+        server coordinator. Unload must drop that seed, so the coordinator reports no
+        pending metadata after the entry is no longer loaded.
+        """
         server = CountingEmbyServer()
         server.add_host(PRIMARY_HOST, PRIMARY_INFO)
         entry = _entry()
@@ -290,12 +295,15 @@ class TestSetupIssuesOneInfoFetch:
         ):
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
+            assert captured
+            server_coordinator = captured[0]
+            server_coordinator.seed_server_info(PRIMARY_INFO)  # type: ignore[arg-type]
+            assert server_coordinator.has_pending_server_info is True
             assert await hass.config_entries.async_unload(entry.entry_id)
             await hass.async_block_till_done()
 
         assert entry.state is ConfigEntryState.NOT_LOADED
-        assert captured
-        assert captured[0].has_pending_server_info is False
+        assert server_coordinator.has_pending_server_info is False
 
 
 class TestConfigFlowIssuesOneInfoFetch:
@@ -384,6 +392,25 @@ class TestClientTransientInfoHandoff:
             pytest.raises(EmbyAuthenticationError),
         ):
             await client.async_validate_connection()
+
+        assert client._transient_info is None
+
+    @pytest.mark.asyncio
+    async def test_failed_validation_clears_prior_handoff(self) -> None:
+        """A rejected validation drops the payload a previous successful one stored.
+
+        The public validation method must never leave an earlier payload behind:
+        after a 401 the handoff is empty, so the next server-info call performs a fresh GET.
+        """
+        server = CountingEmbyServer()
+        server.add_host(PRIMARY_HOST, PRIMARY_INFO)
+        client = EmbyClient(host=PRIMARY_HOST, port=PORT, api_key="test-key")
+
+        with _install_fake_server(server):
+            await client.async_validate_connection()
+            server.add_host(PRIMARY_HOST, PRIMARY_INFO, status=401)
+            with pytest.raises(EmbyAuthenticationError):
+                await client.async_validate_connection()
 
         assert client._transient_info is None
 
