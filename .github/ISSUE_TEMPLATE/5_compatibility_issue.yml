@@ -67,17 +67,12 @@ body:
     validations:
       required: true
 
-  - type: dropdown
+  - type: input
     id: integration_version
     attributes:
       label: "Current Integration Version"
-      options:
-        - "0.6.0"
-        - "0.5.x"
-        - "0.4.x"
-        - "0.3.x"
-        - "0.2.x or older"
-        - "Not listed (specify below)"
+      description: "Enter the exact integration version, for example 0.9.10 (Settings > Devices & Services > Emby Media > 3 dots > Integration info)."
+      placeholder: "0.9.10"
     validations:
       required: true
 

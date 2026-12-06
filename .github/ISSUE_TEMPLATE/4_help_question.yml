@@ -65,18 +65,12 @@ body:
       description: "Describe what you've already attempted"
       placeholder: "I tried... / I looked at... / I expected..."
 
-  - type: dropdown
+  - type: input
     id: integration_version
     attributes:
       label: "Integration Version (if applicable)"
-      options:
-        - "0.6.0"
-        - "0.5.x"
-        - "0.4.x"
-        - "0.3.x"
-        - "0.2.x or older"
-        - "Not installed yet"
-        - "Not sure"
+      description: "Enter the exact integration version, for example 0.9.10 (Settings > Devices & Services > Emby Media > 3 dots > Integration info)."
+      placeholder: "0.9.10"
 
   - type: input
     id: ha_version
