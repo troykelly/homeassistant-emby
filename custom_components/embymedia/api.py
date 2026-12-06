@@ -1947,6 +1947,7 @@ class EmbyClient:
             return int(total)
 
         counted = 0
+        short_page_seen = False
         for page in range(COUNT_FALLBACK_MAX_PAGES):
             start = page * COUNT_PAGE_SIZE
             paged = await self._request(
@@ -1957,7 +1958,17 @@ class EmbyClient:
             row_count = len(rows) if isinstance(rows, list) else 0
             counted += row_count
             if row_count < COUNT_PAGE_SIZE:
+                short_page_seen = True
                 break
+        if not short_page_seen:
+            _LOGGER.warning(
+                "Count for %s capped at %d (%d pages of %d): server omitted "
+                "TotalRecordCount and never returned a short page; the count is a lower bound",
+                endpoint,
+                COUNT_FALLBACK_MAX_PAGES * COUNT_PAGE_SIZE,
+                COUNT_FALLBACK_MAX_PAGES,
+                COUNT_PAGE_SIZE,
+            )
         return counted
 
     async def async_get_playlist_count(self, user_id: str) -> int:

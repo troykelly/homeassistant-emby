@@ -281,3 +281,40 @@ class TestLiveTvRecordingCountUsesTotal:
 
         assert data["recording_count"] == TOTAL_ITEMS
         client.async_get_recording_count.assert_awaited_once_with(user_id="user-123")
+
+
+class TestCountCapWarning:
+    """A capped fallback count is logged, so it is distinguishable from an exact one (#367)."""
+
+    @pytest.mark.asyncio
+    async def test_capped_fallback_logs_warning_and_keeps_value(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        import logging
+
+        server = FakeEmbyItemsServer(TOTAL_ITEMS * 10, report_total=False)
+        client = _client_for(server)
+
+        with caplog.at_level(logging.WARNING, logger="custom_components.embymedia.api"):
+            count = await client.async_get_playlist_count(user_id="user-123")
+
+        # The returned value is unchanged by the cap.
+        assert count == COUNT_PAGE_SIZE * COUNT_FALLBACK_MAX_PAGES
+        warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert "capped" in message
+        assert "/Users/user-123/Items" in message
+        assert str(COUNT_FALLBACK_MAX_PAGES * COUNT_PAGE_SIZE) in message
+
+    @pytest.mark.asyncio
+    async def test_exact_fallback_logs_no_warning(self, caplog: pytest.LogCaptureFixture) -> None:
+        import logging
+
+        server = FakeEmbyItemsServer(250, report_total=False)
+        client = _client_for(server)
+
+        with caplog.at_level(logging.WARNING, logger="custom_components.embymedia.api"):
+            assert await client.async_get_playlist_count(user_id="user-123") == 250
+
+        assert [r for r in caplog.records if r.levelno == logging.WARNING] == []
