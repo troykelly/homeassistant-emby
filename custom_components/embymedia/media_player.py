@@ -164,18 +164,26 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if not session.supports_remote_control:
             return MediaPlayerEntityFeature(0)
 
+        commands = session.supported_commands
         features = (
-            MediaPlayerEntityFeature.PAUSE
-            | MediaPlayerEntityFeature.PLAY
-            | MediaPlayerEntityFeature.STOP
-            | MediaPlayerEntityFeature.NEXT_TRACK
-            | MediaPlayerEntityFeature.PREVIOUS_TRACK
-            | MediaPlayerEntityFeature.PLAY_MEDIA
+            MediaPlayerEntityFeature.PLAY_MEDIA
             | MediaPlayerEntityFeature.BROWSE_MEDIA
             | MediaPlayerEntityFeature.MEDIA_ENQUEUE
             | MediaPlayerEntityFeature.SEARCH_MEDIA
         )
-        commands = session.supported_commands
+
+        # Transport controls: an empty SupportedCommands list means the client did
+        # not report its command set, so all five stay advertised (issue #356).
+        transport_gates = (
+            ("Unpause", MediaPlayerEntityFeature.PLAY),
+            ("Pause", MediaPlayerEntityFeature.PAUSE),
+            ("Stop", MediaPlayerEntityFeature.STOP),
+            ("NextTrack", MediaPlayerEntityFeature.NEXT_TRACK),
+            ("PreviousTrack", MediaPlayerEntityFeature.PREVIOUS_TRACK),
+        )
+        for command, flag in transport_gates:
+            if not commands or command in commands:
+                features |= flag
 
         # Volume control if supported
         if "SetVolume" in commands:

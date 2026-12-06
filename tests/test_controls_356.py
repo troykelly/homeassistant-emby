@@ -130,6 +130,33 @@ class TestFeaturesFromSupportedCommands:
         assert bool(features & MediaPlayerEntityFeature.REPEAT_SET) is repeat
 
 
+class TestTransportControlsGate:
+    """Transport flags follow SupportedCommands when the client reports it (issue #356)."""
+
+    TRANSPORT_FLAGS = (
+        MediaPlayerEntityFeature.PLAY
+        | MediaPlayerEntityFeature.PAUSE
+        | MediaPlayerEntityFeature.STOP
+        | MediaPlayerEntityFeature.NEXT_TRACK
+        | MediaPlayerEntityFeature.PREVIOUS_TRACK
+    )
+
+    def test_missing_next_track_command_hides_next_track(self) -> None:
+        """A non-empty list without NextTrack does not advertise NEXT_TRACK."""
+        player, _ = _player(_frame(["Unpause", "Pause", "Stop", "PreviousTrack"]))
+
+        features = player.supported_features
+
+        assert not features & MediaPlayerEntityFeature.NEXT_TRACK
+        assert features & MediaPlayerEntityFeature.PREVIOUS_TRACK
+
+    def test_empty_command_list_keeps_all_transport_flags(self) -> None:
+        """An empty SupportedCommands list keeps all five transport flags advertised."""
+        player, _ = _player(_frame([]))
+
+        assert player.supported_features & self.TRANSPORT_FLAGS == self.TRANSPORT_FLAGS
+
+
 class TestReportedRepeatAndShuffleState:
     """The repeat and shuffle state reported by the session is exposed on the entity."""
 
