@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-06
+
+### Fixed
+- **Replacing an existing key in a full browse cache no longer evicts an unrelated entry** (#360). Only a distinct new key evicts the least-recently-used entry.
+- **Watch time keeps fractional seconds until presentation, treats forward jumps above 60 s as seeks, and resets daily at Home Assistant local midnight** (#355, partial; PR #438). Watch time keeps fractional seconds until presentation. A forward position jump above 60 s is treated as a seek and adds no time. The daily rollover uses the Home Assistant local date on each coordinator refresh, so an idle server resets at local midnight.
+  - Not yet covered (issue #355 stays open): a listener-level test of the idle sensor reset.
+  - Not yet covered: presentation truncates non-exact fractional totals (for example, ten 1.1 s samples present as 10). Both are tracked in follow-up #439.
+
 ## [0.9.2] - 2026-12-06
 
 ### Fixed
