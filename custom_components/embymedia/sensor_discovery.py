@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import time
+from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import (
@@ -16,10 +20,21 @@ from .const import DOMAIN
 from .coordinator_discovery import EmbyDiscoveryCoordinator
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Any
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _content_fingerprint(source: object) -> str:
+    """Return a stable content fingerprint of a source list (#368).
+
+    Canonical JSON with sorted keys makes the digest independent of dict key
+    order and of list object identity, so only real content changes differ.
+    """
+    canonical = json.dumps(source, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 # =============================================================================
@@ -30,6 +45,12 @@ _LOGGER = logging.getLogger(__name__)
 def _as_str_or_none(value: object) -> str | None:
     """Return value if it is a string, otherwise None."""
     return value if isinstance(value, str) else None
+
+
+# A projection holds signed image URLs. Rebuild it well before the signature
+# expires (IMAGE_SIGN_EXPIRY is one hour) so a reused projection never serves
+# an expired URL.
+_PROJECTION_MAX_AGE = timedelta(minutes=50)
 
 
 class EmbyDiscoverySensorBase(
@@ -43,10 +64,16 @@ class EmbyDiscoverySensorBase(
     - Availability based on coordinator state
     - Common entity attributes
     - Image URL generation for cover art
+
+    The attribute list is projected per category and reused while the source
+    list content is unchanged (#368), so reads and unrelated coordinator updates
+    do not rebuild the list or its signed image URLs.
     """
 
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # The bulky per-item list is display-only; keep it out of recorder history (#368).
+    _unrecorded_attributes = frozenset({"items"})
 
     def __init__(
         self,
@@ -61,6 +88,40 @@ class EmbyDiscoverySensorBase(
         """
         super().__init__(coordinator)
         self._server_name = server_name
+        self._projection_key: str | None = None
+        self._projection_built_at: float | None = None
+        self._projection: dict[str, Any] | None = None
+
+    def _project_category(
+        self,
+        category: str,
+        build: Callable[[], dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Return the cached projection for a category, rebuilding only when needed.
+
+        The source identity is a content fingerprint of the category's raw list,
+        so a new list object with identical content still reuses the projection.
+        The projection is also rebuilt once it is older than the signed-URL
+        safety margin.
+        """
+        source = self.coordinator.data.get(category, []) if self.coordinator.data else []
+        key = f"{category}:{_content_fingerprint(source)}"
+        # Monotonic time never steps backwards with the wall clock (#368 review).
+        now = time.monotonic()
+        cached = self._projection
+        built_at = self._projection_built_at
+        if (
+            cached is not None
+            and built_at is not None
+            and key == self._projection_key
+            and 0 <= now - built_at < _PROJECTION_MAX_AGE.total_seconds()
+        ):
+            return cached
+        projection = build()
+        self._projection = projection
+        self._projection_key = key
+        self._projection_built_at = now
+        return projection
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -178,13 +239,9 @@ class EmbyNextUpSensor(EmbyDiscoverySensorBase):
             return None
         return len(self.coordinator.data.get("next_up", []))
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return extra state attributes with item details."""
-        if self.coordinator.data is None:
-            return None
-
-        items = []
+    def _build_next_up_projection(self) -> dict[str, Any]:
+        """Project the raw category list into attribute items (#368)."""
+        items: list[dict[str, Any]] = []
         for item in self.coordinator.data.get("next_up", []):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
@@ -212,6 +269,17 @@ class EmbyNextUpSensor(EmbyDiscoverySensorBase):
             )
 
         return {"items": items, "user_id": self.coordinator.user_id}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra state attributes with item details."""
+        if self.coordinator.data is None:
+            return None
+
+        return self._project_category(
+            "next_up",
+            self._build_next_up_projection,
+        )
 
 
 # =============================================================================
@@ -248,13 +316,9 @@ class EmbyContinueWatchingSensor(EmbyDiscoverySensorBase):
             return None
         return len(self.coordinator.data.get("continue_watching", []))
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return extra state attributes with item details and progress."""
-        if self.coordinator.data is None:
-            return None
-
-        items = []
+    def _build_continue_watching_projection(self) -> dict[str, Any]:
+        """Project the raw category list into attribute items (#368)."""
+        items: list[dict[str, Any]] = []
         for item in self.coordinator.data.get("continue_watching", []):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
@@ -283,6 +347,17 @@ class EmbyContinueWatchingSensor(EmbyDiscoverySensorBase):
             )
 
         return {"items": items, "user_id": self.coordinator.user_id}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra state attributes with item details and progress."""
+        if self.coordinator.data is None:
+            return None
+
+        return self._project_category(
+            "continue_watching",
+            self._build_continue_watching_projection,
+        )
 
 
 # =============================================================================
@@ -319,13 +394,9 @@ class EmbyRecentlyAddedSensor(EmbyDiscoverySensorBase):
             return None
         return len(self.coordinator.data.get("recently_added", []))
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return extra state attributes with item details."""
-        if self.coordinator.data is None:
-            return None
-
-        items = []
+    def _build_recently_added_projection(self) -> dict[str, Any]:
+        """Project the raw category list into attribute items (#368)."""
+        items: list[dict[str, Any]] = []
         for item in self.coordinator.data.get("recently_added", []):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
@@ -353,6 +424,17 @@ class EmbyRecentlyAddedSensor(EmbyDiscoverySensorBase):
             )
 
         return {"items": items, "user_id": self.coordinator.user_id}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra state attributes with item details."""
+        if self.coordinator.data is None:
+            return None
+
+        return self._project_category(
+            "recently_added",
+            self._build_recently_added_projection,
+        )
 
 
 # =============================================================================
@@ -389,13 +471,9 @@ class EmbySuggestionsSensor(EmbyDiscoverySensorBase):
             return None
         return len(self.coordinator.data.get("suggestions", []))
 
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        """Return extra state attributes with item details and ratings."""
-        if self.coordinator.data is None:
-            return None
-
-        items = []
+    def _build_suggestions_projection(self) -> dict[str, Any]:
+        """Project the raw category list into attribute items (#368)."""
+        items: list[dict[str, Any]] = []
         for item in self.coordinator.data.get("suggestions", []):
             item_id = item.get("Id", "")
             series_id = item.get("SeriesId")
@@ -426,6 +504,17 @@ class EmbySuggestionsSensor(EmbyDiscoverySensorBase):
             )
 
         return {"items": items, "user_id": self.coordinator.user_id}
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        """Return extra state attributes with item details and ratings."""
+        if self.coordinator.data is None:
+            return None
+
+        return self._project_category(
+            "suggestions",
+            self._build_suggestions_projection,
+        )
 
 
 # =============================================================================

@@ -77,7 +77,10 @@ class EmbyDiscoveryImageBase(
         self._cache_hass = hass
         self._server_name = server_name
         self._current_image_id: str | None = None
+        self._current_image_tag: str | None = None
         self._update_image_id()
+        # Entities start as available; no coordinator state is read here.
+        self._last_published_available: bool = True
         if self._current_image_id:
             self._attr_image_last_updated = dt_util.utcnow()
         else:
@@ -142,9 +145,14 @@ class EmbyDiscoveryImageBase(
         return target_id, tag
 
     def _update_image_id(self) -> None:
-        """Update the current image ID from coordinator data."""
-        target_id, _ = self._get_image_info()
+        """Update the current image identity from coordinator data.
+
+        The identity is the (item ID, tag) pair, so a tag-only change on the
+        first item refreshes the artwork (#368).
+        """
+        target_id, tag = self._get_image_info()
         self._current_image_id = target_id
+        self._current_image_tag = tag
 
     async def async_image(self) -> bytes | None:
         """Return bytes of image by fetching from Emby server.
@@ -209,13 +217,26 @@ class EmbyDiscoveryImageBase(
             return ArtworkOutcome(status=response.status, content_type=content_type, body=body)
 
     def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        old_image_id = self._current_image_id
-        self._update_image_id()
+        """Handle updated data from the coordinator.
 
-        if self._current_image_id != old_image_id:
+        An (item ID, tag) identity change invalidates the cached artwork and
+        publishes (#368). Availability (``last_update_success``) can flip on
+        outage and recovery with an unchanged identity, so an availability
+        transition also publishes. An unrelated update with the same identity
+        and availability writes nothing.
+        """
+        old_identity = (self._current_image_id, self._current_image_tag)
+        old_available = self._last_published_available
+        self._update_image_id()
+        available = self.available
+        self._last_published_available = available
+
+        identity_changed = (self._current_image_id, self._current_image_tag) != old_identity
+        if identity_changed:
             self._cached_image = None
             self._attr_image_last_updated = dt_util.utcnow()
+        elif available == old_available:
+            return
 
         super()._handle_coordinator_update()
 
