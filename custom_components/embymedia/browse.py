@@ -3,6 +3,68 @@
 from __future__ import annotations
 
 from homeassistant.components.media_player import MediaClass
+from homeassistant.components.media_player.browse_media import SearchMediaQuery
+
+# Issue #450: HA media content type -> Emby IncludeItemTypes. Conservative: a type
+# with no clear Emby equivalent is absent, so it gives no filter (no narrowing)
+# rather than guessing. Keys are MediaType values (HA 2026.2.3 const.py MediaType).
+_CONTENT_TYPE_TO_EMBY: dict[str, frozenset[str]] = {
+    "movie": frozenset({"Movie"}),
+    "tvshow": frozenset({"Series", "Episode"}),
+    "episode": frozenset({"Episode"}),
+    "music": frozenset({"Audio", "MusicAlbum", "MusicArtist"}),
+    "track": frozenset({"Audio"}),
+    "album": frozenset({"MusicAlbum"}),
+    "artist": frozenset({"MusicArtist"}),
+    "video": frozenset({"Movie", "Series", "Episode", "MusicVideo", "Video"}),
+}
+
+# Issue #450: HA media filter class -> Emby IncludeItemTypes. Keys are MediaClass
+# values (HA 2026.2.3 const.py MediaClass). A class absent here is unmappable.
+_MEDIA_CLASS_TO_EMBY: dict[str, frozenset[str]] = {
+    "movie": frozenset({"Movie"}),
+    "tv_show": frozenset({"Series"}),
+    "episode": frozenset({"Episode"}),
+    "music": frozenset({"Audio", "MusicAlbum", "MusicArtist"}),
+    "track": frozenset({"Audio"}),
+    "album": frozenset({"MusicAlbum"}),
+    "artist": frozenset({"MusicArtist"}),
+    "video": frozenset({"Movie", "Series", "Episode", "MusicVideo", "Video"}),
+}
+
+
+def emby_types_for_search(query: SearchMediaQuery) -> frozenset[str] | None:
+    """Return the Emby item types a media-source search may return (issue #450).
+
+    The content-type filter and the class filter are each mapped on their own and
+    then intersected, so a result must satisfy both the caller's content type and
+    its classes. An unmappable content type or an unmappable class contributes no
+    filter, so the caller never loses results to a value this integration cannot
+    translate. No filter at all returns None, meaning every supported type.
+
+    Args:
+        query: The search query (media-source or media player).
+
+    Returns:
+        The allowed Emby item types, an empty set when the filters contradict each
+        other, or None when there is no usable filter.
+    """
+    from_content: frozenset[str] | None = None
+    if query.media_content_type:
+        from_content = _CONTENT_TYPE_TO_EMBY.get(str(query.media_content_type))
+
+    from_classes: frozenset[str] | None = None
+    if query.media_filter_classes:
+        mapped = [_MEDIA_CLASS_TO_EMBY.get(str(cls)) for cls in query.media_filter_classes]
+        if all(types is not None for types in mapped):
+            from_classes = frozenset().union(*[types for types in mapped if types is not None])
+
+    if from_content is None:
+        return from_classes
+    if from_classes is None:
+        return from_content
+    return from_content & from_classes
+
 
 # Mapping from Emby item types to Home Assistant MediaClass
 _EMBY_TYPE_TO_MEDIA_CLASS: dict[str, MediaClass] = {

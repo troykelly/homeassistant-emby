@@ -32,6 +32,7 @@ from .browse import (
     can_play_emby_type,
     decode_content_id,
     emby_type_to_media_class,
+    emby_types_for_search,
     encode_content_id,
 )
 from .entity import EmbyEntity
@@ -904,17 +905,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        # Map HA MediaType to Emby item types
-        include_item_types: str | None = None
-        if query.media_content_type:
-            type_mapping: dict[MediaType | str, str] = {
-                MediaType.MOVIE: "Movie",
-                MediaType.TVSHOW: "Episode,Series",
-                MediaType.MUSIC: "Audio,MusicAlbum,MusicArtist",
-                MediaType.VIDEO: "Movie,Episode,MusicVideo",
-                MediaType.CHANNEL: "TvChannel",
-            }
-            include_item_types = type_mapping.get(query.media_content_type)
+        # Issue #453: the same type mapping media-source search uses (one table).
+        allowed_types = emby_types_for_search(query)
+        if allowed_types is not None and not allowed_types:
+            # Contradictory filters (for example music with a movie class) match nothing.
+            return SearchMedia(result=[])
+        include_item_types = ",".join(sorted(allowed_types)) if allowed_types is not None else None
 
         # Perform search
         items = await client.async_search_items(
@@ -922,6 +918,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             search_term=query.search_query,
             include_item_types=include_item_types,
         )
+
+        # Issue #453: never return a type the caller excluded, even if Emby did.
+        if allowed_types is not None:
+            items = [found for found in items if found["Type"] in allowed_types]
 
         # Convert results to BrowseMedia
         results: list[BrowseMedia] = []
