@@ -15,6 +15,7 @@ Acceptance criteria:
 
 from __future__ import annotations
 
+import logging
 from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -24,7 +25,11 @@ from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyItemsResponse
-from custom_components.embymedia.media_source import EmbyMediaSource, has_more_pages
+from custom_components.embymedia.media_source import (
+    EmbyMediaSource,
+    has_more_pages,
+    split_page_marker,
+)
 
 SERVER_ID = "test-server-id-12345"
 USER_ID = "user-a"
@@ -281,7 +286,7 @@ def _response(items: list[dict[str, str]], **extra: object) -> EmbyItemsResponse
 
 
 class TestHasMorePagesIssue432:
-    """Rule table for has_more_pages (issue #432)."""
+    """Rule table for has_more_pages (issue #432). Cases (a)-(c) are the #432 fix; (d), (e) and the valid-total cases pin pre-existing #338 behaviour."""
 
     def test_missing_total_with_full_page_returns_true(self) -> None:
         """(a) TotalRecordCount absent and page full: maybe-more."""
@@ -335,3 +340,30 @@ class TestMalformedPageMarkerIssue432:
         assert previous == []
         assert next_nodes == [f"{SERVER_ID}/movieazletter/lib-movies/S/page/100"]
         assert coordinator.client.async_get_items.call_args.kwargs["start_index"] == 0
+
+
+class TestUnmatchedPageMarkerLogIssue435:
+    """A /page/ suffix that does not match is logged at debug level (issue #435)."""
+
+    def test_unmatched_marker_logs_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        """/page/abc is not a marker: the id is returned unchanged and debug is logged."""
+        with caplog.at_level(logging.DEBUG, logger="custom_components.embymedia.media_source"):
+            base, start = split_page_marker(f"{SERVER_ID}/movieazletter/lib/S/page/abc")
+
+        assert base == f"{SERVER_ID}/movieazletter/lib/S/page/abc"
+        assert start == 0
+        assert any(
+            record.levelno == logging.DEBUG and "page/abc" in record.getMessage()
+            for record in caplog.records
+        )
+
+    def test_matched_marker_does_not_log(self, caplog: pytest.LogCaptureFixture) -> None:
+        """A valid /page/<n> marker is split silently."""
+        with caplog.at_level(logging.DEBUG, logger="custom_components.embymedia.media_source"):
+            base, start = split_page_marker(f"{SERVER_ID}/movieazletter/lib/S/page/100")
+
+        assert base == f"{SERVER_ID}/movieazletter/lib/S"
+        assert start == 100
+        assert not [
+            r for r in caplog.records if r.name == "custom_components.embymedia.media_source"
+        ]
