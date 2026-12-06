@@ -7,6 +7,7 @@ for the first/featured item in each discovery category.
 from __future__ import annotations
 
 import logging
+from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import aiohttp
@@ -18,7 +19,18 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
 from .coordinator_discovery import EmbyDiscoveryCoordinator
-from .image_proxy import IMAGE_FETCH_TIMEOUT
+from .image_cache import (
+    ARTWORK_CACHE_MAX_ENTRY_BYTES,
+    ArtworkKey,
+    ArtworkOutcome,
+    get_artwork_cache,
+)
+from .image_proxy import (
+    BROWSE_THUMBNAIL_MAX_HEIGHT,
+    BROWSE_THUMBNAIL_MAX_WIDTH,
+    ERROR_BODY_READ_LIMIT,
+    IMAGE_FETCH_TIMEOUT,
+)
 
 if TYPE_CHECKING:
     from typing import Any
@@ -61,6 +73,8 @@ class EmbyDiscoveryImageBase(
         """
         CoordinatorEntity.__init__(self, coordinator)
         ImageEntity.__init__(self, hass)
+        # Owner of the artwork cache: the instance this entity was built for (#374).
+        self._cache_hass = hass
         self._server_name = server_name
         self._current_image_id: str | None = None
         self._update_image_id()
@@ -136,7 +150,10 @@ class EmbyDiscoveryImageBase(
         """Return bytes of image by fetching from Emby server.
 
         This fetches the image directly from Emby using the client's
-        credentials, avoiding the need for external URL access.
+        credentials, avoiding the need for external URL access. Successful
+        artwork is reused from the shared artwork cache, keyed by the
+        configured user, item, thumbnail variant and tag (#374). Errors are
+        never cached and return ``None``.
         """
         target_id, tag = self._get_image_info()
         if not target_id:
@@ -146,31 +163,50 @@ class EmbyDiscoveryImageBase(
         image_url = self.coordinator.client.get_image_url(
             item_id=target_id,
             image_type="Primary",
-            max_width=300,
-            max_height=450,
+            max_width=BROWSE_THUMBNAIL_MAX_WIDTH,
+            max_height=BROWSE_THUMBNAIL_MAX_HEIGHT,
+            tag=tag,
+        )
+        key = ArtworkKey(
+            server_id=self.coordinator.server_id,
+            user_id=self.coordinator.user_id or "",
+            item_id=target_id,
+            image_type="Primary",
+            variant=f"maxWidth={BROWSE_THUMBNAIL_MAX_WIDTH}&maxHeight={BROWSE_THUMBNAIL_MAX_HEIGHT}",
             tag=tag,
         )
 
-        # Fetch the image server-side; the key travels in the header only
+        async def _fetch() -> ArtworkOutcome:
+            return await self._async_fetch_artwork(image_url)
+
+        try:
+            outcome = await get_artwork_cache(self._cache_hass).get_or_fetch(key, _fetch)
+        except (aiohttp.ClientError, OSError, TimeoutError) as err:
+            _LOGGER.debug("Error fetching image for %s: %s", self.entity_id, err)
+            return None
+
+        if outcome.body is None:
+            _LOGGER.debug("Failed to fetch image for %s: HTTP %s", self.entity_id, outcome.status)
+            return None
+        self._attr_content_type = outcome.content_type
+        return outcome.body
+
+    async def _async_fetch_artwork(self, image_url: str) -> ArtworkOutcome:
+        """Fetch one artwork variant from Emby, buffering only a bounded success body."""
         session = async_get_clientsession(self.hass)
         headers = {HEADER_AUTHORIZATION: self.coordinator.client.api_key}
         # #375: artwork keeps its own explicit limit, never the shared session's.
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT)
-        try:
-            async with session.get(image_url, headers=headers, timeout=timeout) as response:
-                if response.status == 200:
-                    content_type = response.headers.get("Content-Type", "image/jpeg")
-                    self._attr_content_type = content_type
-                    return await response.read()
-                _LOGGER.debug(
-                    "Failed to fetch image for %s: HTTP %s",
-                    self.entity_id,
-                    response.status,
-                )
-                return None
-        except (aiohttp.ClientError, OSError, TimeoutError) as err:
-            _LOGGER.debug("Error fetching image for %s: %s", self.entity_id, err)
-            return None
+        async with session.get(image_url, headers=headers, timeout=timeout) as response:
+            content_type = response.headers.get("Content-Type", "image/jpeg")
+            if response.status != HTTPStatus.OK:
+                # Error body is never relayed; read at most a small prefix.
+                await response.content.read(ERROR_BODY_READ_LIMIT)
+                return ArtworkOutcome(status=response.status, content_type=content_type)
+            body = await response.content.read(ARTWORK_CACHE_MAX_ENTRY_BYTES + 1)
+            if len(body) > ARTWORK_CACHE_MAX_ENTRY_BYTES:
+                return ArtworkOutcome(status=response.status, content_type=content_type)
+            return ArtworkOutcome(status=response.status, content_type=content_type, body=body)
 
     def _handle_coordinator_update(self) -> None:
         """Handle updated data from the coordinator."""

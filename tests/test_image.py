@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Callable
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,6 +13,9 @@ from aiohttp import web
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
+from custom_components.embymedia.image_cache import (
+    ARTWORK_CACHE_MAX_ENTRY_BYTES,
+)
 from custom_components.embymedia.image_proxy import (
     CACHE_TIME_WITH_TAG,
     CACHE_TIME_WITHOUT_TAG,
@@ -21,6 +25,27 @@ from custom_components.embymedia.image_proxy import (
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+
+def _bounded_reader(iter_chunked: Callable[[int], AsyncIterator[bytes]]) -> AsyncMock:
+    """Return an AsyncMock ``read(n)`` that serves bytes from an ``iter_chunked`` generator.
+
+    Used so mocks support the bounded ``content.read(n)`` that #374 introduced.
+    """
+    buffer = bytearray()
+    gen = iter_chunked(65536)
+
+    async def _read(n: int = -1) -> bytes:
+        while n < 0 or len(buffer) < n:
+            try:
+                buffer.extend(await gen.__anext__())
+            except StopAsyncIteration:
+                break
+        out = bytes(buffer if n < 0 else buffer[:n])
+        del buffer[: len(out)]
+        return out
+
+    return AsyncMock(side_effect=_read)
 
 
 class TestCacheConstants:
@@ -123,6 +148,7 @@ class TestImageProxyGet:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
         mock_session.get = MagicMock(return_value=AsyncMock())
@@ -175,6 +201,7 @@ class TestImageProxyGet:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
 
@@ -258,6 +285,7 @@ class TestImageProxyGet:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
         mock_session.get = MagicMock(return_value=AsyncMock())
@@ -309,6 +337,7 @@ class TestImageProxyGet:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
         mock_session.get = MagicMock(return_value=AsyncMock())
@@ -352,7 +381,9 @@ class TestImageProxyGet:
         mock_response = MagicMock()
         mock_response.status = HTTPStatus.NOT_FOUND
         mock_response.headers = {}
-        mock_response.read = AsyncMock(return_value=b"")
+        # #374: the error body is read as a bounded prefix, never whole.
+        mock_response.content = MagicMock()
+        mock_response.content.read = AsyncMock(return_value=b"")
 
         mock_session = MagicMock()
         mock_session.get = MagicMock(return_value=AsyncMock())
@@ -444,6 +475,7 @@ class TestImageProxyGet:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
         mock_session.get = MagicMock(return_value=AsyncMock())
@@ -521,6 +553,7 @@ class TestImageProxyResize:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         captured_url: str | None = None
 
@@ -696,8 +729,10 @@ class TestImageProxyStreaming:
         mock_response.status = HTTPStatus.OK
         mock_response.headers = {"Content-Type": "image/jpeg"}
 
-        # Mock the iter_chunked async iterator
-        chunks = [b"chunk1", b"chunk2", b"chunk3"]
+        # #374: only bodies above the cache entry limit stream; small ones are buffered
+        # and cached. Use an oversized body so this test keeps proving the streaming path.
+        big = b"c" * (ARTWORK_CACHE_MAX_ENTRY_BYTES + 1)
+        chunks = [big]
 
         async def mock_iter_chunked(chunk_size: int) -> AsyncMock:
             for chunk in chunks:
@@ -705,6 +740,7 @@ class TestImageProxyStreaming:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         mock_session = MagicMock()
         mock_context = MagicMock()
@@ -753,7 +789,9 @@ class TestImageProxyStreaming:
         mock_response = MagicMock()
         mock_response.status = HTTPStatus.NOT_FOUND
         mock_response.headers = {"Content-Type": "application/json"}
-        mock_response.read = AsyncMock(return_value=b"Not Found")
+        # #374: the error body is read as a bounded prefix, never whole.
+        mock_response.content = MagicMock()
+        mock_response.content.read = AsyncMock(return_value=b"Not Found")
 
         mock_session = MagicMock()
         mock_context = MagicMock()
@@ -840,6 +878,7 @@ class TestImageProxyTimeout:
 
         mock_response.content = MagicMock()
         mock_response.content.iter_chunked = mock_iter_chunked
+        mock_response.content.read = _bounded_reader(mock_iter_chunked)
 
         captured_timeout: aiohttp.ClientTimeout | None = None
 

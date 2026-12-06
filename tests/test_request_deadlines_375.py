@@ -413,12 +413,16 @@ class TestStreamingAndArtworkKeepOwnDeadline:
             recently_added=[],
             suggestions=[],
         )
-        image = EmbyNextUpImage(MagicMock(), coordinator, "Emby Server")
+        fake_hass = MagicMock()
+        fake_hass.data = {}  # the per-instance artwork cache lives in hass.data
+        image = EmbyNextUpImage(fake_hass, coordinator, "Emby Server")
 
         response = MagicMock()
         response.status = 200
         response.headers = {"Content-Type": "image/png"}
-        response.read = AsyncMock(return_value=b"x")
+        # #374: the success body is read through a bounded content.read(n).
+        response.content = MagicMock()
+        response.content.read = AsyncMock(return_value=b"x")
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=response)
         context.__aexit__ = AsyncMock(return_value=None)
