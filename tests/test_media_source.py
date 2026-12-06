@@ -1035,6 +1035,8 @@ class TestMovieLibraryBrowsingMediaSource:
             include_item_types="Movie",
             recursive=True,
             name_starts_with="A",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1105,6 +1107,8 @@ class TestMovieLibraryBrowsingMediaSource:
             include_item_types="Movie",
             recursive=True,
             years="2024",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1311,6 +1315,8 @@ class TestMovieLibraryBrowsingMediaSource:
             include_item_types="Movie",
             recursive=True,
             genre_ids="g1",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1348,6 +1354,8 @@ class TestMovieLibraryBrowsingMediaSource:
             parent_id="lib-movies",
             include_item_types="BoxSet",
             recursive=True,
+            limit=100,
+            start_index=0,
         )
 
 
@@ -1462,6 +1470,8 @@ class TestTVLibraryBrowsingMediaSource:
             include_item_types="Series",
             recursive=True,
             name_starts_with="B",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1530,6 +1540,8 @@ class TestTVLibraryBrowsingMediaSource:
             include_item_types="Series",
             recursive=True,
             years="2024",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1724,6 +1736,8 @@ class TestTVLibraryBrowsingMediaSource:
             include_item_types="Series",
             recursive=True,
             genre_ids="g1",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -1796,6 +1810,8 @@ class TestTVLibraryBrowsingMediaSource:
             include_item_types="Series",
             recursive=True,
             studio_ids="s1",
+            limit=100,
+            start_index=0,
         )
 
 
@@ -1892,6 +1908,8 @@ class TestMediaSourceMovieStudioBrowsing:
             include_item_types="Movie",
             recursive=True,
             studio_ids="s1",
+            limit=100,
+            start_index=0,
         )
 
 
@@ -2242,6 +2260,8 @@ class TestMediaSourceMusicBrowsing:
             include_item_types="MusicAlbum",
             recursive=True,
             genre_ids="g1",
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
