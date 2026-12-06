@@ -1454,7 +1454,7 @@ def normalize_host(host: str) -> str:
     return host.rstrip("/")
 
 
-def get_configured_user_id(entry: ConfigEntry) -> str | None:
+def get_configured_user_id(entry: EmbyConfigEntry) -> str | None:
     """Return the Emby user this config entry is scoped to (issue #340).
 
     Rule (one for every path): if the entry data contains the user key, that
