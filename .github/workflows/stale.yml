@@ -20,7 +20,7 @@ jobs:
           days-before-close: 14
           stale-issue-label: "status: stale"
           stale-issue-message: |
-            This issue has been automatically marked as stale because it has not had recent activity.
+            This issue has been automatically marked as stale because it has had no activity for 30 days.
 
             If this issue is still relevant:
             - Please add a comment with any additional information
@@ -45,5 +45,7 @@ jobs:
             priority: high
             status: in-progress
             status: blocked
+            Backlog
+            confirmed
           exempt-all-milestones: true
           remove-stale-when-updated: true

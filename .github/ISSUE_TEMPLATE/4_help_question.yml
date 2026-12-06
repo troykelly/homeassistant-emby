@@ -78,20 +78,12 @@ body:
         - "Not installed yet"
         - "Not sure"
 
-  - type: dropdown
+  - type: input
     id: ha_version
     attributes:
       label: "Home Assistant Version (if applicable)"
-      options:
-        - "2026.3.x"
-        - "2026.2.x"
-        - "2026.1.x"
-        - "2025.12.x"
-        - "2025.11.x"
-        - "2025.10.x"
-        - "2025.9.x or older"
-        - "Not installed yet"
-        - "Not sure"
+      description: "Enter the exact version, for example 2026.12.0 or a prerelease such as 2026.12.0b1 (Settings > About). Do not round to a series."
+      placeholder: "2026.12.0"
 
   - type: textarea
     id: context
