@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.13] - 2026-12-07
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: not tested in this repository (no recorded test evidence).
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Stored entity ids from earlier installs are not renamed (#377 migration is open).
+- Live-server verification is not done for several changes; tracked in open issues #373, #374, #365, #363 and #370.
+- Container paging: a container of exactly 100 items shows an empty next node (tracked in #510).
+
+### Fixed
+- Transient server-info handoff is tidied: strict unload test and no leftover from public validate (#464).
+
 ## [0.9.12] - 2026-12-06
 
 ### Supported versions
