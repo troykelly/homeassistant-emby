@@ -2444,18 +2444,18 @@ class EmbyMediaSource(MediaSource):
             try:
                 if content_type == "playlist":
                     items = await coordinator.client.async_get_playlist_items(
-                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE
+                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE + 1
                     )
                 else:
                     items = await coordinator.client.async_get_collection_items(
-                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE
+                        user_id, item_id, start_index=start_index, limit=BROWSE_PAGE_SIZE + 1
                     )
             except EmbyError as err:
                 _LOGGER.debug("Failed to get %s items: %s", content_type, err)
                 items = []
 
-            page_more = len(items) >= BROWSE_PAGE_SIZE
-            for item in items:
+            page_more = len(items) > BROWSE_PAGE_SIZE
+            for item in items[:BROWSE_PAGE_SIZE]:
                 children.append(self._item_to_browse_media_source(coordinator, item))
 
         is_playlist = content_type == "playlist"
