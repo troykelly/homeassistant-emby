@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-08
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: tested only for the years probe measurement recorded in docs/YEARS_FALLBACK.md (one run, 2026-12-08). Not otherwise tested.
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Live-server verification is still open for several changes, tracked in #494 (artwork timeouts), #493 (pause frames), #492 (progress deltas) and #495 (session fan-out).
+- Home Assistant live verification of credential reauth is open in #445; the project-board status sync is open in #442 (automation, not runtime behavior).
+- Open items with no implementation yet: #352 (needs a minimum Home Assistant version decision), #509 (no reproduction), #515 (feature request).
+
+### Changed
+- Years fallback probe policy is scoped by server, user, parent and item types. A not-found response stops repeat probes for that scope for the client lifetime; transient errors do not (#490).
+- Docs: evaluation of Emby 4.10 home sections (#357) and deferral record for skip-marker actions (#358).
+
 ## [0.9.13] - 2026-12-07
 
 ### Supported versions
