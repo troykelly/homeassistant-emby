@@ -3,8 +3,10 @@
 
 The ``## [X.Y.Z]`` section of CHANGELOG.md for the published release must contain:
 
-* a non-empty ``### Supported versions`` subsection. Every line that names an
-  ``Emby Server`` version must say ``tested`` or ``not tested``.
+* a non-empty ``### Supported versions`` subsection. It must disclose a Home
+  Assistant version and mark every named ``Emby Server`` version ``tested`` or
+  ``not tested``. A beta/preview version marked ``not tested`` must be explicitly
+  identified as beta-only or preview-only.
 * a non-empty ``### Known issues`` subsection.
 
 Usage: ``python scripts/check_release_notes.py VERSION [REPO_ROOT]``.
@@ -21,7 +23,18 @@ from pathlib import Path
 _HEADING = re.compile(r"^## \[([^\]]+)\]", re.MULTILINE)
 _SUBHEADING = re.compile(r"^### (.+?)\s*$", re.MULTILINE)
 _EMBY_VERSION_LINE = re.compile(r"Emby Server\s+\d")
-_TESTED_MARKER = re.compile(r"\b(?:not tested|tested)\b")
+_BETA_MARKER = re.compile(r"\b(?:beta|previews?)\b", re.IGNORECASE)
+_EMBY_NUMBERED_VERSION = re.compile(r"\bEmby Server\s+(4\.10\.0|4\.11\.0)\.(\d+)\b", re.IGNORECASE)
+# Issue #362 inventories these vendor preview builds; do not classify unknown builds.
+_KNOWN_PREVIEW_BUILDS = {
+    "4.10.0": range(1, 32),
+    "4.11.0": {1, *range(3, 14), *range(18, 23)},
+}
+_PREVIEW_LIMIT = re.compile(r"\b(?:beta-only|preview-only)\b", re.IGNORECASE)
+_HA_VERSION = re.compile(
+    r"\bHome Assistant(?: Core)?\b[^\n]*?\b\d{4}\.(?:\d+(?:\.\d+|\.x)?|x)\b", re.IGNORECASE
+)
+_TESTED_MARKER = re.compile(r"\b(?:not tested|tested)\b", re.IGNORECASE)
 _REQUIRED_SECTIONS = ("Supported versions", "Known issues")
 
 
@@ -62,11 +75,37 @@ def check_release_notes(root: Path, version: str) -> list[str]:
             problems.append(f"release {wanted} has an empty {name} section")
 
     supported = _subsection(body, "Supported versions") or ""
-    for line in supported.splitlines():
-        if _EMBY_VERSION_LINE.search(line) and not _TESTED_MARKER.search(line):
+    supported_lines = supported.splitlines()
+    ha_lines = [
+        line for line in supported_lines if re.search(r"\bHome Assistant\b", line, re.IGNORECASE)
+    ]
+    if not any(_HA_VERSION.search(line) and _TESTED_MARKER.search(line) for line in ha_lines):
+        problems.append(
+            f"release {wanted}: Supported versions must disclose a Home Assistant version "
+            "and its tested or not tested status"
+        )
+    for line in supported_lines:
+        if not _EMBY_VERSION_LINE.search(line):
+            continue
+        if not _TESTED_MARKER.search(line):
             problems.append(
                 f"release {wanted}: Emby Server version is not marked tested or not tested: "
                 f"{line.strip()!r}"
+            )
+        # A known preview build is a preview even when the line omits that word.
+        numbered = _EMBY_NUMBERED_VERSION.search(line)
+        is_preview = bool(
+            _BETA_MARKER.search(line)
+            or (numbered and int(numbered.group(2)) in _KNOWN_PREVIEW_BUILDS[numbered.group(1)])
+        )
+        if (
+            re.search(r"\bnot tested\b", line, re.IGNORECASE)
+            and is_preview
+            and not _PREVIEW_LIMIT.search(line)
+        ):
+            problems.append(
+                f"release {wanted}: untested beta/preview Emby version must be marked beta-only "
+                f"or preview-only: {line.strip()!r}"
             )
     return problems
 
