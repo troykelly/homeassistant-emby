@@ -100,6 +100,27 @@ class TestYearsProbePolicy:
         assert sum(call.startswith("/Years?") for call in library.calls) == 1
 
     @pytest.mark.asyncio
+    async def test_repeated_not_found_scope_skips_later_years_probe(self) -> None:
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        client._server_id = "server-a"
+        years_calls: list[str] = []
+
+        async def not_found(
+            method: str, endpoint: str, include_auth: bool = True
+        ) -> dict[str, object]:
+            if endpoint.startswith("/Years"):
+                years_calls.append(endpoint)
+                raise EmbyNotFoundError("404 Not Found")
+            return {"Items": [], "TotalRecordCount": 0}
+
+        with patch.object(client, "_request", new=not_found):
+            await client.async_get_years("user-1")
+            client.clear_browse_cache()
+            await client.async_get_years("user-1")
+
+        assert len(years_calls) == 1
+
+    @pytest.mark.asyncio
     async def test_not_found_suppression_is_scoped_to_server(self) -> None:
         client = EmbyClient(host="emby.local", port=8096, api_key="k")
         client._server_id = "server-a"

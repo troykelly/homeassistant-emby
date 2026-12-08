@@ -1501,15 +1501,13 @@ class EmbyClient:
         # Probe /Years until it reports a server error for this scope. A known
         # unsupported scope skips future probes for this client lifetime; the
         # key includes user and filters so capabilities never cross scopes.
-        years_scope = (self._server_id or "", user_id, parent_id, include_item_types)
-        if years_scope not in self._unsupported_years_scopes:
-            years = await self._coalescer.coalesce(
-                f"years-probe|{self._server_id or ''}|{user_id}|{parent_id or ''}|{include_item_types or ''}",
-                lambda: self._probe_years_scope(user_id, parent_id, include_item_types),
-            )
-            if years:
-                self._browse_cache.set(cache_key, years)
-                return years
+        years = await self._coalescer.coalesce(
+            f"years-probe|{self._server_id or ''}|{user_id}|{parent_id or ''}|{include_item_types or ''}",
+            lambda: self._probe_years_scope(user_id, parent_id, include_item_types),
+        )
+        if years:
+            self._browse_cache.set(cache_key, years)
+            return years
 
         # Fallback: page ProductionYear rows, sharing one in-flight walk per scope
         items, complete = await self._years_fallback_shared(user_id, parent_id, include_item_types)
