@@ -10,10 +10,10 @@ This is an evidence-based deferral, not proof that no supported endpoint exists.
 
 ## Local repository evidence
 
-- `custom_components/embymedia/api.py` has `async_get_user_views(user_id)` for `/Users/{user_id}/Views` (lines 1091-1107).
-- `async_get_items(...)` supports ordinary paged user-item queries (lines 1109 onward).
-- `async_get_latest_media(...)` queries `/Users/{user_id}/Items/Latest` and returns its response directly (lines 2497-2520).
-- `async_get_suggestions(...)` queries `/Users/{user_id}/Suggestions` (lines 2495-2525).
+- `custom_components/embymedia/api.py` has `async_get_user_views(user_id)` for `/Users/{user_id}/Views` (lines 1114-1130).
+- `async_get_items(...)` supports ordinary paged user-item queries (lines 1132-1195).
+- `async_get_latest_media(...)` queries `/Users/{user_id}/Items/Latest` and returns its response directly (lines 2497-2531).
+- `async_get_suggestions(...)` queries `/Users/{user_id}/Suggestions` (lines 2533-2563).
 - Media browsing uses user views and item queries; the local API and media-source code have no Home Sections or Spotlight method, response type, or tests.
 - The issue cites Emby 4.10.0.40 as introducing dynamic media and Spotlight sections, but this checkout does not include a captured server response or API contract.
 
