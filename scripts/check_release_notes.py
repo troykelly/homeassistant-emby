@@ -3,8 +3,10 @@
 
 The ``## [X.Y.Z]`` section of CHANGELOG.md for the published release must contain:
 
-* a non-empty ``### Supported versions`` subsection. Every line that names an
-  ``Emby Server`` version must say ``tested`` or ``not tested``.
+* a non-empty ``### Supported versions`` subsection. It must disclose a Home
+  Assistant version and mark every named ``Emby Server`` version ``tested`` or
+  ``not tested``. A beta/preview version marked ``not tested`` must be explicitly
+  identified as beta-only or preview-only.
 * a non-empty ``### Known issues`` subsection.
 
 Usage: ``python scripts/check_release_notes.py VERSION [REPO_ROOT]``.
@@ -21,7 +23,11 @@ from pathlib import Path
 _HEADING = re.compile(r"^## \[([^\]]+)\]", re.MULTILINE)
 _SUBHEADING = re.compile(r"^### (.+?)\s*$", re.MULTILINE)
 _EMBY_VERSION_LINE = re.compile(r"Emby Server\s+\d")
-_TESTED_MARKER = re.compile(r"\b(?:not tested|tested)\b")
+_BETA_MARKER = re.compile(r"\b(?:beta|previews?)\b", re.IGNORECASE)
+_HA_VERSION = re.compile(
+    r"\bHome Assistant(?: Core)?\b[^\n]*?\b\d{4}\.(?:\d+(?:\.\d+|\.x)?|x)\b", re.IGNORECASE
+)
+_TESTED_MARKER = re.compile(r"\b(?:not tested|tested)\b", re.IGNORECASE)
 _REQUIRED_SECTIONS = ("Supported versions", "Known issues")
 
 
@@ -62,11 +68,32 @@ def check_release_notes(root: Path, version: str) -> list[str]:
             problems.append(f"release {wanted} has an empty {name} section")
 
     supported = _subsection(body, "Supported versions") or ""
-    for line in supported.splitlines():
-        if _EMBY_VERSION_LINE.search(line) and not _TESTED_MARKER.search(line):
+    supported_lines = supported.splitlines()
+    ha_lines = [
+        line for line in supported_lines if re.search(r"\bHome Assistant\b", line, re.IGNORECASE)
+    ]
+    if not any(_HA_VERSION.search(line) and _TESTED_MARKER.search(line) for line in ha_lines):
+        problems.append(
+            f"release {wanted}: Supported versions must disclose a Home Assistant version "
+            "and its tested or not tested status"
+        )
+    for line in supported_lines:
+        if not _EMBY_VERSION_LINE.search(line):
+            continue
+        if not _TESTED_MARKER.search(line):
             problems.append(
                 f"release {wanted}: Emby Server version is not marked tested or not tested: "
                 f"{line.strip()!r}"
+            )
+        # Its preview status must be visible as a release limitation, not just inferred.
+        if (
+            re.search(r"\bnot tested\b", line, re.IGNORECASE)
+            and _BETA_MARKER.search(line)
+            and not re.search(r"\b(?:beta-only|preview-only)\b", line, re.IGNORECASE)
+        ):
+            problems.append(
+                f"release {wanted}: untested beta/preview Emby version must be marked beta-only "
+                f"or preview-only: {line.strip()!r}"
             )
     return problems
 

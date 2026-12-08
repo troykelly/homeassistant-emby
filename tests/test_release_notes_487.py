@@ -78,6 +78,41 @@ def test_emby_version_without_tested_marker_is_reported(tmp_path: Path) -> None:
     assert any("4.10.2.0" in p for p in problems)
 
 
+def test_missing_home_assistant_test_disclosure_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace("- Home Assistant Core 2025.x: tested.", "")
+    root = _write_changelog(tmp_path, body)
+    problems = checker.check_release_notes(root, "1.0.0")
+    assert any("Home Assistant" in problem for problem in problems)
+    assert checker.check_release_notes(REPO_ROOT, "0.9.14") == []
+
+
+def test_home_assistant_name_without_version_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "Home Assistant Core 2025.x: tested.", "Home Assistant: tested."
+    )
+    root = _write_changelog(tmp_path, body)
+    assert any("Home Assistant" in p for p in checker.check_release_notes(root, "1.0.0"))
+
+
+def test_home_assistant_version_without_test_status_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "Home Assistant Core 2025.x: tested.", "Home Assistant Core 2025.11.3."
+    )
+    root = _write_changelog(tmp_path, body)
+    assert any("Home Assistant" in p for p in checker.check_release_notes(root, "1.0.0"))
+
+
+def test_beta_emby_without_beta_limit_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(" (beta-only): not tested", ": not tested")
+    root = _write_changelog(tmp_path, body)
+    problems = checker.check_release_notes(root, "1.0.0")
+    assert any("beta" in problem.lower() for problem in problems)
+
+
 def test_section_for_other_version_does_not_satisfy_release(tmp_path: Path) -> None:
     checker = _load_checker()
     root = _write_changelog(tmp_path, _COMPLETE_SECTION.replace("1.0.0", "0.9.5"))
