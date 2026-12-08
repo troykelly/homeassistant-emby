@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- While WebSocket push is healthy, a complete `PlaybackProgress` frame now updates the playback position and pause state without a REST fetch. Incomplete or mismatched frames are ignored. Tested with synthetic frames only; live wire verification is still open (#492).
+
+### Fixed
+- A progress frame without a usable position no longer resets the watch-time baseline to zero (#492).
+
 ## [0.9.14] - 2026-12-08
 
 ### Supported versions

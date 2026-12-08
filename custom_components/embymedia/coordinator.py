@@ -23,7 +23,7 @@ from homeassistant.helpers.update_coordinator import (
 )
 from homeassistant.util import dt as dt_util
 
-from .api import EmbyClient
+from .api import EmbyClient, ticks_to_seconds
 from .const import (
     CONF_IGNORE_WEB_PLAYERS,
     CONF_IGNORED_DEVICES,
@@ -97,6 +97,13 @@ _WHOLE_SECOND_EPSILON = 1e-6
 def _whole_seconds(seconds: float) -> int:
     """Return presented whole seconds, absorbing sub-microsecond float error (#439)."""
     return int(seconds + _WHOLE_SECOND_EPSILON)
+
+
+def _usable_position_ticks(value: object) -> int | None:
+    """Return a pushed PositionTicks only when it is a non-negative integer (#492)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
 
 
 # Issue #395: message types whose Data is a JSON object. A non-object payload
@@ -503,8 +510,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             if isinstance(play_state, dict):
                 position_ticks = play_state.get("PositionTicks")
 
-        if not isinstance(position_ticks, int) or position_ticks is None:
-            position_ticks = 0
+        # Issue #492: a frame without a usable position is partial.
+        position_ticks = _usable_position_ticks(position_ticks)
 
         # Get item info from either direct fields or nested NowPlayingItem
         now_playing = data.get("NowPlayingItem", {})
@@ -520,29 +527,40 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Calculate watch time since last update (only for existing sessions)
         existing = self._playback_sessions.get(tracking_key)
-        if not paused and existing is not None:
-            last_position = existing.get("position_ticks", 0)
-            if isinstance(last_position, int) and position_ticks > last_position:
-                # Only count forward progress. Keep the exact fractional delta so
-                # repeated sub-second intervals sum correctly (#355).
-                seconds_delta = (position_ticks - last_position) / EMBY_TICKS_PER_SECOND
-                # A jump longer than the threshold is a seek, not playback: count
-                # nothing. The baseline still advances below so progress resumes
-                # from the new position.
-                if seconds_delta <= MAX_PLAYBACK_DELTA_SECONDS:
-                    current_user_time = self._user_watch_times.get(user_id, 0.0)
-                    self._user_watch_times[user_id] = current_user_time + seconds_delta
-                    _LOGGER.debug(
-                        "Watch time added for user %s: %.3f seconds (user total: %d)",
-                        user_name or user_id,
-                        seconds_delta,
-                        int(self._user_watch_times[user_id]),
-                    )
+        # Issue #492: only a position that a frame really carried is a baseline.
+        last_position = None
+        if existing is not None and not existing.get("position_unknown"):
+            last_position = existing.get("position_ticks")
+        position_unknown = False
+        if position_ticks is None:
+            # Count nothing. Keep the baseline of the same item, if there is one.
+            same_item = existing is not None and item_id in ("", existing.get("item_id"))
+            if same_item and isinstance(last_position, int):
+                position_ticks = last_position
+            else:
+                position_ticks = 0
+                position_unknown = True
+        elif not paused and isinstance(last_position, int) and position_ticks > last_position:
+            # Only count forward progress. Keep the exact fractional delta so
+            # repeated sub-second intervals sum correctly (#355).
+            seconds_delta = (position_ticks - last_position) / EMBY_TICKS_PER_SECOND
+            # A jump longer than the threshold is a seek, not playback: count
+            # nothing. The baseline still advances below so progress resumes
+            # from the new position.
+            if seconds_delta <= MAX_PLAYBACK_DELTA_SECONDS:
+                current_user_time = self._user_watch_times.get(user_id, 0.0)
+                self._user_watch_times[user_id] = current_user_time + seconds_delta
+                _LOGGER.debug(
+                    "Watch time added for user %s: %.3f seconds (user total: %d)",
+                    user_name or user_id,
+                    seconds_delta,
+                    int(self._user_watch_times[user_id]),
+                )
 
         # Issue #373: one record per (user, play session), indexed by its device
         # so SessionEnded retires it by exact key. Freshness is monotonic.
         device_key = str(data.get("DeviceId") or "")
-        self._playback_sessions[tracking_key] = {
+        record: dict[str, int | str | float] = {
             "position_ticks": position_ticks,
             "last_seen": self._monotonic(),
             "device_id": device_key,
@@ -551,6 +569,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             "user_id": user_id,
             "user_name": user_name,
         }
+        if position_unknown:
+            record["position_unknown"] = True
+        self._playback_sessions[tracking_key] = record
         if device_key:
             self._device_index.setdefault(device_key, set()).add(tracking_key)
 
@@ -1050,6 +1071,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             # cannot drive one REST fetch per frame.
             if not self._push_is_healthy():
                 self._trigger_debounced_reconciliation()
+            else:
+                self._apply_progress_delta(data)
         elif message_type == "PlaybackStarted":
             # Trigger a refresh to get latest session state (with debouncing)
             self._trigger_debounced_refresh()
@@ -1076,6 +1099,51 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._handle_user_changed(message_type, data)
         else:
             _LOGGER.debug("Unhandled WebSocket message type: %s", message_type)
+
+    def _apply_progress_delta(self, data: Mapping[str, object]) -> None:
+        """Apply a complete PlaybackProgress frame to the published session (#492).
+
+        A complete frame names the device, user and item of a published session
+        and carries both ``PlayState.PositionTicks`` and ``PlayState.IsPaused``.
+        Any other frame is ignored; the next Sessions snapshot is authoritative.
+
+        Args:
+            data: PlaybackProgress WebSocket event data.
+        """
+        play_state = data.get("PlayState")
+        device_id = data.get("DeviceId")
+        # A failed update stays failed until a snapshot or poll recovers it.
+        if not self.last_update_success or self.data is None:
+            return
+        if not isinstance(play_state, Mapping) or not isinstance(device_id, str):
+            return
+        position_ticks = _usable_position_ticks(play_state.get("PositionTicks"))
+        is_paused = play_state.get("IsPaused")
+        if position_ticks is None or not isinstance(is_paused, bool):
+            return
+        session = self.data.get(device_id)
+        if session is None or session.now_playing is None or session.play_state is None:
+            return
+        item_id = data.get("ItemId")
+        now_playing = data.get("NowPlayingItem")
+        if item_id is None and isinstance(now_playing, Mapping):
+            item_id = now_playing.get("Id")
+        if item_id != session.now_playing.item_id or data.get("UserId") != session.user_id:
+            return
+
+        updated = replace(
+            session,
+            play_state=replace(
+                session.play_state,
+                position_seconds=ticks_to_seconds(position_ticks),
+                is_paused=is_paused,
+            ),
+        )
+        sessions = {**self.data, device_id: updated}
+        if not self._has_publishable_change(self.data, sessions):
+            return
+        self._fire_session_change_events(sessions)
+        self.async_set_updated_data(sessions)
 
     def _trigger_debounced_refresh(self) -> None:
         """Trigger a refresh with debouncing to prevent excessive API calls."""
