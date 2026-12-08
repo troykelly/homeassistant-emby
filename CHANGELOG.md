@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.15] - 2026-12-08
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: tested only for the years probe measurement recorded in docs/YEARS_FALLBACK.md (one run, 2026-12-08). Not otherwise tested.
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Live-server verification remains open for #494 (artwork timeout and cross-profile isolation), #493 (pause frames), and #492 (progress-delta wire behavior).
+- Project-board status synchronization remains open for #442 (automation, not runtime behavior). Credential reauth (#445) passed live verification against the published v0.9.14 release.
+- Open items without implementation: #352 (registry device-link migration design pending), #509 (image preview reproduction), and #515 (transcoding sensor feature request).
+
+### Changed
+- Session updates notify only the changed device's entities; playback position timestamps stay stable between unchanged updates (#495; not verified live against an Emby server).
+- Release notes now require supported-version and preview declarations (#362). Issue #362 remains open; this entry does not close it.
+
 ## [0.9.14] - 2026-12-08
 
 ### Supported versions
