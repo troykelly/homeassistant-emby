@@ -50,6 +50,7 @@ if TYPE_CHECKING:
 
 # Minimum time between WebSocket-triggered refreshes (debouncing)
 WEBSOCKET_REFRESH_DEBOUNCE = timedelta(seconds=2)
+SESSION_DISCOVERY_CONTEXT = "embymedia_session_discovery"
 
 # Issue #364: coalescing window for internal LibraryChanged maintenance.
 # The first change of a burst arms one flush that runs this many seconds later and
@@ -191,6 +192,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._monotonic: Callable[[], float] = time.monotonic
         # Monotonic time of the last pushed Sessions frame (healthy-push freshness).
         self._last_sessions_push: float | None = None
+        self._position_updated_at: dict[
+            str, tuple[tuple[float, str, str | None, bool], datetime]
+        ] = {}
+        self._published_sessions: dict[str, EmbySession] | None = None
+        self._notify_recovery: bool = False
+        self._pending_changed_devices: set[str] = set()
         # Timer for a debounced progress reconciliation that a window dropped.
         self._debounce_unsub: CALLBACK_TYPE | None = None
         # Issue #364: one entry-owned pending flush for LibraryChanged maintenance.
@@ -824,6 +831,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # This ensures events fire on both polling and WebSocket paths
         self._fire_session_change_events(sessions)
 
+        # Preserve the failed-to-healthy transition before HA marks the poll successful.
+        self._notify_recovery = not self.last_update_success
+        self._clear_stopped_positions(sessions)
         # Issue #363: keep the published mapping when nothing exposed changed so
         # HA's own data comparison suppresses listener callbacks.
         previous = self.data
@@ -1274,11 +1284,87 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._fire_session_change_events(sessions)
 
         # Issue #363: identical healthy frames must not fan out to listeners.
-        if not self._has_publishable_change(self.data, sessions):
+        previous_sessions = self._published_sessions
+        if not self._has_publishable_change(previous_sessions, sessions):
             return
 
-        # Update coordinator data and notify listeners
+        new_devices = set(sessions) - set(previous_sessions or {})
+        self._clear_stopped_positions(sessions)
+        self._notify_recovery = not self.last_update_success
+        self._pending_changed_devices = self._changed_device_ids(previous_sessions, sessions)
+        self._published_sessions = sessions.copy()
         self.async_set_updated_data(sessions)
+        self._notify_recovery = False
+        self._pending_changed_devices.clear()
+        if new_devices:
+            self._notify_device_discovery()
+
+    def _notify_device_discovery(self) -> None:
+        """Notify discovery callbacks after a new device appears."""
+        for update_callback, context in tuple(self._listeners.values()):
+            if context == SESSION_DISCOVERY_CONTEXT:
+                update_callback()
+
+    def async_update_listeners(self) -> None:
+        """Notify changed device listeners while preserving global listeners."""
+        changed_devices = self._pending_changed_devices or self._changed_device_ids(
+            self._published_sessions, self.data or {}
+        )
+        for update_callback, context in tuple(self._listeners.values()):
+            if (
+                context is None
+                or self._notify_recovery
+                or (isinstance(context, frozenset) and bool(context & changed_devices))
+            ) and context != SESSION_DISCOVERY_CONTEXT:
+                update_callback()
+        if self.data is not None and not self._pending_changed_devices:
+            new_devices = set(self.data) - set(self._published_sessions or {})
+            self._published_sessions = self.data.copy()
+            if new_devices:
+                self._notify_device_discovery()
+        self._notify_recovery = False
+
+    def _changed_device_ids(
+        self,
+        previous: dict[str, EmbySession] | None,
+        sessions: dict[str, EmbySession],
+    ) -> set[str]:
+        """Return device IDs with changed exposed session data."""
+        if previous is None or not self.last_update_success:
+            return set(sessions) | set(previous or {})
+        return {
+            device_id
+            for device_id in previous.keys() | sessions.keys()
+            if (
+                previous.get(device_id) is None
+                or sessions.get(device_id) is None
+                or replace(previous[device_id], last_activity=None)
+                != replace(sessions[device_id], last_activity=None)
+            )
+        }
+
+    def _clear_stopped_positions(self, sessions: dict[str, EmbySession]) -> None:
+        """Discard timestamps for stopped or removed sessions."""
+        for device_id in tuple(self._position_updated_at):
+            session = sessions.get(device_id)
+            if session is None or session.play_state is None:
+                del self._position_updated_at[device_id]
+
+    def position_updated_at(self, device_id: str, position_seconds: float) -> datetime:
+        """Return a stable timestamp for the current playback identity and state."""
+        session = (self.data or {}).get(device_id)
+        identity = (
+            position_seconds,
+            session.session_id if session is not None else "",
+            session.now_playing.item_id if session and session.now_playing else None,
+            session.play_state.is_paused if session and session.play_state else False,
+        )
+        cached = self._position_updated_at.get(device_id)
+        if cached is not None and cached[0] == identity:
+            return cached[1]
+        updated_at: datetime = dt_util.utcnow()
+        self._position_updated_at[device_id] = (identity, updated_at)
+        return updated_at
 
     def _has_publishable_change(
         self,

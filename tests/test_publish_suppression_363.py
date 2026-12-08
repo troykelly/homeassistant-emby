@@ -112,6 +112,87 @@ class TestUnchangedSnapshotSuppression:
         assert sum(listener.call_count for listener in listeners) == 0
 
     @pytest.mark.asyncio
+    async def test_change_for_one_client_only_notifies_that_client(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A changed session notifies only listeners registered for that device."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        coordinator._process_sessions_data(
+            [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")],
+        )
+        first_listener = MagicMock()
+        second_listener = MagicMock()
+        coordinator.async_add_listener(first_listener, frozenset({"device-1"}))
+        coordinator.async_add_listener(second_listener, frozenset({"device-2"}))
+        first_listener.reset_mock()
+        second_listener.reset_mock()
+
+        coordinator._process_sessions_data(
+            [
+                _frame(DeviceName="Den"),
+                _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen"),
+            ],
+        )
+
+        assert first_listener.call_count == 1
+        assert second_listener.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_last_activity_change_does_not_notify_other_device(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """Metadata-only activity does not notify a stable device listener."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        coordinator._process_sessions_data(
+            [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
+        )
+        listener = MagicMock()
+        coordinator.async_add_listener(listener, frozenset({"device-2"}))
+        coordinator._process_sessions_data(
+            [
+                _frame(DeviceName="Den"),
+                _frame(
+                    Id="sess-2",
+                    DeviceId="device-2",
+                    DeviceName="Kitchen",
+                    LastActivityDate="2026-12-05T11:00:00.000Z",
+                ),
+            ]
+        )
+        assert listener.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_poll_change_notifies_only_changed_device(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """Poll updates use the same device-scoped fan-out as pushed frames."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        mock_emby_client.async_get_sessions = AsyncMock(
+            return_value=[_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
+        )
+        await coordinator.async_refresh()
+        first = MagicMock()
+        second = MagicMock()
+        coordinator.async_add_listener(first, frozenset({"device-1"}))
+        coordinator.async_add_listener(second, frozenset({"device-2"}))
+        mock_emby_client.async_get_sessions.return_value = [
+            _frame(DeviceName="Den"),
+            _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen"),
+        ]
+        await coordinator.async_refresh()
+        assert first.call_count == 1
+        assert second.call_count == 0
+
+    @pytest.mark.asyncio
     async def test_identical_frames_do_not_replace_coordinator_data(
         self,
         hass: HomeAssistant,
@@ -206,6 +287,35 @@ class TestPublicationPreserved:
         assert coordinator.last_update_success is True
 
     @pytest.mark.asyncio
+    async def test_poll_recovery_notifies_unchanged_device_listener(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """Unchanged device entities leave unavailable after poll recovery."""
+        from custom_components.embymedia.exceptions import EmbyConnectionError
+
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        frames = [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=frames)
+        await coordinator.async_refresh()
+        first = MagicMock()
+        second = MagicMock()
+        coordinator.async_add_listener(first, frozenset({"device-1"}))
+        coordinator.async_add_listener(second, frozenset({"device-2"}))
+        mock_emby_client.async_get_sessions.side_effect = EmbyConnectionError("offline")
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is False
+        first.reset_mock()
+        second.reset_mock()
+        mock_emby_client.async_get_sessions.side_effect = None
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is True
+        assert first.call_count == 1
+        assert second.call_count == 1
+
+    @pytest.mark.asyncio
     async def test_device_added_publishes(
         self,
         hass: HomeAssistant,
@@ -223,6 +333,47 @@ class TestPublicationPreserved:
 
         assert listener.call_count == 1
         assert set(coordinator.data or {}) == {"device-1", "device-2"}
+
+    @pytest.mark.asyncio
+    async def test_position_timestamp_tracks_pause_and_session_identity(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """A pause and a fresh session reset equal-position timestamps."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        coordinator._process_sessions_data([_playing_frame()])
+        first = coordinator.position_updated_at("device-1", 60.0)
+        assert coordinator.position_updated_at("device-1", 60.0) == first
+        coordinator._process_sessions_data([_playing_frame({"IsPaused": True})])
+        paused = coordinator.position_updated_at("device-1", 60.0)
+        assert paused > first
+        assert coordinator.position_updated_at("device-1", 60.0) == paused
+        coordinator._process_sessions_data([_playing_frame({"IsPaused": False})])
+        resumed = coordinator.position_updated_at("device-1", 60.0)
+        assert resumed > paused
+        coordinator._process_sessions_data([_playing_frame(Id="sess-new")])
+        assert coordinator.position_updated_at("device-1", 60.0) > resumed
+
+    @pytest.mark.asyncio
+    async def test_position_timestamp_resets_after_stop_and_device_removal(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: MagicMock,
+    ) -> None:
+        """Stopped and removed devices cannot retain a previous playback timestamp."""
+        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+        coordinator._process_sessions_data([_playing_frame()])
+        initial = coordinator.position_updated_at("device-1", 60.0)
+        coordinator._process_sessions_data([_frame()])
+        coordinator._process_sessions_data([_playing_frame()])
+        restarted = coordinator.position_updated_at("device-1", 60.0)
+        assert restarted > initial
+        coordinator._process_sessions_data([])
+        coordinator._process_sessions_data([_playing_frame()])
+        assert coordinator.position_updated_at("device-1", 60.0) > restarted
 
     @pytest.mark.asyncio
     async def test_device_removed_publishes(

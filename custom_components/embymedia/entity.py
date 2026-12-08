@@ -50,7 +50,7 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
             coordinator: The data update coordinator.
             device_id: The stable device identifier for this entity.
         """
-        super().__init__(coordinator)
+        super().__init__(coordinator, frozenset({device_id}))
         self._device_id = device_id
 
     @property

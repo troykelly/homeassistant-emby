@@ -273,7 +273,7 @@ class TestAsyncSetupEntry:
         # Capture the listener callback
         listener_callback = None
 
-        def capture_listener(callback):
+        def capture_listener(callback, context=None):
             nonlocal listener_callback
             listener_callback = callback
             return MagicMock()
@@ -317,7 +317,7 @@ class TestAsyncSetupEntry:
         # Capture listener
         listener_callback = None
 
-        def capture_listener(callback):
+        def capture_listener(callback, context=None):
             nonlocal listener_callback
             listener_callback = callback
             return MagicMock()
@@ -1068,14 +1068,20 @@ class TestDurationPositionProperties:
 
         session = MagicMock()
         session.play_state = MagicMock()
+        session.play_state.position_seconds = 12.0
+        session.play_state.is_paused = True
 
         mock_coordinator.get_session.return_value = session
 
+        mock_coordinator.position_updated_at.side_effect = lambda _device_id, position: (
+            datetime.fromtimestamp(position)
+        )
         player = EmbyMediaPlayer(mock_coordinator, "device-abc")
 
         result = player.media_position_updated_at
         assert result is not None
         assert isinstance(result, datetime)
+        assert player.media_position_updated_at == result
 
     def test_media_position_updated_at_when_no_play_state(
         self,

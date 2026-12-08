@@ -25,7 +25,6 @@ from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.util import dt as dt_util
 
 from .browse import (
     can_expand_emby_type,
@@ -43,7 +42,7 @@ if TYPE_CHECKING:
     from .const import EmbyConfigEntry, EmbyLibraryItem, EmbyPerson
 
 from .const import EmbyBrowseItem, get_configured_user_id
-from .coordinator import EmbyDataUpdateCoordinator
+from .coordinator import SESSION_DISCOVERY_CONTEXT, EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -101,8 +100,10 @@ async def async_setup_entry(
     # Add entities for existing sessions
     async_add_new_entities()
 
-    # Listen for coordinator updates to add new entities
-    entry.async_on_unload(coordinator.async_add_listener(async_add_new_entities))
+    # Discover new devices on coordinator updates.
+    entry.async_on_unload(
+        coordinator.async_add_listener(async_add_new_entities, SESSION_DISCOVERY_CONTEXT)
+    )
 
 
 class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
@@ -415,8 +416,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         session = self.session
         if session is None or session.play_state is None:
             return None
-        now: datetime = dt_util.utcnow()
-        return now
+        result: datetime = self.coordinator.position_updated_at(
+            self._device_id,
+            session.play_state.position_seconds,
+        )
+        return result
 
     @property
     def volume_level(self) -> float | None:
