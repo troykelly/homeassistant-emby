@@ -15,10 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Emby Server 4.11 previews: not tested (beta-only; not supported).
 
 ### Known issues
-- Stored entity ids from earlier installs are not renamed (#377 migration is open).
-- Live-server verification is not done for several changes; tracked in open issue #374.
-- Container paging: a container of exactly 100 items shows an empty next node (tracked in #510).
-- Open issues still pending live verification: #492, #493, #494, #495, #445, #442, #352, #509.
+- Live-server verification is still open for several changes, tracked in #494 (artwork timeouts), #493 (pause frames), #492 (progress deltas) and #495 (session fan-out).
+- Home Assistant live verification of credential reauth is open in #445; the project-board status sync is open in #442 (automation, not runtime behavior).
+- Open items with no implementation yet: #352 (needs a minimum Home Assistant version decision), #509 (no reproduction), #515 (feature request).
 
 ### Changed
 - Years fallback probe policy is scoped by server, user, parent and item types. A not-found response stops repeat probes for that scope for the client lifetime; transient errors do not (#490).
