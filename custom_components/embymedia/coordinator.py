@@ -88,6 +88,16 @@ HEALTH_CHECK_INTERVAL = 300
 
 _LOGGER = logging.getLogger(__name__)
 
+# Float sums of fractional samples can land just under a whole second
+# (e.g. ten 1.1 s samples sum to 10.999999999999998). Adding this epsilon
+# before truncation presents those totals as the intended whole second (#439).
+_WHOLE_SECOND_EPSILON = 1e-6
+
+
+def _whole_seconds(seconds: float) -> int:
+    """Return presented whole seconds, absorbing sub-microsecond float error (#439)."""
+    return int(seconds + _WHOLE_SECOND_EPSILON)
+
 
 # Issue #395: message types whose Data is a JSON object. A non-object payload
 # for these is logged and skipped instead of raising out of the receive loop.
@@ -256,9 +266,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """Return total watch time today in whole seconds (all users combined).
 
         Returns:
-            Total seconds of video watched today, rounded down.
+            Total seconds of video watched today, whole seconds.
         """
-        return int(sum(self._user_watch_times.values()))
+        return _whole_seconds(sum(self._user_watch_times.values()))
 
     @property
     def user_watch_times(self) -> dict[str, int]:
@@ -267,7 +277,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Returns:
             Dictionary mapping user_id to whole seconds watched today.
         """
-        return {user_id: int(seconds) for user_id, seconds in self._user_watch_times.items()}
+        return {
+            user_id: _whole_seconds(seconds) for user_id, seconds in self._user_watch_times.items()
+        }
 
     def get_user_watch_time(self, user_id: str) -> int:
         """Return watch time for a specific user.
@@ -278,7 +290,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Returns:
             Whole seconds watched today by the specified user.
         """
-        return int(self._user_watch_times.get(user_id, 0.0))
+        return _whole_seconds(self._user_watch_times.get(user_id, 0.0))
 
     @staticmethod
     def _local_today() -> date:
