@@ -28,7 +28,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyBrowseItem
-from custom_components.embymedia.media_source import EmbyMediaSource
+from custom_components.embymedia.media_source import BROWSE_PAGE_SIZE, EmbyMediaSource
 
 SERVER_ID = "test-server-id-448"
 USER_ID = "user-448"
@@ -145,7 +145,7 @@ class TestPlaylistPagingIssue448:
         assert _nav(children, NEXT_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}/page/100"]
         assert _nav(children, PREVIOUS_PREFIX) == []
         coordinator.client.async_get_playlist_items.assert_awaited_once_with(
-            USER_ID, PLAYLIST_ID, start_index=0, limit=PAGE_SIZE
+            USER_ID, PLAYLIST_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
 
     @pytest.mark.asyncio
@@ -165,7 +165,7 @@ class TestPlaylistPagingIssue448:
         assert _nav(children, PREVIOUS_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}"]
         assert _nav(children, NEXT_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}/page/200"]
         coordinator.client.async_get_playlist_items.assert_awaited_with(
-            USER_ID, PLAYLIST_ID, start_index=100, limit=PAGE_SIZE
+            USER_ID, PLAYLIST_ID, start_index=100, limit=BROWSE_PAGE_SIZE + 1
         )
 
     @pytest.mark.asyncio
@@ -224,7 +224,7 @@ class TestCollectionPagingIssue448:
         assert len(_content(last)) == TOTAL_ITEMS - 200
         assert _nav(last, NEXT_PREFIX) == []
         coordinator.client.async_get_collection_items.assert_awaited_with(
-            USER_ID, COLLECTION_ID, start_index=200, limit=PAGE_SIZE
+            USER_ID, COLLECTION_ID, start_index=200, limit=BROWSE_PAGE_SIZE + 1
         )
 
 

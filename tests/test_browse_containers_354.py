@@ -24,7 +24,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.browse import can_expand_emby_type, can_play_emby_type
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyBrowseItem
-from custom_components.embymedia.media_source import EmbyMediaSource
+from custom_components.embymedia.media_source import BROWSE_PAGE_SIZE, EmbyMediaSource
 
 SERVER_ID = "test-server-id-354"
 USER_ID = "user-354"
@@ -112,7 +112,7 @@ class TestNavigateIntoPlaylist354:
         children = await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
 
         coordinator.client.async_get_playlist_items.assert_awaited_once_with(
-            USER_ID, PLAYLIST_ID, start_index=0, limit=100
+            USER_ID, PLAYLIST_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
         assert [child.title for child in children] == ["Song", "Film", "Clip"]
 
@@ -139,7 +139,7 @@ class TestNavigateIntoPlaylist354:
         children = await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
 
         coordinator.client.async_get_playlist_items.assert_awaited_once_with(
-            USER_ID, PLAYLIST_ID, start_index=0, limit=100
+            USER_ID, PLAYLIST_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
         assert children == []
 
@@ -155,7 +155,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID, start_index=0, limit=100
+            USER_ID, COLLECTION_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
         assert [child.title for child in children] == ["Sequel", "Show"]
 
@@ -169,7 +169,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/boxset/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID, start_index=0, limit=100
+            USER_ID, COLLECTION_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
         assert [child.title for child in children] == ["Sequel", "Show"]
 
@@ -181,7 +181,7 @@ class TestNavigateIntoCollection354:
         children = await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
 
         coordinator.client.async_get_collection_items.assert_awaited_once_with(
-            USER_ID, COLLECTION_ID, start_index=0, limit=100
+            USER_ID, COLLECTION_ID, start_index=0, limit=BROWSE_PAGE_SIZE + 1
         )
         assert children == []
 
