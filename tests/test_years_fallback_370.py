@@ -100,6 +100,31 @@ class TestYearsProbePolicy:
         assert sum(call.startswith("/Years?") for call in library.calls) == 1
 
     @pytest.mark.asyncio
+    async def test_not_found_suppression_is_scoped_to_server(self) -> None:
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        client._server_id = "server-a"
+        years_calls: list[str] = []
+
+        async def server_years(
+            method: str, endpoint: str, include_auth: bool = True
+        ) -> dict[str, object]:
+            if endpoint.startswith("/Years"):
+                years_calls.append(client.server_id or "")
+                if client.server_id == "server-a":
+                    raise EmbyNotFoundError("404 Not Found")
+                return {"Items": [{"Name": "2022"}]}
+            return {"Items": [], "TotalRecordCount": 0}
+
+        with patch.object(client, "_request", new=server_years):
+            await client.async_get_years("user-1")
+            client._server_id = "server-b"
+            client.clear_browse_cache()
+            result = await client.async_get_years("user-1")
+
+        assert years_calls == ["server-a", "server-b"]
+        assert _years(result) == ["2022"]
+
+    @pytest.mark.asyncio
     async def test_server_error_does_not_mark_scope_unsupported(self) -> None:
         library = FakeLibrary(years_by_user={"user-1": [2001]})
         client = EmbyClient(host="emby.local", port=8096, api_key="k")
@@ -125,6 +150,30 @@ class TestYearsProbePolicy:
 
         assert calls == 2
         assert _years(result) == ["2001"]
+
+    @pytest.mark.asyncio
+    async def test_malformed_json_does_not_mark_scope_unsupported(self) -> None:
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        calls = 0
+
+        async def malformed_then_valid(
+            method: str, endpoint: str, include_auth: bool = True
+        ) -> dict[str, object]:
+            nonlocal calls
+            if endpoint.startswith("/Years"):
+                calls += 1
+                if calls == 1:
+                    raise EmbyServerError("Server returned invalid JSON")
+                return {"Items": [{"Name": "2022"}]}
+            return {"Items": [], "TotalRecordCount": 0}
+
+        with patch.object(client, "_request", new=malformed_then_valid):
+            await client.async_get_years("user-1")
+            client.clear_browse_cache()
+            result = await client.async_get_years("user-1")
+
+        assert calls == 2
+        assert _years(result) == ["2022"]
 
     @pytest.mark.asyncio
     async def test_empty_successful_response_does_not_mark_scope_unsupported(self) -> None:

@@ -144,7 +144,7 @@ class EmbyClient:
         self._server_id: str | None = None
         # Remember unsupported /Years scopes for this client lifetime. Only a
         # not-found response marks a scope unsupported; other errors may recover.
-        self._unsupported_years_scopes: set[tuple[str, str | None, str | None]] = set()
+        self._unsupported_years_scopes: set[tuple[str, str, str | None, str | None]] = set()
         # Authenticated /System/Info payload from the last successful validation,
         # handed to the next async_get_server_info() call once (#372). Never cached
         # across attempts: consumed on first use and dropped on close().
@@ -1501,7 +1501,7 @@ class EmbyClient:
         # Probe /Years until it reports a server error for this scope. A known
         # unsupported scope skips future probes for this client lifetime; the
         # key includes user and filters so capabilities never cross scopes.
-        years_scope = (user_id, parent_id, include_item_types)
+        years_scope = (self._server_id or "", user_id, parent_id, include_item_types)
         if years_scope not in self._unsupported_years_scopes:
             years = await self._coalescer.coalesce(
                 f"years-probe|{self._server_id or ''}|{user_id}|{parent_id or ''}|{include_item_types or ''}",
@@ -1527,7 +1527,7 @@ class EmbyClient:
         include_item_types: str | None,
     ) -> list[EmbyBrowseItem] | None:
         """Probe /Years once for a scope and remember only unsupported responses."""
-        scope = (user_id, parent_id, include_item_types)
+        scope = (self._server_id or "", user_id, parent_id, include_item_types)
         if scope in self._unsupported_years_scopes:
             return None
 
