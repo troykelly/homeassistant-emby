@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 - Stored entity ids from earlier installs are not renamed (#377 migration is open).
-- Live-server verification is not done for several changes; tracked in open issues #373, #374, #365, #363 and #370.
+- Live-server verification is not done for several changes; tracked in open issue #374.
 - Container paging: a container of exactly 100 items shows an empty next node (tracked in #510).
 
 ### Fixed
@@ -31,7 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 - Stored entity ids from earlier installs are not renamed (#377 migration is open).
-- Live-server verification is not done for several changes; tracked in open issues #373, #374, #365, #363 and #370.
+- Live-server verification is not done for several changes; tracked in open issue #374.
 - Container paging: a container of exactly 100 items shows an empty next node (tracked in #448).
 
 ### Fixed
@@ -47,7 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 - Stored entity ids from earlier installs are not renamed (#377). Migration is open.
-- Live-server verification is not done for several changes in this release; tracked in open issues #373, #374, #365, #363 and #370.
+- Live-server verification is not done for several changes in this release; tracked in open issue #374.
 - Container paging: a container of exactly 100 items shows an empty next node (tracked in #448).
 
 ### Fixed
