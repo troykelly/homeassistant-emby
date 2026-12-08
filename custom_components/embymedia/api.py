@@ -142,6 +142,9 @@ class EmbyClient:
         self._session = session
         self._owns_session = session is None
         self._server_id: str | None = None
+        # Remember unsupported /Years scopes for this client lifetime. Only a
+        # not-found response marks a scope unsupported; other errors may recover.
+        self._unsupported_years_scopes: set[tuple[str, str | None, str | None]] = set()
         # Authenticated /System/Info payload from the last successful validation,
         # handed to the next async_get_server_info() call once (#372). Never cached
         # across attempts: consumed on first use and dropped on close().
@@ -1495,26 +1498,18 @@ class EmbyClient:
         if cached is not None:
             return cached  # type: ignore[return-value]
 
-        # Try the /Years endpoint first
-        try:
-            params = ["SortBy=SortName", "SortOrder=Descending"]
-            if parent_id:
-                params.append(f"ParentId={parent_id}")
-            if include_item_types:
-                params.append(f"IncludeItemTypes={include_item_types}")
-
-            query_string = "&".join(params)
-            endpoint = f"/Years?{query_string}"
-            response = await self._request(HTTP_GET, endpoint)
-            items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
-
-            # If we got results, cache and return
-            if items:
-                self._browse_cache.set(cache_key, items)
-                return items
-        except EmbyServerError:
-            # /Years endpoint failed, use fallback
-            pass
+        # Probe /Years until it reports a server error for this scope. A known
+        # unsupported scope skips future probes for this client lifetime; the
+        # key includes user and filters so capabilities never cross scopes.
+        years_scope = (user_id, parent_id, include_item_types)
+        if years_scope not in self._unsupported_years_scopes:
+            years = await self._coalescer.coalesce(
+                f"years-probe|{self._server_id or ''}|{user_id}|{parent_id or ''}|{include_item_types or ''}",
+                lambda: self._probe_years_scope(user_id, parent_id, include_item_types),
+            )
+            if years:
+                self._browse_cache.set(cache_key, years)
+                return years
 
         # Fallback: page ProductionYear rows, sharing one in-flight walk per scope
         items, complete = await self._years_fallback_shared(user_id, parent_id, include_item_types)
@@ -1524,6 +1519,35 @@ class EmbyClient:
         if complete:
             self._browse_cache.set(cache_key, items)
         return items
+
+    async def _probe_years_scope(
+        self,
+        user_id: str,
+        parent_id: str | None,
+        include_item_types: str | None,
+    ) -> list[EmbyBrowseItem] | None:
+        """Probe /Years once for a scope and remember only unsupported responses."""
+        scope = (user_id, parent_id, include_item_types)
+        if scope in self._unsupported_years_scopes:
+            return None
+
+        params = ["SortBy=SortName", "SortOrder=Descending"]
+        if parent_id:
+            params.append(f"ParentId={parent_id}")
+        if include_item_types:
+            params.append(f"IncludeItemTypes={include_item_types}")
+        endpoint = f"/Years?{'&'.join(params)}"
+        try:
+            response = await self._request(HTTP_GET, endpoint)
+        except EmbyNotFoundError:
+            self._unsupported_years_scopes.add(scope)
+            return None
+        except EmbyServerError:
+            # A server error or malformed response may be transient.
+            return None
+
+        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        return items or None
 
     def _years_scope_key(
         self,

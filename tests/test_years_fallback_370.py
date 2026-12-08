@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from custom_components.embymedia.api import EmbyClient
-from custom_components.embymedia.exceptions import EmbyServerError
+from custom_components.embymedia.exceptions import EmbyNotFoundError, EmbyServerError
 
 
 @dataclass
@@ -41,11 +41,11 @@ class FakeLibrary:
         endpoint: str,
         include_auth: bool = True,
     ) -> dict[str, object]:
-        """Serve one endpoint; /Years always fails so the fallback runs."""
+        """Serve item pages and report /Years as absent."""
         self.calls.append(endpoint)
         await asyncio.sleep(0)
         if endpoint.startswith("/Years"):
-            raise EmbyServerError("500 Internal Server Error")
+            raise EmbyNotFoundError("404 Not Found")
 
         self.item_calls.append(endpoint)
         if self.block_at_item_call is not None and len(self.item_calls) == self.block_at_item_call:
@@ -82,6 +82,70 @@ def _library_with_late_year(total: int = 10_001) -> list[int | None]:
 
 def _years(result: list[dict[str, str]]) -> list[str]:
     return [item["Name"] for item in result]
+
+
+class TestYearsProbePolicy:
+    """Unsupported /Years probes are suppressed for the client lifetime."""
+
+    @pytest.mark.asyncio
+    async def test_unsupported_endpoint_is_probed_once_per_scope(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2001]})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+
+        with patch.object(client, "_request", new=library.request):
+            await client.async_get_years("user-1")
+            client.clear_browse_cache()
+            await client.async_get_years("user-1")
+
+        assert sum(call.startswith("/Years?") for call in library.calls) == 1
+
+    @pytest.mark.asyncio
+    async def test_server_error_does_not_mark_scope_unsupported(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2001]})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        original = library.request
+        calls = 0
+
+        async def transient_years_error(
+            method: str, endpoint: str, include_auth: bool = True
+        ) -> dict[str, object]:
+            nonlocal calls
+            if endpoint.startswith("/Years"):
+                library.calls.append(endpoint)
+                calls += 1
+                if calls == 1:
+                    raise EmbyServerError("temporary server error")
+                return {"Items": [{"Name": "2001"}]}
+            return await original(method, endpoint, include_auth)
+
+        with patch.object(client, "_request", new=transient_years_error):
+            await client.async_get_years("user-1")
+            client.clear_browse_cache()
+            result = await client.async_get_years("user-1")
+
+        assert calls == 2
+        assert _years(result) == ["2001"]
+
+    @pytest.mark.asyncio
+    async def test_empty_successful_response_does_not_mark_scope_unsupported(self) -> None:
+        library = FakeLibrary(years_by_user={"user-1": [2001]})
+        client = EmbyClient(host="emby.local", port=8096, api_key="k")
+        original = library.request
+
+        async def empty_years(
+            method: str, endpoint: str, include_auth: bool = True
+        ) -> dict[str, object]:
+            if endpoint.startswith("/Years"):
+                library.calls.append(endpoint)
+                return {"Items": []}
+            return await original(method, endpoint, include_auth)
+
+        with patch.object(client, "_request", new=empty_years):
+            await client.async_get_years("user-1")
+            client.clear_browse_cache()
+            await client.async_get_years("user-1")
+
+        assert sum(call.startswith("/Years?") for call in library.calls) == 2
 
 
 class TestPagedYearsFallback:
