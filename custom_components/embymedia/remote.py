@@ -64,11 +64,13 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE, EmbyConfigEntry
+from .coordinator import SESSION_DISCOVERY_CONTEXT
 from .entity import EmbyEntity
 from .exceptions import EmbyError
 
 if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
+
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -117,7 +119,9 @@ async def async_setup_entry(
     async_add_remote_entities()
 
     # Listen for new sessions
-    entry.async_on_unload(coordinator.async_add_listener(async_add_remote_entities))
+    entry.async_on_unload(
+        coordinator.async_add_listener(async_add_remote_entities, SESSION_DISCOVERY_CONTEXT)
+    )
 
 
 class EmbyRemoteEntity(EmbyEntity, RemoteEntity):

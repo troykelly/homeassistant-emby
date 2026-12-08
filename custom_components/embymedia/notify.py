@@ -19,6 +19,7 @@ from .const import (
     DEFAULT_PREFIX_NOTIFY,
     EmbyConfigEntry,
 )
+from .coordinator import SESSION_DISCOVERY_CONTEXT
 from .entity import EmbyEntity
 from .exceptions import EmbyConnectionError, EmbyError
 
@@ -68,7 +69,9 @@ async def async_setup_entry(
     async_add_notify_entities()
 
     # Listen for new sessions
-    entry.async_on_unload(coordinator.async_add_listener(async_add_notify_entities))
+    entry.async_on_unload(
+        coordinator.async_add_listener(async_add_notify_entities, SESSION_DISCOVERY_CONTEXT)
+    )
 
 
 class EmbyNotifyEntity(EmbyEntity, NotifyEntity):
