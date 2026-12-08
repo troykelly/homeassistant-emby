@@ -12,6 +12,7 @@ import importlib.util
 from pathlib import Path
 from types import ModuleType
 
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -122,6 +123,42 @@ def test_numbered_preview_without_beta_limit_is_reported(tmp_path: Path) -> None
     root = _write_changelog(tmp_path, body)
     problems = checker.check_release_notes(root, "1.0.0")
     assert any("4.11.0.22" in problem and "beta-only" in problem for problem in problems)
+
+
+def test_410_numbered_preview_without_beta_limit_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.11 previews (beta-only): not tested.",
+        "- Emby Server 4.10.0.31: not tested.",
+    )
+    root = _write_changelog(tmp_path, body)
+    problems = checker.check_release_notes(root, "1.0.0")
+    assert any("4.10.0.31" in problem and "beta-only" in problem for problem in problems)
+
+
+@pytest.mark.parametrize("build", [1, 15, 31])
+def test_410_inventory_preview_requires_limit(tmp_path: Path, build: int) -> None:
+    checker = _load_checker()
+    version = f"4.10.0.{build}"
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.11 previews (beta-only): not tested.",
+        f"- Emby Server {version}: not tested.",
+    )
+    root = _write_changelog(tmp_path, body)
+    assert any(
+        version in problem and "preview-only" in problem
+        for problem in checker.check_release_notes(root, "1.0.0")
+    )
+
+
+def test_410_stable_40_needs_no_preview_limit(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.11 previews (beta-only): not tested.",
+        "- Emby Server 4.10.0.40: not tested.",
+    )
+    root = _write_changelog(tmp_path, body)
+    assert checker.check_release_notes(root, "1.0.0") == []
 
 
 def test_numbered_preview_with_beta_limit_passes(tmp_path: Path) -> None:

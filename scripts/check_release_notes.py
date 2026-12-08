@@ -24,9 +24,12 @@ _HEADING = re.compile(r"^## \[([^\]]+)\]", re.MULTILINE)
 _SUBHEADING = re.compile(r"^### (.+?)\s*$", re.MULTILINE)
 _EMBY_VERSION_LINE = re.compile(r"Emby Server\s+\d")
 _BETA_MARKER = re.compile(r"\b(?:beta|previews?)\b", re.IGNORECASE)
-_EMBY_NUMBERED_VERSION = re.compile(r"\bEmby Server\s+4\.11\.0\.(\d+)\b", re.IGNORECASE)
-# Issue #362 identifies these 4.11.0 builds as previews; do not classify unknown builds.
-_KNOWN_PREVIEW_BUILDS = {1, *range(3, 14), *range(18, 23)}
+_EMBY_NUMBERED_VERSION = re.compile(r"\bEmby Server\s+(4\.10\.0|4\.11\.0)\.(\d+)\b", re.IGNORECASE)
+# Issue #362 inventories these vendor preview builds; do not classify unknown builds.
+_KNOWN_PREVIEW_BUILDS = {
+    "4.10.0": range(1, 32),
+    "4.11.0": {1, *range(3, 14), *range(18, 23)},
+}
 _PREVIEW_LIMIT = re.compile(r"\b(?:beta-only|preview-only)\b", re.IGNORECASE)
 _HA_VERSION = re.compile(
     r"\bHome Assistant(?: Core)?\b[^\n]*?\b\d{4}\.(?:\d+(?:\.\d+|\.x)?|x)\b", re.IGNORECASE
@@ -93,7 +96,7 @@ def check_release_notes(root: Path, version: str) -> list[str]:
         numbered = _EMBY_NUMBERED_VERSION.search(line)
         is_preview = bool(
             _BETA_MARKER.search(line)
-            or (numbered and int(numbered.group(1)) in _KNOWN_PREVIEW_BUILDS)
+            or (numbered and int(numbered.group(2)) in _KNOWN_PREVIEW_BUILDS[numbered.group(1)])
         )
         if (
             re.search(r"\bnot tested\b", line, re.IGNORECASE)
