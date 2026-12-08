@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 - Live-server verification remains open for #494 (artwork timeout and cross-profile isolation), #493 (pause frames), and #492 (progress-delta wire behavior).
-- Home Assistant live verification remains open for credential reauth (#445); project-board status synchronization remains open for #442 (automation, not runtime behavior).
+- Project-board status synchronization remains open for #442 (automation, not runtime behavior). Credential reauth (#445) passed live verification against the published v0.9.14 release.
 - Open items without implementation: #352 (minimum Home Assistant version decision), #509 (image preview reproduction), and #515 (transcoding sensor feature request).
 
 ### Changed
