@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.14] - 2026-12-08
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: tested only for the years probe measurement recorded in docs/YEARS_FALLBACK.md (one run, 2026-12-08). Not otherwise tested.
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Stored entity ids from earlier installs are not renamed (#377 migration is open).
+- Live-server verification is not done for several changes; tracked in open issue #374.
+- Container paging: a container of exactly 100 items shows an empty next node (tracked in #510).
+- Open issues still pending live verification: #492, #493, #494, #495, #445, #442, #352, #509.
+
+### Changed
+- Years fallback probe policy is scoped by server, user, parent and item types. A not-found response stops repeat probes for that scope for the client lifetime; transient errors do not (#490).
+- Docs: evaluation of Emby 4.10 home sections (#357) and deferral record for skip-marker actions (#358).
+
 ## [0.9.13] - 2026-12-07
 
 ### Supported versions
