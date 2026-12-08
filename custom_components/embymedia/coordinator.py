@@ -1044,6 +1044,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if message_type == "PlaybackProgress":
             # Track playback progress for watch time statistics (Phase 18)
             self._track_playback_progress(data)
+            # #492: update position only from a complete frame for the current
+            # device, session and item. A partial or stale frame cannot replace
+            # an authoritative Sessions snapshot.
+            if self._push_is_healthy():
+                self._apply_local_progress(data)
             # Issue #365: a healthy push already carries session state, so only
             # reconcile over REST when the pushed snapshot is absent or stale.
             # Stale progress still goes through the 2 s debounce so a slow pusher
@@ -1076,6 +1081,40 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._handle_user_changed(message_type, data)
         else:
             _LOGGER.debug("Unhandled WebSocket message type: %s", message_type)
+
+    def _apply_local_progress(self, data: Mapping[str, object]) -> None:
+        """Publish a complete progress delta for the same active playback (#492)."""
+        device_id = data.get("DeviceId")
+        session_id = data.get("SessionId")
+        item_id = data.get("ItemId")
+        ticks = data.get("PositionTicks")
+        if not isinstance(device_id, str) or not device_id:
+            return
+        if not isinstance(session_id, str) or not session_id:
+            return
+        if not isinstance(item_id, str) or not item_id:
+            return
+        if type(ticks) is not int or ticks < 0:
+            return
+        sessions = self.data
+        if sessions is None:
+            return
+        session = sessions.get(device_id)
+        if (
+            session is None
+            or session.session_id != session_id
+            or session.now_playing is None
+            or session.now_playing.item_id != item_id
+            or session.play_state is None
+        ):
+            return
+        position = ticks / EMBY_TICKS_PER_SECOND
+        if position == session.play_state.position_seconds:
+            return
+        updated = replace(
+            session, play_state=replace(session.play_state, position_seconds=position)
+        )
+        self.async_set_updated_data({**sessions, device_id: updated})
 
     def _trigger_debounced_refresh(self) -> None:
         """Trigger a refresh with debouncing to prevent excessive API calls."""
