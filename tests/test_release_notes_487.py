@@ -113,6 +113,36 @@ def test_beta_emby_without_beta_limit_is_reported(tmp_path: Path) -> None:
     assert any("beta" in problem.lower() for problem in problems)
 
 
+def test_numbered_preview_without_beta_limit_is_reported(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.11 previews (beta-only): not tested.",
+        "- Emby Server 4.11.0.22: not tested.",
+    )
+    root = _write_changelog(tmp_path, body)
+    problems = checker.check_release_notes(root, "1.0.0")
+    assert any("4.11.0.22" in problem and "beta-only" in problem for problem in problems)
+
+
+def test_numbered_preview_with_beta_limit_passes(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.11 previews (beta-only): not tested.",
+        "- Emby Server 4.11.0.22 (preview-only): not tested.",
+    )
+    root = _write_changelog(tmp_path, body)
+    assert checker.check_release_notes(root, "1.0.0") == []
+
+
+def test_untested_stable_emby_version_needs_no_preview_limit(tmp_path: Path) -> None:
+    checker = _load_checker()
+    body = _COMPLETE_SECTION.replace(
+        "- Emby Server 4.10.2.0: tested.", "- Emby Server 4.10.2.0: not tested."
+    )
+    root = _write_changelog(tmp_path, body)
+    assert checker.check_release_notes(root, "1.0.0") == []
+
+
 def test_section_for_other_version_does_not_satisfy_release(tmp_path: Path) -> None:
     checker = _load_checker()
     root = _write_changelog(tmp_path, _COMPLETE_SECTION.replace("1.0.0", "0.9.5"))
