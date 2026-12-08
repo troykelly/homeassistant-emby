@@ -617,10 +617,32 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         tracking_key = f"{user_id}:{play_session_id}"
         if self._remove_playback_record(tracking_key):
             _LOGGER.debug("Cleaned up playback session: %s", tracking_key)
+        if data.get("PlaySessionId"):
+            self._release_audio_session(str(data["PlaySessionId"]))
 
         # Invalidate discovery cache for this user (playback affected their discovery data)
         if user_id:
             self._invalidate_discovery_cache_for_user(user_id)
+
+    def _release_audio_session(self, play_session_id: str) -> None:
+        """Retire this entry's audio session record once its playback completed (#422).
+
+        The media source is created lazily, so a missing or foreign value under
+        the media_source key means no audio was resolved and nothing is tracked.
+
+        Args:
+            play_session_id: The PlaySessionId of the stopped playback.
+        """
+        from .media_source import EmbyMediaSource
+
+        # Same HA media_source key that __init__ reads; avoids a private HA import.
+        hass_data: Mapping[str, object] = getattr(self.hass, "data", None) or {}
+        domain_map: object = hass_data.get("media_source")
+        if not isinstance(domain_map, Mapping):
+            return
+        source: object = domain_map.get(DOMAIN)
+        if isinstance(source, EmbyMediaSource):
+            source.release_session(self.config_entry.entry_id, play_session_id)
 
     def _cleanup_session_tracking(self, data: Mapping[str, Any]) -> None:
         """Remove all tracking for a device whose session ended (exact DeviceId).
