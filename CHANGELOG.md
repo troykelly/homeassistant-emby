@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Known issues
 - Live-server verification remains open for #494 (artwork timeout and cross-profile isolation), #493 (pause frames), and #492 (progress-delta wire behavior).
 - Project-board status synchronization remains open for #442 (automation, not runtime behavior). Credential reauth (#445) passed live verification against the published v0.9.14 release.
-- Open items without implementation: #352 (minimum Home Assistant version decision), #509 (image preview reproduction), and #515 (transcoding sensor feature request).
+- Open items without implementation: #352 (registry device-link migration design pending), #509 (image preview reproduction), and #515 (transcoding sensor feature request).
 
 ### Changed
 - Session updates notify only the changed device's entities; playback position timestamps stay stable between unchanged updates (#495; not verified live against an Emby server).
