@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
+from homeassistant.helpers.device_registry import DeviceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
@@ -104,6 +105,19 @@ def mock_emby_client(
         client.close = AsyncMock()
         client.base_url = "http://emby.local:8096"
         yield client
+
+
+def device_info_fields(info: DeviceInfo | None) -> dict[str, object]:
+    """Return the fields that a DeviceInfo sets.
+
+    DeviceInfo is a TypedDict up to HA 2026.11 and a dataclass from HA 2026.12,
+    where mapping-style access is deprecated (#352).
+    """
+    assert info is not None
+    if isinstance(info, dict):
+        return dict(info)
+    fields: dict[str, object] = info.as_dict()
+    return fields
 
 
 def add_coordinator_mocks(client: MagicMock) -> None:
