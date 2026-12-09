@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5.svg" alt="HACS"></a>
+  <a href="docs/INSTALLATION.md#home-assistant-marketplace"><img src="https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg" alt="Marketplace installation"></a>
   <a href="https://github.com/troykelly/homeassistant-emby/releases"><img src="https://img.shields.io/github/v/release/troykelly/homeassistant-emby" alt="GitHub Release"></a>
   <a href="https://github.com/troykelly/homeassistant-emby/actions"><img src="https://img.shields.io/github/actions/workflow/status/troykelly/homeassistant-emby/test.yml?label=tests" alt="Tests"></a>
   <a href="https://codecov.io/gh/troykelly/homeassistant-emby"><img src="https://img.shields.io/codecov/c/github/troykelly/homeassistant-emby" alt="Coverage"></a>
@@ -26,9 +26,9 @@
 
 **1️⃣ Install**
 
-Open HACS → Custom repositories
-Add: `troykelly/homeassistant-emby`
-Download **Emby Media**
+Open [Settings → Marketplace](docs/INSTALLATION.md#home-assistant-marketplace) (2026.11+).
+Use **Add from link** with `troykelly/homeassistant-emby`.
+Install **Emby Media**.
 
 </td>
 <td width="33%" align="center">
@@ -52,7 +52,7 @@ as media players instantly!
 </table>
 
 <p align="center">
-  <a href="#-installation"><strong>📖 Detailed Install Guide</strong></a> ·
+  <a href="docs/INSTALLATION.md"><strong>📖 Detailed Install Guide</strong></a> ·
   <a href="#getting-an-api-key"><strong>🔑 Get API Key</strong></a> ·
   <a href="docs/TROUBLESHOOTING.md"><strong>❓ Having Issues?</strong></a>
 </p>
@@ -138,40 +138,20 @@ WebSocket connection means instant updates. See what's playing, track progress, 
 |-----------|----------------|
 | **Home Assistant** | 2025.11.3+ |
 | **Emby Server** | 4.9.1.90+ |
-| **HACS** | Latest (for easy installation) |
 
 ---
 
 ## 📥 Installation
 
-### Option 1: HACS (Recommended)
+| Method | When to use it |
+|--------|----------------|
+| **[Home Assistant Marketplace](docs/INSTALLATION.md#home-assistant-marketplace)** | Recommended on Home Assistant **2026.11 and later**. Add Emby Media from its GitHub link. |
+| **[HACS (legacy)](docs/INSTALLATION.md#hacs-legacy)** | Supported on Home Assistant **2025.11.3 through 2026.10.x**. Add Emby Media as a custom repository. |
+| **[Manual ZIP installation](docs/INSTALLATION.md#manual-installation)** | Use if you do not use Marketplace or HACS. |
 
-1. Open **HACS** in Home Assistant
-2. Click ⋮ → **Custom repositories**
-3. Add `https://github.com/troykelly/homeassistant-emby` as **Integration**
-4. Search for **"Emby Media"** and click **Download**
-5. **Restart Home Assistant**
+**Already installed with HACS?** Home Assistant migrates it automatically when you upgrade to 2026.11 or later. Do not uninstall or re-add Emby Media. See [the upgrade steps](docs/INSTALLATION.md#upgrade-from-hacs-to-marketplace).
 
-### Option 2: Manual
-
-1. Download the [latest release](https://github.com/troykelly/homeassistant-emby/releases)
-2. Extract `embymedia` folder to `config/custom_components/`
-3. **Restart Home Assistant**
-
-<details>
-<summary>📁 Expected folder structure</summary>
-
-```
-config/
-├── configuration.yaml
-└── custom_components/
-    └── embymedia/
-        ├── __init__.py
-        ├── manifest.json
-        └── ... (other files)
-```
-
-</details>
+Follow the [step-by-step installation guide](docs/INSTALLATION.md) for setup and updates.
 
 ---
 
