@@ -1,0 +1,9 @@
+{
+  "emby_server_version": "4.10.2.0",
+  "read_only_requests": {
+    "system_info": "GET /System/Info",
+    "users": "GET /Users",
+    "user_views": "GET /Users/{UserId}/Views",
+    "items": "GET /Users/{UserId}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1&StartIndex=0&ParentId={ViewId}&IncludeItemTypes=Movie&Recursive=true"
+  }
+}
