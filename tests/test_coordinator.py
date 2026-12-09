@@ -1396,6 +1396,7 @@ class TestCoordinatorRecovery:
         mock_emby_client.async_get_server_info = AsyncMock(return_value={"Id": "server-123"})
 
         mock_websocket = MagicMock()
+        mock_websocket.connected = False
         mock_websocket.async_start_reconnect_loop = AsyncMock()
 
         coordinator = EmbyDataUpdateCoordinator(

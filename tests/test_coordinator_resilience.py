@@ -387,6 +387,7 @@ class TestAutomaticRecovery:
 
         # Mock websocket
         mock_ws = MagicMock()
+        mock_ws.connected = False
         mock_ws.async_start_reconnect_loop = AsyncMock()
         coordinator._websocket = mock_ws
         coordinator._max_consecutive_failures = 1

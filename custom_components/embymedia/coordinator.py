@@ -175,6 +175,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._websocket: EmbyWebSocket | None = None
         self._websocket_enabled: bool = False
         self._websocket_receive_task: asyncio.Task[None] | None = None
+        self._websocket_recovery_lock = asyncio.Lock()
         self._configured_scan_interval = scan_interval
         # Resilience tracking
         self._consecutive_failures: int = 0
@@ -854,9 +855,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._consecutive_failures,
         )
 
-        # Try to reconnect WebSocket by starting reconnect loop
-        if self._websocket is not None:
-            await self._websocket.async_start_reconnect_loop()
+        await self._async_recover_websocket()
 
         # Refresh server info to verify connectivity
         try:
@@ -864,6 +863,34 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             _LOGGER.info("Recovery successful, server is responding")
         except EmbyError:
             _LOGGER.warning("Recovery failed, server still unreachable")
+
+    async def _async_recover_websocket(self) -> None:
+        """Restore the WebSocket stream if it is not healthy.
+
+        A connected socket with a running reader is left alone. Otherwise the
+        old reader and socket are retired before a new connection is opened,
+        subscribed and given its own reader (#523).
+        """
+        websocket = self._websocket
+        if websocket is None or self._websocket_recovery_lock.locked():
+            return
+
+        async with self._websocket_recovery_lock:
+            reader = self._websocket_receive_task
+            if reader is not None:
+                if websocket.connected and not reader.done():
+                    return
+                reader.cancel()
+                await asyncio.wait([reader])
+                self._websocket_receive_task = None
+            if websocket.connected:
+                await websocket.async_disconnect()
+            # Shutdown may have detached the client while we were waiting.
+            if self._websocket is not websocket:
+                return
+            await websocket.async_start_reconnect_loop()
+            if self._websocket is websocket and websocket.connected:
+                await self._async_start_websocket_stream(websocket)
 
     def get_image_url(
         self,
@@ -952,34 +979,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Connect to WebSocket
         try:
             await self._websocket.async_connect()
-            # Subscribe to session updates (with error handling)
-            # Use configured interval or default
-            interval_ms = self.config_entry.options.get(
-                CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
-            )
-            try:
-                await self._websocket.async_subscribe_sessions(interval_ms=interval_ms)
-            except RuntimeError as err:
-                _LOGGER.warning(
-                    "Failed to subscribe to WebSocket sessions for %s: %s",
-                    self.server_name,
-                    err,
-                )
-                self._websocket_enabled = False
-                return
-            self._websocket_enabled = True
-            # Reduce polling interval since we have real-time updates
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
-            _LOGGER.info("WebSocket connected to Emby server %s", self.server_name)
-            # Notify library coordinator to extend its polling interval (#289)
-            self._update_library_coordinator_websocket_status(True)
-            # Start receive loop in background and store task for cleanup
-            # PATCH: run as background task so HA startup does not wait on this endless loop
-            self._websocket_receive_task = self.config_entry.async_create_background_task(
-                self.hass,
-                self._async_websocket_receive_loop(),
-                name="embymedia_websocket_receive",
-            )
+            await self._async_start_websocket_stream(self._websocket)
         except aiohttp.ClientError as err:
             _LOGGER.warning(
                 "Failed to connect WebSocket to %s: %s",
@@ -987,6 +987,46 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 err,
             )
             self._websocket_enabled = False
+
+    async def _async_start_websocket_stream(self, websocket: EmbyWebSocket) -> None:
+        """Subscribe to sessions and start the reader on a connected socket.
+
+        A socket that cannot be subscribed is closed: nothing would read it.
+
+        Args:
+            websocket: The connected client to stream from.
+        """
+        # Use configured interval or default
+        interval_ms = self.config_entry.options.get(
+            CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
+        )
+        try:
+            await websocket.async_subscribe_sessions(interval_ms=interval_ms)
+        except (RuntimeError, aiohttp.ClientError, OSError) as err:
+            _LOGGER.warning(
+                "Failed to subscribe to WebSocket sessions for %s: %s",
+                self.server_name,
+                err,
+            )
+            self._websocket_enabled = False
+            await websocket.async_disconnect()
+            return
+        if self._websocket is not websocket:
+            # Shut down while subscribing.
+            return
+        self._websocket_enabled = True
+        # Reduce polling interval since we have real-time updates
+        self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
+        _LOGGER.info("WebSocket connected to Emby server %s", self.server_name)
+        # Notify library coordinator to extend its polling interval (#289)
+        self._update_library_coordinator_websocket_status(True)
+        # Start receive loop in background and store task for cleanup
+        # PATCH: run as background task so HA startup does not wait on this endless loop
+        self._websocket_receive_task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_websocket_receive_loop(),
+            name="embymedia_websocket_receive",
+        )
 
     async def _async_websocket_receive_loop(self) -> None:
         """Run the WebSocket receive loop."""
@@ -1012,6 +1052,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Issue #373: unload releases every remaining record and its index entry.
         self._playback_sessions.clear()
         self._device_index.clear()
+        # Detach first so an in-flight recovery cannot restart the stream (#523).
+        websocket, self._websocket = self._websocket, None
         # Cancel the receive loop task first
         if self._websocket_receive_task is not None:
             self._websocket_receive_task.cancel()
@@ -1019,9 +1061,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 await self._websocket_receive_task
             self._websocket_receive_task = None
 
-        if self._websocket is not None:
-            await self._websocket.async_stop_reconnect_loop()
-            self._websocket = None
+        if websocket is not None:
+            await websocket.async_stop_reconnect_loop()
             self._websocket_enabled = False
             _LOGGER.info("WebSocket disconnected from Emby server %s", self.server_name)
 

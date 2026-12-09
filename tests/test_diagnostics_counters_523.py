@@ -26,12 +26,21 @@ if TYPE_CHECKING:
 _SECRET_MARKERS = ("server-123", "user-secret-456", "test-key", "Living Room", "Alice")
 
 
+def _closer(sock: object) -> AsyncMock:
+    """A ``close`` that, like aiohttp's, leaves the socket closed."""
+
+    def mark_closed() -> None:
+        sock.closed = True  # type: ignore[attr-defined]
+
+    return AsyncMock(side_effect=mark_closed)
+
+
 class _OpenSocket:
     """A connected socket that yields no frame until the test closes it."""
 
     def __init__(self) -> None:
         self.closed = False
-        self.close = AsyncMock()
+        self.close = _closer(self)
         self.send_str = AsyncMock()
         self._stop = asyncio.Event()
 
@@ -49,7 +58,7 @@ class _FrameIterator:
     def __init__(self, frames: list[MagicMock]) -> None:
         self._frames = frames
         self.closed = False
-        self.close = AsyncMock()
+        self.close = _closer(self)
 
     def __aiter__(self) -> _FrameIterator:
         return self
@@ -351,7 +360,7 @@ class _RaisingSocket:
 
     def __init__(self) -> None:
         self.closed = False
-        self.close = AsyncMock()
+        self.close = _closer(self)
 
     def __aiter__(self) -> _RaisingSocket:
         return self
@@ -415,11 +424,13 @@ class TestConnectionUptimeSemantics:
     async def test_failed_reconnect_after_connection_clears_stale_uptime(self) -> None:
         metrics = MetricsCollector()
         session = MagicMock()
-        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), aiohttp.ClientError("down")])
+        old = _OpenSocket()
+        session.ws_connect = AsyncMock(side_effect=[old, aiohttp.ClientError("down")])
         ws = _socket(session, metrics)
 
         await ws.async_connect()
         assert metrics.get_websocket_stats().connected_since is not None
+        old.closed = True
 
         with pytest.raises(aiohttp.ClientError):
             await ws.async_connect()
@@ -432,10 +443,12 @@ class TestConnectionUptimeSemantics:
     async def test_timed_out_reconnect_after_connection_clears_stale_uptime(self) -> None:
         metrics = MetricsCollector()
         session = MagicMock()
-        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), TimeoutError()])
+        old = _OpenSocket()
+        session.ws_connect = AsyncMock(side_effect=[old, TimeoutError()])
         ws = _socket(session, metrics)
 
         await ws.async_connect()
+        old.closed = True
         with pytest.raises(aiohttp.ClientError):
             await ws.async_connect()
 
@@ -445,12 +458,14 @@ class TestConnectionUptimeSemantics:
     async def test_successful_reconnect_restarts_uptime(self) -> None:
         metrics = MetricsCollector()
         session = MagicMock()
-        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), _OpenSocket()])
+        old = _OpenSocket()
+        session.ws_connect = AsyncMock(side_effect=[old, _OpenSocket()])
         ws = _socket(session, metrics)
 
         await ws.async_connect()
         stats = metrics.get_websocket_stats()
         stats.connected_since = 1.0  # A connection from long ago.
+        old.closed = True
 
         await ws.async_connect()
 
@@ -468,8 +483,8 @@ class TestConnectionUptimeSemantics:
         await ws.async_connect()
         reader = asyncio.create_task(ws.async_run_receive_loop())
         await asyncio.sleep(0)
-        await ws.async_connect()  # Recovery replaces the socket.
         old.closed = True
+        await ws.async_connect()  # Reconnect before the old reader has exited.
         old._stop.set()
         await reader
 

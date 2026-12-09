@@ -88,6 +88,9 @@ class EmbyWebSocket:
         self._reconnecting = False
         self._stop_reconnect = False
         self._reconnect_lock = asyncio.Lock()
+        self._connect_lock = asyncio.Lock()
+        # Bumped by every disconnect so a handshake it overtook is discarded.
+        self._disconnect_count = 0
         self._json_decode_errors = 0
         self._metrics = metrics
 
@@ -120,6 +123,24 @@ class EmbyWebSocket:
     async def async_connect(self) -> None:
         """Establish WebSocket connection.
 
+        A live socket is never replaced: while connected this does nothing, so
+        its reader keeps owning it. A socket whose handshake is overtaken by
+        ``async_disconnect`` is closed instead of being installed (#523).
+
+        Raises:
+            aiohttp.ClientError: If connection fails.
+        """
+        disconnects = self._disconnect_count
+        async with self._connect_lock:
+            if not self.connected and disconnects == self._disconnect_count:
+                await self._async_open_socket(disconnects)
+
+    async def _async_open_socket(self, disconnects: int) -> None:
+        """Open and install a new socket; the caller holds the connect lock.
+
+        Args:
+            disconnects: Disconnect count when the connect was requested.
+
         Raises:
             aiohttp.ClientError: If connection fails.
         """
@@ -136,10 +157,15 @@ class EmbyWebSocket:
         try:
             # The shared session carries no handshake deadline of its own (#375).
             async with asyncio.timeout(WS_CONNECT_TIMEOUT):
-                self._ws = await self._session.ws_connect(
+                ws = await self._session.ws_connect(
                     url,
                     heartbeat=30,
                 )
+            if disconnects != self._disconnect_count:
+                await ws.close()
+                return
+            self._ws = ws
+            self._json_decode_errors = 0
             _LOGGER.info("WebSocket connected to Emby server")
             if self._metrics is not None:
                 self._metrics.record_websocket_connect()
@@ -167,10 +193,15 @@ class EmbyWebSocket:
 
     async def async_disconnect(self) -> None:
         """Close WebSocket connection."""
-        if self._ws is not None and not self._ws.closed:
-            await self._ws.close()
+        self._disconnect_count += 1
+        ws = self._ws
+        if ws is not None and not ws.closed:
+            await ws.close()
             _LOGGER.info("WebSocket disconnected")
 
+        if self._ws is not ws:
+            # A newer connection was installed while the old one was closing.
+            return
         self._ws = None
         self._record_disconnect()
 
@@ -305,7 +336,8 @@ class EmbyWebSocket:
     async def _async_receive_loop(self) -> None:
         """Receive and process WebSocket messages.
 
-        Loops until the connection is closed or an error occurs.
+        Loops until the connection is closed or an error occurs. Any exit other
+        than cancellation closes this socket.
         """
         ws = self._ws
         if ws is None:
@@ -323,11 +355,25 @@ class EmbyWebSocket:
                 self._record_reader_exit(ws)
             raise
         except BaseException:
-            self._record_reader_exit(ws)
+            await self._async_end_connection(ws)
             raise
         # A normal exit (server close, error frame, too many bad frames) ends
         # the connection: the caller reconnects or falls back to polling.
-        self._record_reader_exit(ws)
+        await self._async_end_connection(ws)
+
+    async def _async_end_connection(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Close a socket its reader is abandoning, then end its uptime.
+
+        Uptime is kept if the socket could not be closed (#523).
+        """
+        try:
+            if not ws.closed:
+                await ws.close()
+        except (aiohttp.ClientError, OSError) as err:
+            _LOGGER.warning("Failed to close WebSocket: %s", type(err).__name__)
+        finally:
+            if ws.closed:
+                self._record_reader_exit(ws)
 
     def _record_reader_exit(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """Record a disconnect unless a newer socket has replaced this one."""
