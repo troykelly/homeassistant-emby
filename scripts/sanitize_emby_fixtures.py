@@ -116,11 +116,36 @@ def _one(raw: dict[str, object], fields: tuple[str, ...], kind: str) -> dict[str
         elif field == "LocalAddress":
             _require_scalar(value, f"{kind}.LocalAddress", str)
             result[field] = SYNTHETIC_ADDRESS
-        elif field == "Type":
-            value = _require_scalar(value, f"{kind}.Type", str)
-            allowed = {"Movie", "CollectionFolder"}
-            if value not in allowed:
-                raise ValueError("Items[].Type has unexpected enum value")
+        elif field in {"Type", "MediaType", "CollectionType", "OperatingSystem"}:
+            value = _require_scalar(value, f"{kind}.{field}", str)
+            allowed_values = {
+                "Type": {"Movie", "CollectionFolder"},
+                "MediaType": {"Video", "Audio"},
+                "CollectionType": {
+                    "movies",
+                    "tvshows",
+                    "music",
+                    "musicvideos",
+                    "homevideos",
+                    "boxsets",
+                    "books",
+                    "photos",
+                    "livetv",
+                    "playlists",
+                },
+                "OperatingSystem": {
+                    "Linux",
+                    "Windows",
+                    "Mac OS X",
+                    "Unix",
+                    "FreeBSD",
+                    "Android",
+                },
+            }
+            if value not in allowed_values[field]:
+                if field == "Type":
+                    raise ValueError("Items[].Type has unexpected enum value")
+                raise ValueError(f"{kind}.{field} has unexpected value")
             result[field] = value
         elif field == "UserData":
             if not isinstance(value, dict):

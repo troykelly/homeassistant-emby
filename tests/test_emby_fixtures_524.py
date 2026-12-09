@@ -250,6 +250,27 @@ def test_sanitizer_rejects_unexpected_enum_value() -> None:
         sanitizer.sanitize_all({"items": raw})
 
 
+@pytest.mark.parametrize(
+    ("kind", "path", "field", "unsafe_value"),
+    [
+        ("items", ("Items", 0), "MediaType", "https://private.example/api?api_key=secret"),
+        ("user_views", ("Items", 0), "CollectionType", "https://private.example/api?token=secret"),
+        ("system_info", (), "OperatingSystem", "https://private.example/api?key=secret"),
+    ],
+)
+def test_sanitizer_rejects_secret_like_allowed_string_values(
+    kind: str, path: tuple[str | int, ...], field: str, unsafe_value: str
+) -> None:
+    sanitizer = _load_sanitizer()
+    raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
+    payload: object = raw[kind]
+    for part in path:
+        payload = payload[part]
+    payload[field] = unsafe_value
+    with pytest.raises(ValueError):
+        sanitizer.sanitize_all(raw)
+
+
 def test_sanitizer_rejects_non_scalar_in_copied_field() -> None:
     sanitizer = _load_sanitizer()
     with pytest.raises(ValueError, match="HasPendingRestart"):
