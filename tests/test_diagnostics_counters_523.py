@@ -344,3 +344,239 @@ class TestCoordinatorWiresWebSocketMetrics:
 
         await coordinator.async_shutdown_websocket()
         assert client.metrics.get_websocket_stats().connected_since is None
+
+
+class _RaisingSocket:
+    """A connected socket whose receive iterator fails with a client error."""
+
+    def __init__(self) -> None:
+        self.closed = False
+        self.close = AsyncMock()
+
+    def __aiter__(self) -> _RaisingSocket:
+        return self
+
+    async def __anext__(self) -> MagicMock:
+        raise aiohttp.ClientError("connection reset")
+
+
+class TestConnectionUptimeSemantics:
+    """``connected_since`` tracks the current live socket only (#523 review)."""
+
+    @pytest.mark.asyncio
+    async def test_cancelled_receive_loop_keeps_uptime_while_socket_open(self) -> None:
+        metrics = MetricsCollector()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(return_value=_OpenSocket())
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        task = asyncio.create_task(ws.async_run_receive_loop())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert ws.connected
+        assert metrics.get_websocket_stats().connected_since is not None
+
+    @pytest.mark.asyncio
+    async def test_cancelled_receive_loop_clears_uptime_when_socket_closed(self) -> None:
+        metrics = MetricsCollector()
+        sock = _OpenSocket()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(return_value=sock)
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        task = asyncio.create_task(ws.async_run_receive_loop())
+        await asyncio.sleep(0)
+        sock.closed = True
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert metrics.get_websocket_stats().connected_since is None
+
+    @pytest.mark.asyncio
+    async def test_receive_error_exit_clears_uptime(self) -> None:
+        metrics = MetricsCollector()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(return_value=_RaisingSocket())
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        with pytest.raises(aiohttp.ClientError):
+            await ws.async_run_receive_loop()
+
+        assert metrics.get_websocket_stats().connected_since is None
+
+    @pytest.mark.asyncio
+    async def test_failed_reconnect_after_connection_clears_stale_uptime(self) -> None:
+        metrics = MetricsCollector()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), aiohttp.ClientError("down")])
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        assert metrics.get_websocket_stats().connected_since is not None
+
+        with pytest.raises(aiohttp.ClientError):
+            await ws.async_connect()
+
+        assert not ws.connected
+        assert metrics.get_websocket_stats().connected_since is None
+        assert metrics.to_diagnostics()["websocket"]["uptime_hours"] == 0.0
+
+    @pytest.mark.asyncio
+    async def test_timed_out_reconnect_after_connection_clears_stale_uptime(self) -> None:
+        metrics = MetricsCollector()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), TimeoutError()])
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        with pytest.raises(aiohttp.ClientError):
+            await ws.async_connect()
+
+        assert metrics.get_websocket_stats().connected_since is None
+
+    @pytest.mark.asyncio
+    async def test_successful_reconnect_restarts_uptime(self) -> None:
+        metrics = MetricsCollector()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=[_OpenSocket(), _OpenSocket()])
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        stats = metrics.get_websocket_stats()
+        stats.connected_since = 1.0  # A connection from long ago.
+
+        await ws.async_connect()
+
+        assert stats.connected_since is not None
+        assert stats.connected_since > 1.0
+
+
+class TestMessageCounter:
+    """The message counter takes no unused argument (#523 review)."""
+
+    def test_record_websocket_message_takes_no_message_type(self) -> None:
+        metrics = MetricsCollector()
+
+        metrics.record_websocket_message()
+        metrics.record_websocket_message()
+
+        assert metrics.get_websocket_stats().messages_received == 2
+
+
+def _discovery_client() -> MagicMock:
+    client = MagicMock()
+    client.metrics = MetricsCollector()
+    client.async_get_next_up = AsyncMock(return_value=[])
+    client.async_get_resumable_items = AsyncMock(return_value=[])
+    client.async_get_latest_media = AsyncMock(return_value=[])
+    client.async_get_suggestions = AsyncMock(return_value=[])
+    client.async_get_all_user_counts = AsyncMock(
+        return_value={
+            "favorites_count": 0,
+            "played_count": 0,
+            "resumable_count": 0,
+            "playlist_count": 0,
+        }
+    )
+    return client
+
+
+class TestDiscoveryCounterSemantics:
+    """Discovery counts remote fetches only, aggregated over all users (#523 review)."""
+
+    @pytest.mark.asyncio
+    async def test_cache_hit_is_not_recorded_as_update(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+    ) -> None:
+        from custom_components.embymedia.coordinator_discovery import (
+            EmbyDiscoveryCoordinator,
+        )
+
+        client = _discovery_client()
+        discovery = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=client,
+            server_id="server-123",
+            config_entry=mock_config_entry,
+            user_id="user-secret-456",
+            user_name="Alice",
+        )
+
+        await discovery._async_update_data()
+        await discovery._async_update_data()  # Served from the discovery cache.
+
+        assert client.async_get_next_up.await_count == 1
+        assert discovery.get_cache_stats()["hits"] == 1
+        exported = client.metrics.to_diagnostics()["coordinators"]
+        assert isinstance(exported, dict)
+        assert exported["discovery"]["updates"] == 1
+        assert exported["discovery"]["failures"] == 0
+
+    @pytest.mark.asyncio
+    async def test_forced_refresh_is_recorded(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+    ) -> None:
+        from custom_components.embymedia.coordinator_discovery import (
+            EmbyDiscoveryCoordinator,
+        )
+
+        client = _discovery_client()
+        discovery = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=client,
+            server_id="server-123",
+            config_entry=mock_config_entry,
+            user_id="user-secret-456",
+        )
+
+        await discovery._async_update_data()
+        await discovery.async_force_refresh()
+
+        exported = client.metrics.to_diagnostics()["coordinators"]
+        assert isinstance(exported, dict)
+        assert exported["discovery"]["updates"] == 2
+
+    @pytest.mark.asyncio
+    async def test_per_user_coordinators_share_one_key(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+    ) -> None:
+        from custom_components.embymedia.coordinator_discovery import (
+            EmbyDiscoveryCoordinator,
+        )
+
+        client = _discovery_client()
+        users = (("user-secret-456", "Alice"), ("user-secret-789", "Bob"))
+        coordinators = [
+            EmbyDiscoveryCoordinator(
+                hass=hass,
+                client=client,
+                server_id="server-123",
+                config_entry=mock_config_entry,
+                user_id=user_id,
+                user_name=user_name,
+            )
+            for user_id, user_name in users
+        ]
+
+        for coordinator in coordinators:
+            await coordinator._async_update_data()
+
+        exported = client.metrics.to_diagnostics()["coordinators"]
+        assert isinstance(exported, dict)
+        assert set(exported) == {"discovery"}
+        assert exported["discovery"]["updates"] == 2
+        for marker in (*_SECRET_MARKERS, "user-secret-789", "Bob"):
+            assert marker not in str(exported)

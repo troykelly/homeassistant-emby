@@ -214,9 +214,9 @@ class TestMetricsCollector:
         from custom_components.embymedia.metrics import MetricsCollector
 
         collector = MetricsCollector()
-        collector.record_websocket_message("Sessions")
-        collector.record_websocket_message("Sessions")
-        collector.record_websocket_message("LibraryChanged")
+        collector.record_websocket_message()
+        collector.record_websocket_message()
+        collector.record_websocket_message()
 
         stats = collector.get_websocket_stats()
         assert stats.messages_received == 3
@@ -296,7 +296,7 @@ class TestMetricsCollector:
         collector = MetricsCollector()
         collector.record_api_call("/Sessions", 100.0)
         collector.record_api_call("/System/Info", 50.0)
-        collector.record_websocket_message("Sessions")
+        collector.record_websocket_message()
         collector.record_coordinator_update("session", 180.0)
 
         result = collector.to_diagnostics()

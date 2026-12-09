@@ -181,15 +181,25 @@ The integration exposes efficiency metrics in the diagnostics download:
     },
     "websocket": {
       "messages_received": 4521,
-      "uptime_hours": 168,
-      "reconnections": 3
+      "reconnection_count": 3,
+      "error_count": 3,
+      "uptime_hours": 168
     },
     "coordinators": {
-      "session": {"updates": 1543, "failures": 2, "avg_duration_ms": 180}
+      "session": {"updates": 1543, "failures": 2, "avg_duration_ms": 180},
+      "discovery": {"updates": 12, "failures": 0, "avg_duration_ms": 240}
     }
   }
 }
 ```
+
+What the counters mean:
+- `messages_received`: total WebSocket messages. Message types and content are not recorded.
+- `reconnection_count`: failed connect attempts that the reconnect loop retried.
+- `error_count`: failed connects, error frames and malformed JSON frames.
+- `uptime_hours`: hours since the current connection was established. It is 0 when no connection is live, including after a failed reconnect. It restarts on each successful connect.
+- `coordinators`: refreshes per coordinator kind (`session`, `server`, `library`, `discovery`). Keys are fixed names and never contain a server ID, user ID or user name.
+- `coordinators.discovery`: remote discovery fetches only. A refresh served from the discovery cache is not counted (see `cache_stats` for cache hits). With several users, every per-user discovery coordinator adds to this one entry, so it is the total for all users.
 
 Use this to:
 - Verify WebSocket is working (messages_received should increase)

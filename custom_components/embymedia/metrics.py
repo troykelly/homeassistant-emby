@@ -162,9 +162,13 @@ class WebSocketStats:
 
     Attributes:
         messages_received: Total number of messages received.
-        reconnection_count: Number of reconnection attempts.
-        error_count: Number of WebSocket errors.
-        connected_since: Timestamp when connection was established.
+        reconnection_count: Number of failed connect attempts that the
+            reconnect loop retried.
+        error_count: Number of WebSocket errors (failed connects, error
+            frames and malformed JSON frames).
+        connected_since: Timestamp when the current live connection was
+            established, or None when no connection is live. Cancelling the
+            reader alone does not clear it while the socket stays open.
     """
 
     messages_received: int = 0
@@ -177,7 +181,8 @@ class WebSocketStats:
         """Calculate connection uptime in hours.
 
         Returns:
-            Uptime in hours or 0 if not connected.
+            Hours since the current live connection was established, or 0
+            when no connection is live (including after a failed reconnect).
         """
         if self.connected_since is None:
             return 0.0
@@ -238,7 +243,7 @@ class MetricsCollector:
     Example:
         collector = MetricsCollector()
         collector.record_api_call("/Sessions", 150.0)
-        collector.record_websocket_message("Sessions")
+        collector.record_websocket_message()
         diagnostics = collector.to_diagnostics()
     """
 
@@ -283,20 +288,29 @@ class MetricsCollector:
         """
         return self._api_metrics.get(normalize_route(endpoint))
 
-    def record_websocket_message(self, message_type: str) -> None:
-        """Record a received WebSocket message.
+    def record_websocket_message(self) -> None:
+        """Count one received WebSocket message.
 
-        Args:
-            message_type: The type of message received.
+        Only the total is kept. The message type and content are not
+        recorded, so the export cannot grow with server-sent names or carry
+        message data.
         """
         self._websocket_stats.messages_received += 1
 
     def record_websocket_connect(self) -> None:
-        """Record WebSocket connection established."""
+        """Record that a WebSocket connection was established.
+
+        Restarts uptime: ``uptime_hours`` measures the current connection only.
+        """
         self._websocket_stats.connected_since = datetime.now().timestamp()
 
     def record_websocket_disconnect(self) -> None:
-        """Record WebSocket disconnection."""
+        """Record that no WebSocket connection is live.
+
+        Called on an explicit disconnect, when the receive loop ends because
+        the connection ended, and when a connect attempt fails. Uptime then
+        reads 0 until the next successful connect. Idempotent.
+        """
         self._websocket_stats.connected_since = None
 
     def record_websocket_reconnect(self) -> None:

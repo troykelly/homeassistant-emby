@@ -260,7 +260,6 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         finally:
             self._bypass_cache = False
 
-    @record_update("discovery")
     async def _async_update_data(self) -> EmbyDiscoveryData:
         """Fetch discovery data from Emby server.
 
@@ -292,7 +291,24 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             "Discovery cache miss for user %s - fetching from API",
             self._user_id,
         )
+        return await self._async_fetch_data()
 
+    @record_update("discovery")
+    async def _async_fetch_data(self) -> EmbyDiscoveryData:
+        """Fetch discovery data from the Emby API and cache a complete result.
+
+        Diagnostics count this remote fetch, not a cache hit (#523). Every
+        per-user discovery coordinator records under the one fixed
+        ``discovery`` key, so the export is the total over all users and
+        carries no user ID or name.
+
+        Returns:
+            Freshly fetched discovery data.
+
+        Raises:
+            UpdateFailed: If fetching data fails.
+        """
+        cache_key = f"discovery_{self._user_id}"
         try:
             # Fetch all discovery sections in parallel. A server error (HTTP 5xx)
             # on one section (seen on Emby 4.9.x for Suggestions and some item

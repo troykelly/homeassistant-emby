@@ -151,12 +151,14 @@ class EmbyWebSocket:
         except TimeoutError:
             self._ws = None
             self._record_error()
+            self._record_disconnect()
             _LOGGER.error("Timed out connecting to Emby WebSocket")
             raise WebSocketConnectError("TimeoutError") from None
 
         except aiohttp.ClientError as err:
             self._ws = None
             self._record_error()
+            self._record_disconnect()
             _LOGGER.error("Failed to connect to Emby WebSocket")
             # Never re-raise aiohttp's error: its text includes the keyed URL.
             status = getattr(err, "status", None)
@@ -170,8 +172,7 @@ class EmbyWebSocket:
             _LOGGER.info("WebSocket disconnected")
 
         self._ws = None
-        if self._metrics is not None:
-            self._metrics.record_websocket_disconnect()
+        self._record_disconnect()
 
         if self._connection_callback:
             self._connection_callback(False)
@@ -262,7 +263,7 @@ class EmbyWebSocket:
                 # Reset error counter on successful parse
                 self._json_decode_errors = 0
                 if self._metrics is not None:
-                    self._metrics.record_websocket_message(message_type)
+                    self._metrics.record_websocket_message()
 
                 if self._message_callback:
                     self._message_callback(message_type, message_data)
@@ -296,22 +297,37 @@ class EmbyWebSocket:
         if self._metrics is not None:
             self._metrics.record_websocket_error()
 
+    def _record_disconnect(self) -> None:
+        """Stop reporting uptime: no socket is live any more (#523)."""
+        if self._metrics is not None:
+            self._metrics.record_websocket_disconnect()
+
     async def _async_receive_loop(self) -> None:
         """Receive and process WebSocket messages.
 
         Loops until the connection is closed or an error occurs.
         """
-        if self._ws is None:
+        ws = self._ws
+        if ws is None:
             return
 
         try:
-            async for msg in self._ws:
+            async for msg in ws:
                 if not self._process_message(msg):
                     break
-        finally:
-            # The connection has ended: stop reporting uptime (#523).
-            if self._metrics is not None:
-                self._metrics.record_websocket_disconnect()
+        except asyncio.CancelledError:
+            # Cancelling the reader does not close the socket. Uptime ends only
+            # when the socket itself has closed (#523); a later explicit
+            # disconnect clears it otherwise.
+            if ws.closed:
+                self._record_disconnect()
+            raise
+        except BaseException:
+            self._record_disconnect()
+            raise
+        # A normal exit (server close, error frame, too many bad frames) ends
+        # the connection: the caller reconnects or falls back to polling.
+        self._record_disconnect()
 
     async def async_run_receive_loop(self) -> None:
         """Public wrapper for the receive loop.
