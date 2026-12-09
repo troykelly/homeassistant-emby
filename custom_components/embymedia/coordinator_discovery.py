@@ -30,6 +30,7 @@ from .const import (
 )
 from .exceptions import EmbyConnectionError, EmbyError, EmbyServerError
 from .families import DiscoveryFamily
+from .image_proxy import async_sign_image_path
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -169,6 +170,35 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
     def user_name(self) -> str:
         """Return the user name for display purposes."""
         return self._user_name
+
+    def get_image_url(
+        self,
+        item_id: str,
+        image_type: str = "Primary",
+        max_width: int | None = None,
+        max_height: int | None = None,
+        tag: str | None = None,
+    ) -> str:
+        """Return a HA-signed proxy path for an item image (no server key) (#526).
+
+        Args:
+            item_id: The item ID.
+            image_type: Image type (Primary, Backdrop, Thumb, etc.).
+            max_width: Optional maximum width.
+            max_height: Optional maximum height.
+            tag: Optional image tag for cache busting.
+
+        Returns:
+            Signed relative path to the HA image proxy.
+        """
+        params: dict[str, str] = {}
+        if tag is not None:
+            params["tag"] = tag
+        if max_width is not None:
+            params["maxWidth"] = str(max_width)
+        if max_height is not None:
+            params["maxHeight"] = str(max_height)
+        return async_sign_image_path(self.hass, self.server_id, item_id, image_type, params)
 
     def get_cache_stats(self) -> dict[str, int]:
         """Get cache statistics for diagnostics.
