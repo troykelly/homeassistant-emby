@@ -467,3 +467,35 @@ class TestCoordinatorRecovery:
         await asyncio.gather(recovery, shutdown)
 
         assert session.ws_connect.await_count == 1
+
+    @pytest.mark.parametrize("stage", ["handshake", "subscribe"])
+    async def test_shutdown_during_initial_setup_leaves_nothing_open(
+        self, hass: HomeAssistant, mock_config_entry: MockConfigEntry, stage: str
+    ) -> None:
+        coordinator, metrics = _coordinator(hass, mock_config_entry)
+        late = _Socket()
+        gate = asyncio.Event()
+
+        async def blocked_send(message: str) -> None:
+            await gate.wait()
+
+        async def connect(*args: object, **kwargs: object) -> _Socket:
+            if stage == "handshake":
+                await gate.wait()
+            return late
+
+        if stage == "subscribe":
+            late.send_str.side_effect = blocked_send
+        session = MagicMock()
+        session.ws_connect = connect
+
+        setup = asyncio.create_task(coordinator.async_setup_websocket(session))
+        await _spin()
+        await coordinator.async_shutdown_websocket()
+        gate.set()
+        await setup
+
+        assert late.closed
+        assert coordinator._websocket is None
+        assert coordinator._websocket_receive_task is None
+        assert metrics.get_websocket_stats().connected_since is None

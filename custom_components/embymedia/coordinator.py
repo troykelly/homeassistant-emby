@@ -962,7 +962,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Args:
             session: aiohttp ClientSession for WebSocket connection.
         """
-        self._websocket = EmbyWebSocket(
+        websocket = EmbyWebSocket(
             host=self.client.host,
             port=self.client.port,
             api_key=self.client.api_key,
@@ -971,15 +971,20 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             session=session,
             metrics=self.client.metrics,
         )
+        self._websocket = websocket
 
         # Set up callbacks
-        self._websocket.set_message_callback(self._handle_websocket_message)
-        self._websocket.set_connection_callback(self._handle_websocket_connection)
+        websocket.set_message_callback(self._handle_websocket_message)
+        websocket.set_connection_callback(self._handle_websocket_connection)
 
         # Connect to WebSocket
         try:
-            await self._websocket.async_connect()
-            await self._async_start_websocket_stream(self._websocket)
+            await websocket.async_connect()
+            # Shutdown may have detached the client during the handshake; its
+            # disconnect already made async_connect close the late socket (#523).
+            if self._websocket is not websocket:
+                return
+            await self._async_start_websocket_stream(websocket)
         except aiohttp.ClientError as err:
             _LOGGER.warning(
                 "Failed to connect WebSocket to %s: %s",
