@@ -13,8 +13,10 @@ import pytest
 from custom_components.embymedia.binary_sensor import EmbyLiveTvEnabledBinarySensor
 from custom_components.embymedia.const import DOMAIN
 
+from .conftest import device_info_fields
+
 if TYPE_CHECKING:
-    from homeassistant.helpers.device_registry import DeviceInfo
+    pass
 
 
 @pytest.fixture
@@ -52,7 +54,7 @@ class TestEmbyLiveTvEnabledBinarySensor:
         """Test device info is correct."""
         sensor = EmbyLiveTvEnabledBinarySensor(mock_server_coordinator)
 
-        device_info: DeviceInfo = sensor.device_info
+        device_info = device_info_fields(sensor.device_info)
         assert device_info["identifiers"] == {(DOMAIN, "test-server-123")}
         assert device_info["name"] == "Test Emby Server"
         assert device_info["manufacturer"] == "Emby"

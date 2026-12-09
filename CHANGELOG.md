@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Client devices link to their server by device registry ID on Home Assistant versions that support it (2026.8 and later), which replaces the deprecated `via_device` link. A client that two Emby servers report gets one device per server, each linked to its own server. Identifiers and entity unique IDs do not change (#352).
+
+### Known issues
+- Before Home Assistant 2026.8, a client that two Emby servers report stays one shared device, linked to the server that was set up last (#352). See docs/KNOWN_ISSUES.md.
+
 ## [0.9.15] - 2026-12-08
 
 ### Supported versions
