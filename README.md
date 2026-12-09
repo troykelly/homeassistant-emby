@@ -8,8 +8,13 @@
   <strong>Your media server. Your smart home. Seamlessly connected.</strong>
 </p>
 
+<!-- ha-marketplace:exclude-start -->
 <p align="center">
-  <a href="docs/INSTALLATION.md#home-assistant-marketplace"><img src="https://img.shields.io/badge/Home%20Assistant-Marketplace-41BDF5.svg" alt="Marketplace installation"></a>
+  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=troykelly&amp;repository=homeassistant-emby&amp;category=integration"><img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Add Emby Media to Home Assistant"></a>
+</p>
+<!-- ha-marketplace:exclude-end -->
+
+<p align="center">
   <a href="https://github.com/troykelly/homeassistant-emby/releases"><img src="https://img.shields.io/github/v/release/troykelly/homeassistant-emby" alt="GitHub Release"></a>
   <a href="https://github.com/troykelly/homeassistant-emby/actions"><img src="https://img.shields.io/github/actions/workflow/status/troykelly/homeassistant-emby/test.yml?label=tests" alt="Tests"></a>
   <a href="https://codecov.io/gh/troykelly/homeassistant-emby"><img src="https://img.shields.io/codecov/c/github/troykelly/homeassistant-emby" alt="Coverage"></a>
