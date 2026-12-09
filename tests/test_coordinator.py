@@ -1760,6 +1760,129 @@ class TestCoordinatorPlaybackEvents:
         assert len(resumed_events) >= 1
 
 
+class TestCoordinatorTranscodingTelemetry:
+    """Telemetry includes sessions filtered from media-player entities."""
+
+    @pytest.mark.asyncio
+    async def test_transcoding_sessions_include_filtered_sessions(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Keep telemetry from sessions without remote control."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        mock_emby_client.async_get_sessions = AsyncMock(
+            return_value=[
+                {
+                    "Id": "session-filtered",
+                    "Client": "Emby Theater",
+                    "DeviceId": "device-filtered",
+                    "DeviceName": "Filtered Device",
+                    "SupportsRemoteControl": False,
+                    "TranscodingInfo": {
+                        "IsVideoDirect": False,
+                        "VideoCodec": "h264",
+                        "VideoDecoderIsHardware": True,
+                        "VideoEncoderIsHardware": True,
+                    },
+                }
+            ]
+        )
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+
+        await coordinator.async_refresh()
+        entities = coordinator.data
+
+        assert entities == {}
+        assert coordinator.transcoding_sessions is not None
+        assert (
+            coordinator.transcoding_sessions["device-filtered"].transcoding_class == "full_hardware"
+        )
+
+        # A telemetry-only change for an ignored session still publishes so
+        # server-level sensors receive coordinator listener callbacks.
+        listener = MagicMock()
+        coordinator.async_add_listener(listener)
+        mock_emby_client.async_get_sessions.return_value = [
+            {
+                "Id": "session-filtered",
+                "Client": "Emby Theater",
+                "DeviceId": "device-filtered",
+                "DeviceName": "Filtered Device",
+                "SupportsRemoteControl": False,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": True,
+                },
+            }
+        ]
+        await coordinator.async_refresh()
+        assert listener.call_count == 1
+
+        coordinator.last_update_success = False
+        assert coordinator.transcoding_sessions is None
+
+    @pytest.mark.asyncio
+    async def test_websocket_telemetry_only_change_notifies_global_only(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Publish transcode class changes without notifying device listeners."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+        frame = {
+            "Id": "session-1",
+            "Client": "Emby Theater",
+            "DeviceId": "device-1",
+            "DeviceName": "Living Room",
+            "SupportsRemoteControl": True,
+            "TranscodingInfo": {
+                "IsVideoDirect": False,
+                "VideoCodec": "h264",
+                "VideoDecoderIsHardware": True,
+                "VideoEncoderIsHardware": True,
+            },
+        }
+        coordinator._process_sessions_data([frame])
+        global_listener = MagicMock()
+        device_listener = MagicMock()
+        coordinator.async_add_listener(global_listener)
+        coordinator.async_add_listener(device_listener, context=frozenset({"device-1"}))
+
+        changed = {
+            **frame,
+            "TranscodingInfo": {**frame["TranscodingInfo"], "VideoEncoderIsHardware": False},
+        }
+        coordinator._process_sessions_data([changed])
+
+        global_listener.assert_called_once()
+        device_listener.assert_not_called()
+        assert coordinator.data["device-1"].transcoding_class == "full_hardware"
+
+        # An identical poll after the telemetry update is not publishable.
+        assert not coordinator._has_publishable_change(coordinator.data, coordinator.data)
+        assert coordinator.transcoding_sessions["device-1"].transcoding_class == "mixed"
+
+
 class TestCoordinatorIgnoreWebPlayers:
     """Test coordinator ignore web players feature."""
 
