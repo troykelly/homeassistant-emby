@@ -30,6 +30,7 @@ from .const import (
 )
 from .exceptions import EmbyConnectionError, EmbyError
 from .families import ServerFamily
+from .metrics import record_update
 
 if TYPE_CHECKING:
     from .api import EmbyClient
@@ -230,6 +231,7 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
             return pending
         return await self.client.async_get_server_info()
 
+    @record_update("server")
     async def _async_update_data(self) -> EmbyServerData:
         """Fetch server data from Emby server.
 
@@ -554,6 +556,7 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                 self._default_scan_interval,
             )
 
+    @record_update("library")
     async def _async_update_data(self) -> EmbyLibraryData:
         """Fetch library data from Emby server.
 

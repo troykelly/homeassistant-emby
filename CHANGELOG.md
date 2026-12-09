@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Diagnostics now record WebSocket connect, message, error, reconnect and disconnect events, and session, server, library and discovery coordinator refreshes. Before this fix, these counters always showed zero (#523). Coordinator keys are fixed kind names. No server ID, user ID or message content is recorded.
+
 ## [0.9.15] - 2026-12-08
 
 ### Supported versions

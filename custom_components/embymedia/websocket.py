@@ -6,10 +6,13 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import aiohttp
+
+if TYPE_CHECKING:
+    from .metrics import MetricsCollector
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -55,6 +58,7 @@ class EmbyWebSocket:
         session: aiohttp.ClientSession,
         reconnect_interval: float = DEFAULT_RECONNECT_INTERVAL,
         max_reconnect_interval: float = DEFAULT_MAX_RECONNECT_INTERVAL,
+        metrics: MetricsCollector | None = None,
     ) -> None:
         """Initialize WebSocket client.
 
@@ -67,6 +71,8 @@ class EmbyWebSocket:
             session: aiohttp ClientSession for connections.
             reconnect_interval: Initial reconnection interval in seconds.
             max_reconnect_interval: Maximum reconnection interval in seconds.
+            metrics: Optional collector for diagnostics counters (#523). Only
+                counts and timestamps are recorded, never message content.
         """
         self.host = host
         self.port = port
@@ -83,6 +89,7 @@ class EmbyWebSocket:
         self._stop_reconnect = False
         self._reconnect_lock = asyncio.Lock()
         self._json_decode_errors = 0
+        self._metrics = metrics
 
     @property
     def connected(self) -> bool:
@@ -134,6 +141,8 @@ class EmbyWebSocket:
                     heartbeat=30,
                 )
             _LOGGER.info("WebSocket connected to Emby server")
+            if self._metrics is not None:
+                self._metrics.record_websocket_connect()
 
             if self._connection_callback:
                 self._connection_callback(True)
@@ -141,11 +150,13 @@ class EmbyWebSocket:
         # ServerTimeoutError subclasses TimeoutError: intended, and still redacted.
         except TimeoutError:
             self._ws = None
+            self._record_error()
             _LOGGER.error("Timed out connecting to Emby WebSocket")
             raise WebSocketConnectError("TimeoutError") from None
 
         except aiohttp.ClientError as err:
             self._ws = None
+            self._record_error()
             _LOGGER.error("Failed to connect to Emby WebSocket")
             # Never re-raise aiohttp's error: its text includes the keyed URL.
             status = getattr(err, "status", None)
@@ -159,6 +170,8 @@ class EmbyWebSocket:
             _LOGGER.info("WebSocket disconnected")
 
         self._ws = None
+        if self._metrics is not None:
+            self._metrics.record_websocket_disconnect()
 
         if self._connection_callback:
             self._connection_callback(False)
@@ -248,12 +261,15 @@ class EmbyWebSocket:
                 _LOGGER.debug("Received WebSocket message: %s", message_type)
                 # Reset error counter on successful parse
                 self._json_decode_errors = 0
+                if self._metrics is not None:
+                    self._metrics.record_websocket_message(message_type)
 
                 if self._message_callback:
                     self._message_callback(message_type, message_data)
 
             except json.JSONDecodeError:
                 self._json_decode_errors += 1
+                self._record_error()
                 _LOGGER.warning(
                     "Received malformed JSON from WebSocket (%d/%d): %s",
                     self._json_decode_errors,
@@ -270,9 +286,15 @@ class EmbyWebSocket:
 
         elif msg.type == aiohttp.WSMsgType.ERROR:
             _LOGGER.error("WebSocket error received")
+            self._record_error()
             return False
 
         return True
+
+    def _record_error(self) -> None:
+        """Count one WebSocket error for diagnostics (#523)."""
+        if self._metrics is not None:
+            self._metrics.record_websocket_error()
 
     async def _async_receive_loop(self) -> None:
         """Receive and process WebSocket messages.
@@ -282,9 +304,14 @@ class EmbyWebSocket:
         if self._ws is None:
             return
 
-        async for msg in self._ws:
-            if not self._process_message(msg):
-                break
+        try:
+            async for msg in self._ws:
+                if not self._process_message(msg):
+                    break
+        finally:
+            # The connection has ended: stop reporting uptime (#523).
+            if self._metrics is not None:
+                self._metrics.record_websocket_disconnect()
 
     async def async_run_receive_loop(self) -> None:
         """Public wrapper for the receive loop.
@@ -319,6 +346,8 @@ class EmbyWebSocket:
 
                 except aiohttp.ClientError:
                     self._reconnecting = True
+                    if self._metrics is not None:
+                        self._metrics.record_websocket_reconnect()
                     _LOGGER.warning(
                         "WebSocket connection failed, retrying in %.1f seconds",
                         interval,

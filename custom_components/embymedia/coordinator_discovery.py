@@ -30,6 +30,7 @@ from .const import (
 )
 from .exceptions import EmbyConnectionError, EmbyError, EmbyServerError
 from .families import DiscoveryFamily
+from .metrics import record_update
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -259,6 +260,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         finally:
             self._bypass_cache = False
 
+    @record_update("discovery")
     async def _async_update_data(self) -> EmbyDiscoveryData:
         """Fetch discovery data from Emby server.
 

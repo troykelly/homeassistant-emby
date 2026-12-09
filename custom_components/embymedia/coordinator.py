@@ -41,6 +41,7 @@ from .const import (
 )
 from .exceptions import EmbyConnectionError, EmbyError
 from .image_proxy import async_sign_image_path
+from .metrics import record_update
 from .models import EmbySession, parse_session
 from .stream_proxy import async_sign_stream_path
 from .websocket import EmbyWebSocket
@@ -756,6 +757,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self.server_name,
         )
 
+    @record_update("session")
     async def _async_update_data(self) -> dict[str, EmbySession]:
         """Fetch session data from Emby server with graceful degradation.
 
@@ -940,6 +942,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             ssl=self.client.ssl,
             device_id=f"ha-emby-{self.server_id}",
             session=session,
+            metrics=self.client.metrics,
         )
 
         # Set up callbacks

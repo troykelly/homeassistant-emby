@@ -6,12 +6,12 @@ and coordinator updates to help diagnose performance issues.
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    pass
+from functools import wraps
+from typing import Protocol
 
 # Fixed Emby route words (collection names, actions and sub-resources) that the
 # client emits in static path positions. These are the only segments exported
@@ -379,10 +379,58 @@ class MetricsCollector:
         }
 
 
+class _HasClient(Protocol):
+    """A coordinator whose client may carry a MetricsCollector."""
+
+    @property
+    def client(self) -> object:
+        """Return the Emby API client."""
+
+
+def record_update[S: _HasClient, T](
+    kind: str,
+) -> Callable[
+    [Callable[[S], Coroutine[object, object, T]]], Callable[[S], Coroutine[object, object, T]]
+]:
+    """Record each coordinator refresh in the client metrics (#523).
+
+    Args:
+        kind: Fixed coordinator kind used as the diagnostics key. It must not
+            carry a server ID, user ID or user name.
+
+    Returns:
+        A decorator for a coordinator's ``_async_update_data``.
+    """
+
+    def decorator(
+        func: Callable[[S], Coroutine[object, object, T]],
+    ) -> Callable[[S], Coroutine[object, object, T]]:
+        @wraps(func)
+        async def wrapper(self: S) -> T:
+            metrics = getattr(self.client, "metrics", None)
+            if not isinstance(metrics, MetricsCollector):
+                return await func(self)
+            start = time.monotonic()
+            try:
+                result = await func(self)
+            except Exception:
+                duration_ms = (time.monotonic() - start) * 1000
+                metrics.record_coordinator_update(kind, duration_ms, success=False)
+                raise
+            duration_ms = (time.monotonic() - start) * 1000
+            metrics.record_coordinator_update(kind, duration_ms)
+            return result
+
+        return wrapper
+
+    return decorator
+
+
 __all__ = [
     "ApiMetrics",
     "CoordinatorStats",
     "MetricsCollector",
     "WebSocketStats",
     "normalize_route",
+    "record_update",
 ]
