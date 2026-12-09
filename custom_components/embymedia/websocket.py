@@ -320,14 +320,19 @@ class EmbyWebSocket:
             # when the socket itself has closed (#523); a later explicit
             # disconnect clears it otherwise.
             if ws.closed:
-                self._record_disconnect()
+                self._record_reader_exit(ws)
             raise
         except BaseException:
-            self._record_disconnect()
+            self._record_reader_exit(ws)
             raise
         # A normal exit (server close, error frame, too many bad frames) ends
         # the connection: the caller reconnects or falls back to polling.
-        self._record_disconnect()
+        self._record_reader_exit(ws)
+
+    def _record_reader_exit(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Record a disconnect unless a newer socket has replaced this one."""
+        if self._ws is None or self._ws is ws:
+            self._record_disconnect()
 
     async def async_run_receive_loop(self) -> None:
         """Public wrapper for the receive loop.

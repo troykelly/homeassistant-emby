@@ -457,6 +457,25 @@ class TestConnectionUptimeSemantics:
         assert stats.connected_since is not None
         assert stats.connected_since > 1.0
 
+    @pytest.mark.asyncio
+    async def test_superseded_reader_exit_keeps_new_connection_uptime(self) -> None:
+        metrics = MetricsCollector()
+        old, new = _OpenSocket(), _OpenSocket()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(side_effect=[old, new])
+        ws = _socket(session, metrics)
+
+        await ws.async_connect()
+        reader = asyncio.create_task(ws.async_run_receive_loop())
+        await asyncio.sleep(0)
+        await ws.async_connect()  # Recovery replaces the socket.
+        old.closed = True
+        old._stop.set()
+        await reader
+
+        assert ws.connected
+        assert metrics.get_websocket_stats().connected_since is not None
+
 
 class TestMessageCounter:
     """The message counter takes no unused argument (#523 review)."""
