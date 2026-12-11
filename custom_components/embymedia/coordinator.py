@@ -197,7 +197,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         ] = {}
         self._published_sessions: dict[str, EmbySession] | None = None
         # Distinguish progress deltas received during a REST snapshot request.
-        self._progress_revision: int = 0
+        self._progress_revision: dict[str, int] = {}
         self._notify_recovery: bool = False
         self._pending_changed_devices: set[str] = set()
         # Timer for a debounced progress reconciliation that a window dropped.
@@ -467,7 +467,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         client_name = session.client_name.lower()
         return client_name in WEB_PLAYER_CLIENTS_LOWER
 
-    def _apply_complete_progress_delta(self, data: Mapping[str, Any]) -> None:
+    def _apply_complete_progress_delta(self, data: Mapping[str, Any]) -> bool:
         """Apply a complete progress frame to the currently published session (#492).
 
         Progress notifications often omit session metadata. Never guess which
@@ -478,7 +478,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         required = ("DeviceId", "UserId", "PlaySessionId", "ItemId", "PositionTicks")
         if any(not isinstance(data.get(key), str) or not data.get(key) for key in required[:-1]):
-            return
+            return False
         device_id = str(data["DeviceId"])
         position_ticks = data.get("PositionTicks")
         if (
@@ -486,11 +486,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             or isinstance(position_ticks, bool)
             or position_ticks < 0
         ):
-            return
+            return False
         if not self.last_update_success:
-            return
+            return False
         if not self._push_is_healthy() or self.data is None:
-            return
+            return False
         session = self.data.get(device_id)
         if (
             session is None
@@ -499,7 +499,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             or session.now_playing.item_id != data["ItemId"]
             or session.play_state is None
         ):
-            return
+            return False
         # Bind the PlaySessionId to the existing item/device bookkeeping record.
         # The Sessions snapshot has no play-session ID, so the first progress frame
         # may establish it; subsequent frames must match that exact record.
@@ -510,7 +510,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 known_play.get("device_id") != device_id
                 or known_play.get("item_id") != data["ItemId"]
             ):
-                return
+                return False
         else:
             device_records = [
                 (key, self._playback_sessions.get(key, {}))
@@ -527,7 +527,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             # a record already associated with a different play session.
             fallback_key = f"{data['UserId']}:{device_id}"
             if len(matching) != 1 or matching[0][0] != fallback_key:
-                return
+                return False
         # Apply only the position delta; item metadata remains authoritative.
         updated = replace(
             session,
@@ -536,20 +536,53 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 position_seconds=position_ticks / EMBY_TICKS_PER_SECOND,
             ),
         )
+        # Even an equal-position accepted frame establishes a newer progress
+        # observation and must protect this device from an in-flight REST result.
+        self._progress_revision[device_id] = self._progress_revision.get(device_id, 0) + 1
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            self._reconcile_dirty = True
         if updated == session:
-            return
+            return True
         # A concurrent REST reconciliation must not later replace this newer
         # local position with its older response. Its follow-up refresh captures
         # the post-delta server state.
-        if self._reconcile_task is not None and not self._reconcile_task.done():
-            self._reconcile_dirty = True
         sessions = dict(self.data)
         sessions[device_id] = updated
-        self._progress_revision += 1
         self._pending_changed_devices = {device_id}
         self._published_sessions = sessions.copy()
         self.async_set_updated_data(sessions)
         self._pending_changed_devices.clear()
+        return True
+
+    def _progress_play_id_conflicts(self, data: Mapping[str, Any]) -> bool:
+        """Return whether an explicit play ID conflicts with known bookkeeping."""
+        user_id = data.get("UserId")
+        play_id = data.get("PlaySessionId")
+        device_id = data.get("DeviceId")
+        if not all(isinstance(value, str) and value for value in (user_id, play_id)):
+            return False
+        known = self._playback_sessions.get(f"{user_id}:{play_id}")
+        if known is not None:
+            if isinstance(device_id, str) and device_id and known.get("device_id") != device_id:
+                return True
+            item_id = data.get("ItemId")
+            return isinstance(item_id, str) and bool(item_id) and known.get("item_id") != item_id
+        if isinstance(device_id, str) and device_id:
+            fallback_key = f"{user_id}:{device_id}"
+            fallback = self._playback_sessions.get(fallback_key)
+            item_id = data.get("ItemId")
+            for known_key in self._device_index.get(device_id, set()):
+                record = self._playback_sessions.get(known_key, {})
+                if record.get("user_id") != user_id or known_key == fallback_key:
+                    continue
+                # A non-fallback indexed record is already bound to a real play ID;
+                # do not allow a different explicit ID to migrate/take over it.
+                return True
+            if fallback is not None:
+                known_item_id = fallback.get("item_id")
+                if isinstance(known_item_id, str) and known_item_id:
+                    return not isinstance(item_id, str) or not item_id or known_item_id != item_id
+        return False
 
     def _track_playback_progress(self, data: Mapping[str, Any]) -> None:
         """Track playback progress for watch time statistics (per user).
@@ -851,7 +884,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Raises:
             UpdateFailed: If fetching data fails and no cached data available.
         """
-        progress_revision = getattr(self, "_progress_revision", 0)
+        progress_revision = getattr(self, "_progress_revision", {}).copy()
         try:
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
             # Success - reset failure counter
@@ -910,8 +943,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Preserve any progress delta received while this REST request was in
         # flight. This applies to polling, explicit refreshes and reconciliation.
-        if getattr(self, "_progress_revision", 0) != progress_revision and self.data is not None:
-            for device_id, current in self.data.items():
+        if self.data is not None:
+            changed_devices = {
+                device_id
+                for device_id, revision in getattr(self, "_progress_revision", {}).items()
+                if revision > progress_revision.get(device_id, 0)
+            }
+            for device_id in changed_devices:
+                current = self.data.get(device_id)
+                if current is None:
+                    continue
                 candidate = sessions.get(device_id)
                 if (
                     candidate is not None
@@ -1164,8 +1205,10 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             # Apply exposed progress only when the complete frame identifies the
             # exact current session and item; partial frames remain bookkeeping-only.
             self._apply_complete_progress_delta(data)
-            # Track playback progress for watch time statistics (Phase 18)
-            self._track_playback_progress(data)
+            # Bookkeeping remains independent of publication eligibility, except
+            # explicit foreign/conflicting play IDs must never migrate a record.
+            if not self._progress_play_id_conflicts(data):
+                self._track_playback_progress(data)
             # Issue #365: a healthy push already carries session state, so only
             # reconcile over REST when the pushed snapshot is absent or stale.
             # Stale progress still goes through the 2 s debounce so a slow pusher
