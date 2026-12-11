@@ -193,6 +193,8 @@ def _sanitize_one_kind(kind: str, payload: object) -> object:
     if not isinstance(payload, dict):
         raise ValueError(f"{kind} must be an object")
     if kind == "system_info":
+        if payload.get("Version") != SOURCE_VERSION:
+            raise ValueError("system_info.Version does not match expected source version")
         system_fields = (
             "Id",
             "ServerName",

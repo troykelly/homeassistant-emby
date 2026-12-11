@@ -241,6 +241,17 @@ def test_sanitizer_drops_unlisted_fields_and_replaces_ids_and_names() -> None:
     assert _SYNTHETIC_NUMERIC_ID.match(result["items"]["Items"][0]["Id"])
 
 
+@pytest.mark.parametrize(
+    "version", ["9.9.9.9", "https://private.example/?key=secret", "private-host"]
+)
+def test_sanitizer_rejects_wrong_or_secret_like_version(version: str) -> None:
+    sanitizer = _load_sanitizer()
+    raw = _fixture("system_info")
+    raw["Version"] = version
+    with pytest.raises(ValueError, match=r"system_info\.Version"):
+        sanitizer.sanitize_all({"system_info": raw})
+
+
 def test_sanitizer_rejects_unexpected_enum_value() -> None:
     sanitizer = _load_sanitizer()
     raw = _fixture("items")
@@ -274,7 +285,14 @@ def test_sanitizer_rejects_secret_like_allowed_string_values(
 def test_sanitizer_rejects_non_scalar_in_copied_field() -> None:
     sanitizer = _load_sanitizer()
     with pytest.raises(ValueError, match="HasPendingRestart"):
-        sanitizer.sanitize_all({"system_info": {"HasPendingRestart": "private text"}})
+        sanitizer.sanitize_all(
+            {
+                "system_info": {
+                    "Version": SOURCE_VERSION,
+                    "HasPendingRestart": "private text",
+                }
+            }
+        )
 
 
 def test_committed_fixtures_are_a_fixed_point_of_the_sanitizer() -> None:
