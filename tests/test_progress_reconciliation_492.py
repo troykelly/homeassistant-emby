@@ -195,6 +195,25 @@ async def test_mismatched_play_session_id_is_ignored(
 
 
 @pytest.mark.asyncio
+async def test_unknown_play_id_cannot_replace_existing_bound_play(
+    hass: HomeAssistant, mock_emby_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """A known device/item record bound to another play ID rejects unknown IDs."""
+    coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+    _mark_websocket_healthy(coordinator)
+    _active_snapshot(coordinator)
+    await hass.async_block_till_done()
+    before = coordinator.get_session("device-1")
+    _play_record(coordinator)
+    payload = _progress(42)
+    payload["PlaySessionId"] = "unrelated-play"
+    with patch.object(coordinator, "async_set_updated_data") as update:
+        coordinator._handle_websocket_message("PlaybackProgress", payload)
+    assert coordinator.get_session("device-1") == before
+    update.assert_not_called()
+
+
+@pytest.mark.asyncio
 async def test_progress_without_tracked_playback_record_is_ignored(
     hass: HomeAssistant, mock_emby_client: MagicMock, mock_config_entry: MagicMock
 ) -> None:
@@ -216,6 +235,40 @@ async def test_progress_without_tracked_playback_record_is_ignored(
         coordinator._handle_websocket_message("PlaybackProgress", payload)
     assert coordinator.get_session("device-1") == before
     update.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_inflight_rest_snapshot_preserves_newer_progress_position(
+    hass: HomeAssistant, mock_emby_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """A delayed REST response cannot overwrite a newer push position."""
+    coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
+    _mark_websocket_healthy(coordinator)
+    _active_snapshot(coordinator)
+    await hass.async_block_till_done()
+    _play_record(coordinator)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def delayed_sessions() -> list[dict[str, Any]]:
+        started.set()
+        await release.wait()
+        return [
+            _session_frame(
+                NowPlayingItem={"Id": "item-1", "Name": "Test Movie", "Type": "Movie"},
+                PlayState={"PositionTicks": 5 * 10_000_000, "IsPaused": False},
+            )
+        ]
+
+    mock_emby_client.async_get_sessions.side_effect = delayed_sessions
+    refresh = hass.async_create_task(coordinator._async_update_data())
+    await started.wait()
+    coordinator._handle_websocket_message("PlaybackProgress", _progress(42))
+    release.set()
+    result = await refresh
+
+    assert result["device-1"].play_state.position_seconds == 42
 
 
 @pytest.mark.asyncio

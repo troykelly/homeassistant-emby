@@ -196,6 +196,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             str, tuple[tuple[float, str, str | None, bool], datetime]
         ] = {}
         self._published_sessions: dict[str, EmbySession] | None = None
+        # Distinguish progress deltas received during a REST snapshot request.
+        self._progress_revision: int = 0
         self._notify_recovery: bool = False
         self._pending_changed_devices: set[str] = set()
         # Timer for a debounced progress reconciliation that a window dropped.
@@ -509,12 +511,23 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 or known_play.get("item_id") != data["ItemId"]
             ):
                 return
-        elif not any(
-            self._playback_sessions.get(key, {}).get("user_id") == data["UserId"]
-            and self._playback_sessions.get(key, {}).get("item_id") == data["ItemId"]
-            for key in self._device_index.get(device_id, set())
-        ):
-            return
+        else:
+            device_records = [
+                (key, self._playback_sessions.get(key, {}))
+                for key in self._device_index.get(device_id, set())
+            ]
+            matching = [
+                (key, record)
+                for key, record in device_records
+                if record.get("user_id") == data["UserId"]
+                and record.get("item_id") == data["ItemId"]
+            ]
+            # A first progress frame may migrate only a snapshot-created fallback
+            # record keyed by this user/device. Never bind an arbitrary new ID to
+            # a record already associated with a different play session.
+            fallback_key = f"{data['UserId']}:{device_id}"
+            if len(matching) != 1 or matching[0][0] != fallback_key:
+                return
         # Apply only the position delta; item metadata remains authoritative.
         updated = replace(
             session,
@@ -532,6 +545,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._reconcile_dirty = True
         sessions = dict(self.data)
         sessions[device_id] = updated
+        self._progress_revision += 1
         self._pending_changed_devices = {device_id}
         self._published_sessions = sessions.copy()
         self.async_set_updated_data(sessions)
@@ -837,6 +851,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Raises:
             UpdateFailed: If fetching data fails and no cached data available.
         """
+        progress_revision = getattr(self, "_progress_revision", 0)
         try:
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
             # Success - reset failure counter
@@ -892,6 +907,28 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     session_data.get("DeviceName", "Unknown"),
                 )
                 continue
+
+        # Preserve any progress delta received while this REST request was in
+        # flight. This applies to polling, explicit refreshes and reconciliation.
+        if getattr(self, "_progress_revision", 0) != progress_revision and self.data is not None:
+            for device_id, current in self.data.items():
+                candidate = sessions.get(device_id)
+                if (
+                    candidate is not None
+                    and current.user_id == candidate.user_id
+                    and current.now_playing is not None
+                    and candidate.now_playing is not None
+                    and current.now_playing.item_id == candidate.now_playing.item_id
+                    and current.play_state is not None
+                    and candidate.play_state is not None
+                ):
+                    sessions[device_id] = replace(
+                        candidate,
+                        play_state=replace(
+                            candidate.play_state,
+                            position_seconds=current.play_state.position_seconds,
+                        ),
+                    )
 
         # Issue #373: the authoritative REST snapshot retires unlisted records too.
         self._reconcile_playback_with_snapshot(active_devices)
