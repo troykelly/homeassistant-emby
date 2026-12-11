@@ -126,6 +126,18 @@ def test_leaves_unrelated_issues_alone() -> None:
     assert gh.edits() == []
 
 
+def test_pull_request_item_with_null_fields_does_not_stop_issue_edits() -> None:
+    pull_request: dict[str, object] = {
+        "fieldValueByName": {"name": "Backlog"},
+        "content": {"number": None, "repository": None},
+    }
+    gh = FakeGh([_page([pull_request, _item(1, "Backlog")])], {1: []})
+
+    assert _load().main([], ENV, gh) == 0
+
+    assert gh.edits() == [("--add-label", 1, "repo-token")]
+
+
 def test_dry_run_reports_changes_without_editing(capsys: pytest.CaptureFixture[str]) -> None:
     gh = FakeGh([_page([_item(1, "Backlog")])], {1: []})
 

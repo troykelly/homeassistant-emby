@@ -61,10 +61,10 @@ class _Repository(TypedDict):
 
 
 class _Content(TypedDict, total=False):
-    """Empty for draft issues and pull requests."""
+    """Missing or null fields for draft issues and pull requests."""
 
-    number: int
-    repository: _Repository
+    number: int | None
+    repository: _Repository | None
 
 
 class _Item(TypedDict):
@@ -145,9 +145,12 @@ def board_statuses(repo: str, token: str, gh: Gh) -> dict[int, str]:
         items = project["items"]
         for item in items["nodes"]:
             content, status = item["content"], item["fieldValueByName"]
-            if not content or not status or content["repository"]["nameWithOwner"] != repo:
+            if not content or not status:
                 continue
-            statuses[content["number"]] = status["name"]
+            number, repository = content.get("number"), content.get("repository")
+            if number is None or repository is None or repository["nameWithOwner"] != repo:
+                continue
+            statuses[number] = status["name"]
         if not items["pageInfo"]["hasNextPage"]:
             return statuses
         cursor = items["pageInfo"]["endCursor"]
