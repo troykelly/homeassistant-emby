@@ -239,4 +239,8 @@ def test_synced_label_is_exempt_from_stale_closure() -> None:
     jobs = cast(dict[str, dict[str, object]], _workflow("stale.yml")["jobs"])
     steps = cast(list[dict[str, dict[str, str]]], jobs["stale"]["steps"])
 
-    assert _load().LABEL in steps[0]["with"]["exempt-issue-labels"].split("\n")
+    assert _load().LABEL in {
+        label.strip()
+        for label in steps[0]["with"]["exempt-issue-labels"].split(",")
+        if label.strip()
+    }
