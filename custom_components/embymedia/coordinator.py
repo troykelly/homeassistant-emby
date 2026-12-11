@@ -470,14 +470,22 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         Progress notifications often omit session metadata. Never guess which
         session/item they refer to: update only on a fully identified frame whose
-        device, user, play-session and item match the current snapshot.
+        device, user and item match the current healthy snapshot. PlaySessionId
+        must be present for completeness; the session snapshot has no play-session
+        identifier to compare against.
         """
         required = ("DeviceId", "UserId", "PlaySessionId", "ItemId", "PositionTicks")
         if any(not isinstance(data.get(key), str) or not data.get(key) for key in required[:-1]):
             return
         device_id = str(data["DeviceId"])
         position_ticks = data.get("PositionTicks")
-        if not isinstance(position_ticks, int) or position_ticks < 0:
+        if (
+            not isinstance(position_ticks, int)
+            or isinstance(position_ticks, bool)
+            or position_ticks < 0
+        ):
+            return
+        if not self.last_update_success:
             return
         if not self._push_is_healthy() or self.data is None:
             return
@@ -490,8 +498,24 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             or session.play_state is None
         ):
             return
-        # The ItemId check guards track transitions while the existing immutable
-        # item metadata remains authoritative; only the position delta is applied.
+        # Bind the PlaySessionId to the existing item/device bookkeeping record.
+        # The Sessions snapshot has no play-session ID, so the first progress frame
+        # may establish it; subsequent frames must match that exact record.
+        tracking_key = f"{data['UserId']}:{data['PlaySessionId']}"
+        known_play = self._playback_sessions.get(tracking_key)
+        if known_play is not None:
+            if (
+                known_play.get("device_id") != device_id
+                or known_play.get("item_id") != data["ItemId"]
+            ):
+                return
+        elif not any(
+            self._playback_sessions.get(key, {}).get("user_id") == data["UserId"]
+            and self._playback_sessions.get(key, {}).get("item_id") == data["ItemId"]
+            for key in self._device_index.get(device_id, set())
+        ):
+            return
+        # Apply only the position delta; item metadata remains authoritative.
         updated = replace(
             session,
             play_state=replace(
@@ -499,6 +523,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 position_seconds=position_ticks / EMBY_TICKS_PER_SECOND,
             ),
         )
+        if updated == session:
+            return
+        # A concurrent REST reconciliation must not later replace this newer
+        # local position with its older response. Its follow-up refresh captures
+        # the post-delta server state.
+        if self._reconcile_task is not None and not self._reconcile_task.done():
+            self._reconcile_dirty = True
         sessions = dict(self.data)
         sessions[device_id] = updated
         self._pending_changed_devices = {device_id}
