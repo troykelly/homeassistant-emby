@@ -292,9 +292,13 @@ class EmbyWebSocket:
         if self._ws is None:
             return
 
-        async for msg in self._ws:
-            if not self._process_message(msg):
-                break
+        try:
+            async for msg in self._ws:
+                if not self._process_message(msg):
+                    break
+        finally:
+            if not self.connected and self._metrics is not None:
+                self._metrics.record_websocket_disconnect()
 
     async def async_run_receive_loop(self) -> None:
         """Public wrapper for the receive loop.

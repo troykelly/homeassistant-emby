@@ -633,6 +633,61 @@ class TestEmbyWebSocketReceiveLoop:
     """Tests for WebSocket receive loop."""
 
     @pytest.mark.asyncio
+    async def test_receive_loop_actual_close_clears_connection_metric(self) -> None:
+        """aiohttp ends iteration on CLOSE; a closed socket clears uptime."""
+        metrics = MetricsCollector()
+
+        class ClosingIterator:
+            closed = False
+
+            def __aiter__(self) -> ClosingIterator:
+                return self
+
+            async def __anext__(self) -> MagicMock:
+                self.closed = True
+                raise StopAsyncIteration
+
+        mock_ws = ClosingIterator()
+        session = MagicMock()
+        session.ws_connect = AsyncMock(return_value=mock_ws)
+        ws = EmbyWebSocket(
+            "emby.local", 8096, "test-key", False, "device", session, metrics=metrics
+        )
+        await ws.async_connect()
+        assert metrics.get_websocket_stats().connected_since is not None
+
+        await ws._async_receive_loop()
+
+        assert metrics.get_websocket_stats().connected_since is None
+
+    @pytest.mark.asyncio
+    async def test_receive_loop_end_keeps_metric_for_live_socket(self) -> None:
+        """Normal iterator exhaustion must not mark a live socket disconnected."""
+        metrics = MetricsCollector()
+
+        class LiveIterator:
+            closed = False
+
+            def __aiter__(self) -> LiveIterator:
+                return self
+
+            async def __anext__(self) -> MagicMock:
+                raise StopAsyncIteration
+
+        session = MagicMock()
+        session.ws_connect = AsyncMock(return_value=LiveIterator())
+        ws = EmbyWebSocket(
+            "emby.local", 8096, "test-key", False, "device", session, metrics=metrics
+        )
+        await ws.async_connect()
+        connected_since = metrics.get_websocket_stats().connected_since
+        assert connected_since is not None
+
+        await ws._async_receive_loop()
+
+        assert metrics.get_websocket_stats().connected_since == connected_since
+
+    @pytest.mark.asyncio
     async def test_receive_loop_processes_messages(self) -> None:
         """Test that receive loop processes incoming messages."""
         mock_session = MagicMock()
