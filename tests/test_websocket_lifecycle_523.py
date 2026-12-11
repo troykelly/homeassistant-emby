@@ -258,6 +258,8 @@ class TestIntentionalReaderBreakClosesSocket:
                 metrics=metrics,
             )
             await ws.async_connect()
+            client_socket = ws._ws
+            assert client_socket is not None
             try:
                 async with asyncio.timeout(5):
                     await ws.async_run_receive_loop()
@@ -266,6 +268,9 @@ class TestIntentionalReaderBreakClosesSocket:
                 assert metrics.get_websocket_stats().connected_since is None
             finally:
                 await ws.async_disconnect()
+                # aiohttp 3.14 can re-arm its heartbeat timer when data arrives
+                # during close(); a closed socket never cancels it again.
+                client_socket._cancel_heartbeat()
 
 
 def _coordinator(
