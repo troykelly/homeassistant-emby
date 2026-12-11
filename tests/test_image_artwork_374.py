@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from contextlib import ExitStack
+from contextvars import ContextVar
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
@@ -37,7 +37,7 @@ from custom_components.embymedia.image_discovery import EmbyNextUpImage
 from custom_components.embymedia.image_proxy import ERROR_BODY_READ_LIMIT, EmbyImageProxyView
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator
 
     from homeassistant.core import HomeAssistant
 
@@ -190,26 +190,40 @@ async def _noop(*args: object, **kwargs: object) -> None:
     return None
 
 
+_SINK: ContextVar[_Sink] = ContextVar("artwork_sink")
+
+
+async def _write(self: web.StreamResponse, data: bytes) -> None:
+    _SINK.get().body += data
+
+
+@pytest.fixture(autouse=True)
+def _capture_stream_writes() -> Iterator[None]:
+    """Patch aiohttp once per test: per-request patches leak when requests overlap."""
+    with (
+        patch.object(web.StreamResponse, "prepare", new=_noop),
+        patch.object(web.StreamResponse, "write", new=_write),
+        patch.object(web.StreamResponse, "write_eof", new=_noop),
+    ):
+        yield
+
+
 async def _get_artwork(
     view: EmbyImageProxyView,
     entry: MockConfigEntry,
     query: dict[str, str] | None = None,
 ) -> ProxyResult:
     sink = _Sink()
-
-    async def _write(self: web.StreamResponse, data: bytes) -> None:
-        sink.body += data
-
-    with ExitStack() as stack:
-        stack.enter_context(patch.object(web.StreamResponse, "prepare", new=_noop))
-        stack.enter_context(patch.object(web.StreamResponse, "write", new=_write))
-        stack.enter_context(patch.object(web.StreamResponse, "write_eof", new=_noop))
+    token = _SINK.set(sink)
+    try:
         response = await view.get(
             _request(ARTWORK_QUERY if query is None else query),
             server_id=str(entry.unique_id),
             item_id="item-456",
             image_type="Primary",
         )
+    finally:
+        _SINK.reset(token)
     return ProxyResult(response, sink)
 
 
@@ -254,6 +268,32 @@ class TestProxySingleFlightCache:
             await _get_artwork(view, entry, {**ARTWORK_QUERY, "tag": "tag-2"})
             await _get_artwork(view, entry, {**ARTWORK_QUERY, "tag": "tag-2"})
             assert upstream.calls == 2
+
+
+class TestProxyPatchIsolation:
+    """Concurrent proxy GETs must not leave aiohttp patched for later tests (#523)."""
+
+    async def test_concurrent_requests_restore_stream_response(self, hass: HomeAssistant) -> None:
+        originals = (
+            web.StreamResponse.prepare,
+            web.StreamResponse.write,
+            web.StreamResponse.write_eof,
+        )
+        entry = _entry()
+        view = _proxy_view(hass, entry)
+        upstream = FakeUpstream(body=b"thumb")
+
+        with patch(
+            "custom_components.embymedia.image_proxy.async_get_clientsession",
+            return_value=upstream.session(),
+        ):
+            await asyncio.gather(*(_get_artwork(view, entry) for _ in range(3)))
+
+        assert (
+            web.StreamResponse.prepare,
+            web.StreamResponse.write,
+            web.StreamResponse.write_eof,
+        ) == originals
 
 
 class TestProxyErrorReplies:
@@ -392,11 +432,17 @@ def _discovery_coordinator(config_entry: MagicMock, user_id: str) -> MagicMock:
     coord.config_entry = config_entry
     coord.client = MagicMock()
     coord.client.api_key = "k"
-    coord.client.get_image_url = MagicMock(
-        side_effect=lambda item_id, image_type="Primary", max_width=None, max_height=None, tag=None: (
-            f"http://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
-        )
-    )
+
+    def _image_url(
+        item_id: str,
+        image_type: str = "Primary",
+        max_width: int | None = None,
+        max_height: int | None = None,
+        tag: str | None = None,
+    ) -> str:
+        return f"http://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
+
+    coord.client.get_image_url = MagicMock(side_effect=_image_url)
     coord.data = EmbyDiscoveryData(
         next_up=[{"Id": "ep1", "Type": "Movie", "ImageTags": {"Primary": "t1"}}],
         continue_watching=[],
