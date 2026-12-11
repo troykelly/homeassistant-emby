@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.components.http.auth import SIGN_QUERY_PARAM
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.embymedia.const import (
@@ -44,6 +45,12 @@ def mock_client() -> MagicMock:
 
 
 @pytest.fixture
+def _seed_content_token(hass: HomeAssistant) -> None:
+    """Seed the HA content-user refresh token required to sign image paths."""
+    hass.data["http.auth"] = "content-refresh-token-id"
+
+
+@pytest.fixture
 def mock_config_entry() -> MagicMock:
     """Create a mock config entry."""
     entry = MagicMock()
@@ -55,12 +62,14 @@ class TestEmbyDiscoveryCoordinatorImageUrl:
     """Test signed image URLs exposed by discovery coordinators."""
 
     async def test_get_image_url_returns_signed_proxy_path(
-        self, hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+        self,
+        hass: HomeAssistant,
+        mock_client: MagicMock,
+        mock_config_entry: MagicMock,
+        _seed_content_token: None,
     ) -> None:
         """Image-capable discovery coordinators provide signed proxy paths."""
         from urllib.parse import parse_qs, urlsplit
-
-        from custom_components.embymedia.image_proxy import SIGN_QUERY_PARAM
 
         coordinator = EmbyDiscoveryCoordinator(
             hass=hass,
