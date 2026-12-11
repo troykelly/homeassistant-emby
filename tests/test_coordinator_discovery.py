@@ -51,6 +51,39 @@ def mock_config_entry() -> MagicMock:
     return entry
 
 
+class TestEmbyDiscoveryCoordinatorImageUrl:
+    """Test signed image URLs exposed by discovery coordinators."""
+
+    async def test_get_image_url_returns_signed_proxy_path(
+        self, hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+    ) -> None:
+        """Image-capable discovery coordinators provide signed proxy paths."""
+        from urllib.parse import parse_qs, urlsplit
+
+        from custom_components.embymedia.image_proxy import SIGN_QUERY_PARAM
+
+        coordinator = EmbyDiscoveryCoordinator(
+            hass=hass,
+            client=mock_client,
+            server_id="server123",
+            config_entry=mock_config_entry,
+            user_id="user456",
+        )
+
+        url = coordinator.get_image_url(
+            "item-789", image_type="Backdrop", max_width=1280, max_height=720, tag="abc"
+        )
+
+        parsed = urlsplit(url)
+        assert parsed.path == "/api/embymedia/image/server123/item-789/Backdrop"
+        query = parse_qs(parsed.query)
+        assert query["maxWidth"] == ["1280"]
+        assert query["maxHeight"] == ["720"]
+        assert query["tag"] == ["abc"]
+        assert SIGN_QUERY_PARAM in query
+        assert "api_key" not in query
+
+
 class TestEmbyDiscoveryCoordinatorInit:
     """Test EmbyDiscoveryCoordinator initialization."""
 
