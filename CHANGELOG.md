@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- An hourly workflow copies the project-board `Backlog` status to the `Backlog` label, so stale closure exempts these issues. Its first run backfills the open items (#442).
+
 ## [0.9.15] - 2026-12-08
 
 ### Supported versions
