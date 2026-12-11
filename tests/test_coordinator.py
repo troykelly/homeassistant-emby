@@ -21,6 +21,7 @@ from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
 )
+from custom_components.embymedia.metrics import MetricsCollector
 
 if TYPE_CHECKING:
     from custom_components.embymedia.const import EmbyConfigEntry
@@ -143,6 +144,7 @@ class TestCoordinatorDataFetch:
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.async_get_sessions = AsyncMock(return_value=mock_session_data)
+        mock_emby_client.metrics = MetricsCollector()
 
         coordinator = EmbyDataUpdateCoordinator(
             hass=hass,
@@ -159,6 +161,11 @@ class TestCoordinatorDataFetch:
         assert "device-abc" in data
         assert "device-def" in data
         assert "device-ghi" not in data  # Filtered out
+
+        stats = coordinator._metrics.get_coordinator_stats("sessions")
+        assert stats is not None
+        assert stats.update_count == 1
+        assert stats.failure_count == 0
 
         # Verify parsed data
         session = data["device-abc"]
@@ -201,6 +208,7 @@ class TestCoordinatorDataFetch:
         mock_emby_client.async_get_sessions = AsyncMock(
             side_effect=EmbyConnectionError("Connection refused")
         )
+        mock_emby_client.metrics = MetricsCollector()
 
         coordinator = EmbyDataUpdateCoordinator(
             hass=hass,
@@ -213,6 +221,10 @@ class TestCoordinatorDataFetch:
         with pytest.raises(UpdateFailed) as exc_info:
             await coordinator._async_update_data()
         assert "Failed to connect" in str(exc_info.value)
+        stats = coordinator._metrics.get_coordinator_stats("sessions")
+        assert stats is not None
+        assert stats.update_count == 1
+        assert stats.failure_count == 1
 
     @pytest.mark.asyncio
     async def test_fetch_sessions_auth_error(

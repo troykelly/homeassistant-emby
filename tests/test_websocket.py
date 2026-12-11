@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 
+from custom_components.embymedia.metrics import MetricsCollector
 from custom_components.embymedia.websocket import EmbyWebSocket, WebSocketConnectError
 
 
@@ -1035,6 +1036,7 @@ class TestWebSocketFullLifecycle:
         mock_ws.close = AsyncMock()
         mock_session.ws_connect = AsyncMock(return_value=mock_ws)
 
+        metrics = MetricsCollector()
         ws = EmbyWebSocket(
             host="emby.local",
             port=8096,
@@ -1042,6 +1044,7 @@ class TestWebSocketFullLifecycle:
             ssl=False,
             device_id="test-device",
             session=mock_session,
+            metrics=metrics,
         )
 
         # 1. Set up callbacks
@@ -1054,6 +1057,7 @@ class TestWebSocketFullLifecycle:
         await ws.async_connect()
         assert ws.connected is True
         connection_callback.assert_called_with(True)
+        assert metrics.get_websocket_stats().connected_since is not None
 
         # 3. Subscribe to sessions
         await ws.async_subscribe_sessions(interval_ms=2000)
@@ -1080,6 +1084,9 @@ class TestWebSocketFullLifecycle:
             "Sessions",
             [{"Id": "session-1", "DeviceId": "device-1"}],
         )
+        assert metrics.get_websocket_stats().messages_received == 1
+        assert "session-1" not in str(metrics.to_diagnostics())
+        assert "device-1" not in str(metrics.to_diagnostics())
 
         # 5. Unsubscribe
         mock_ws.send_str.reset_mock()
@@ -1093,6 +1100,7 @@ class TestWebSocketFullLifecycle:
         await ws.async_disconnect()
         assert ws.connected is False
         connection_callback.assert_called_with(False)
+        assert metrics.get_websocket_stats().connected_since is None
 
     @pytest.mark.asyncio
     async def test_websocket_reconnect_flow(self) -> None:
