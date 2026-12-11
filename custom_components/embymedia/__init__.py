@@ -439,15 +439,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         sw_version=str(server_info.get("Version", "Unknown")),
     )
 
-    # Store runtime data with all coordinators. The lookup helper marks the HA
-    # releases that accept via_device_id in DeviceInfo; older ones reject it (#352).
+    # Store runtime data with all coordinators. Use the registry-ID relationship
+    # only when both the lookup helper and DeviceInfo field are available (#352).
     entry.runtime_data = EmbyRuntimeData(
         session_coordinator=session_coordinator,
         server_coordinator=server_coordinator,
         library_coordinator=library_coordinator,
         discovery_coordinators=discovery_coordinators if discovery_coordinators else None,
         server_device_id=(
-            server_device.id if hasattr(dr, "async_get_device_id_by_identifier") else None
+            server_device.id
+            if hasattr(dr, "async_get_device_id_by_identifier")
+            and "via_device_id" in dr.DeviceInfo.__annotations__
+            else None
         ),
     )
 

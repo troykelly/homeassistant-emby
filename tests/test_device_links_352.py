@@ -276,6 +276,27 @@ async def test_legacy_shared_client_row_is_split_by_core(
     assert _assert_own_parents(hass, entries) == client_ids
 
 
+async def test_legacy_via_device_fallback_registers_entities(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entities register with legacy via_device when HA lacks the ID helper."""
+    monkeypatch.delattr(dr, "async_get_device_id_by_identifier", raising=False)
+    entries = _add_entries(hass)
+    registry = dr.async_get(hass)
+    with patch.object(
+        registry, "async_get_or_create", wraps=registry.async_get_or_create
+    ) as create:
+        await _setup(hass, entries)
+
+    child_call = next(
+        call
+        for call in create.call_args_list
+        if (DOMAIN, CLIENT_ID) in call.kwargs.get("identifiers", set())
+    )
+    assert child_call.kwargs["via_device"] == (DOMAIN, SERVERS[0])
+    assert "via_device_id" not in child_call.kwargs
+
+
 @shared_registry
 async def test_shared_registry_keeps_one_row_with_last_parent(hass: HomeAssistant) -> None:
     """Known limitation before HA 2026.8: one shared row, linked to the last writer."""
@@ -293,15 +314,36 @@ async def test_shared_registry_keeps_one_row_with_last_parent(hass: HomeAssistan
         assert {_media_player(hass, other).device_id for other in SERVERS} == {client.id}
 
 
-@pytest.mark.parametrize("has_helper", [True, False])
-async def test_server_device_id_is_stored_only_with_lookup_helper(
-    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, has_helper: bool
+@pytest.mark.parametrize(
+    "has_helper,has_field", [(True, True), (False, True), (True, False), (False, False)]
+)
+async def test_server_device_id_is_stored_only_when_supported(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    has_helper: bool,
+    has_field: bool,
 ) -> None:
-    """The presence of the HA helper, not a version string, selects the link type."""
+    """Both the lookup helper and DeviceInfo field select the link type."""
     if has_helper:
         monkeypatch.setattr(dr, "async_get_device_id_by_identifier", MagicMock(), raising=False)
     else:
         monkeypatch.delattr(dr, "async_get_device_id_by_identifier", raising=False)
+    if has_field:
+        monkeypatch.setattr(
+            dr.DeviceInfo,
+            "__annotations__",
+            {**dr.DeviceInfo.__annotations__, "via_device_id": str},
+        )
+    else:
+        monkeypatch.setattr(
+            dr.DeviceInfo,
+            "__annotations__",
+            {
+                key: value
+                for key, value in dr.DeviceInfo.__annotations__.items()
+                if key != "via_device_id"
+            },
+        )
     entry = _add_entries(hass)[0]
 
     # No platforms: this checks the stored id against any registry version.
@@ -309,5 +351,5 @@ async def test_server_device_id_is_stored_only_with_lookup_helper(
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
 
-    expected = _device(hass, entry, "server-1").id if has_helper else None
+    expected = _device(hass, entry, "server-1").id if has_helper and has_field else None
     assert entry.runtime_data.server_device_id == expected
