@@ -806,7 +806,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                telemetry_sessions[session.device_id] = session
+                telemetry_sessions[session.session_id] = session
                 # Filter to only sessions that support remote control
                 # These are the ones we can create media players for
                 if not session.supports_remote_control:
@@ -1277,7 +1277,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                telemetry_sessions[session.device_id] = session
+                telemetry_sessions[session.session_id] = session
                 # Ignored devices produce no sessions, playback tracking or events (#329).
                 if self._is_ignored_device(session):
                     continue
@@ -1442,8 +1442,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
     ) -> dict[str, tuple[bool, str]]:
         """Return telemetry fields that affect transcoding counts."""
         return {
-            device_id: (session.has_transcoding_info, session.transcoding_class)
-            for device_id, session in sessions.items()
+            session_id: (session.has_transcoding_info, session.transcoding_class)
+            for session_id, session in sessions.items()
         }
 
     def _has_publishable_change(

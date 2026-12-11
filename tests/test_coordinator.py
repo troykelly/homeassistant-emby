@@ -1804,7 +1804,8 @@ class TestCoordinatorTranscodingTelemetry:
         assert entities == {}
         assert coordinator.transcoding_sessions is not None
         assert (
-            coordinator.transcoding_sessions["device-filtered"].transcoding_class == "full_hardware"
+            coordinator.transcoding_sessions["session-filtered"].transcoding_class
+            == "full_hardware"
         )
 
         # A telemetry-only change for an ignored session still publishes so
@@ -1831,6 +1832,68 @@ class TestCoordinatorTranscodingTelemetry:
 
         coordinator.last_update_success = False
         assert coordinator.transcoding_sessions is None
+
+    @pytest.mark.asyncio
+    async def test_same_device_distinct_sessions_keep_transcoding_telemetry(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Retain all same-device sessions regardless of source ordering."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        def frame(session_id: str, hardware: bool, remote: bool = False) -> dict[str, object]:
+            return {
+                "Id": session_id,
+                "Client": "Emby Theater",
+                "DeviceId": "shared-device",
+                "DeviceName": "Shared Device",
+                "SupportsRemoteControl": remote,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": hardware,
+                    "VideoEncoderIsHardware": hardware,
+                },
+            }
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+        software = frame("session-software", False)
+        hardware = frame("session-hardware", True)
+
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=[software, hardware])
+        await coordinator.async_refresh()
+        assert coordinator.transcoding_sessions is not None
+        assert set(coordinator.transcoding_sessions) == {"session-software", "session-hardware"}
+        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+
+        # REST order changes must not drop either independent session.
+        mock_emby_client.async_get_sessions.return_value = [hardware, software]
+        await coordinator.async_refresh()
+        assert coordinator.transcoding_sessions is not None
+        assert {s.transcoding_class for s in coordinator.transcoding_sessions.values()} == {
+            "software",
+            "full_hardware",
+        }
+        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+
+        # WebSocket path preserves session IDs too, in either order.
+        coordinator._process_sessions_data([software, hardware])
+        first = coordinator.transcoding_sessions
+        coordinator._process_sessions_data([hardware, software])
+        second = coordinator.transcoding_sessions
+        assert first is not None and second is not None
+        assert {session_id: item.transcoding_class for session_id, item in second.items()} == {
+            "session-software": "software",
+            "session-hardware": "full_hardware",
+        }
 
     @pytest.mark.asyncio
     async def test_websocket_telemetry_only_change_notifies_global_only(
@@ -1880,7 +1943,7 @@ class TestCoordinatorTranscodingTelemetry:
 
         # An identical poll after the telemetry update is not publishable.
         assert not coordinator._has_publishable_change(coordinator.data, coordinator.data)
-        assert coordinator.transcoding_sessions["device-1"].transcoding_class == "mixed"
+        assert coordinator.transcoding_sessions["session-1"].transcoding_class == "mixed"
 
 
 class TestCoordinatorIgnoreWebPlayers:

@@ -280,7 +280,10 @@ class EmbyActiveSessionsSensor(EmbySessionSensorBase):
 
 
 class EmbyTranscodingSessionCountSensor(EmbySessionSensorBase):
-    """Count sessions with confirmed transcode data, including unknown class."""
+    """Count sessions with confirmed video transcode data, including unknown class.
+
+    Audio-only transcodes do not count because they are not video transcoding.
+    """
 
     _attr_icon = "mdi:video"
     _attr_state_class = SensorStateClass.MEASUREMENT

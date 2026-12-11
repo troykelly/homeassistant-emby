@@ -413,7 +413,7 @@ def parse_play_state(data: EmbyPlayState) -> EmbyPlaybackState:
 
 
 def _is_video_transcode(value: object) -> bool:
-    """Return true when Emby reports a non-direct video stream with a codec."""
+    """Return true for confirmed video transcodes; audio-only transcodes do not count."""
     if not isinstance(value, dict) or value.get("IsVideoDirect") is not False:
         return False
     codec = value.get("VideoCodec")
