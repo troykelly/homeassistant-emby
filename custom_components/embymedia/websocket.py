@@ -162,7 +162,7 @@ class EmbyWebSocket:
                     heartbeat=30,
                 )
             if disconnects != self._disconnect_count:
-                await ws.close()
+                await self._async_close_socket(ws)
                 return
             self._ws = ws
             self._json_decode_errors = 0
@@ -195,9 +195,11 @@ class EmbyWebSocket:
         """Close WebSocket connection."""
         self._disconnect_count += 1
         ws = self._ws
-        if ws is not None and not ws.closed:
-            await ws.close()
-            _LOGGER.info("WebSocket disconnected")
+        if ws is not None:
+            was_open = not ws.closed
+            await self._async_close_socket(ws)
+            if was_open:
+                _LOGGER.info("WebSocket disconnected")
 
         if self._ws is not ws:
             # A newer connection was installed while the old one was closing.
@@ -352,6 +354,7 @@ class EmbyWebSocket:
             # when the socket itself has closed (#523); a later explicit
             # disconnect clears it otherwise.
             if ws.closed:
+                self._release_heartbeat(ws)
                 self._record_reader_exit(ws)
             raise
         except BaseException:
@@ -367,13 +370,39 @@ class EmbyWebSocket:
         Uptime is kept if the socket could not be closed (#523).
         """
         try:
-            if not ws.closed:
-                await ws.close()
+            await self._async_close_socket(ws)
         except (aiohttp.ClientError, OSError) as err:
             _LOGGER.warning("Failed to close WebSocket: %s", type(err).__name__)
         finally:
             if ws.closed:
                 self._record_reader_exit(ws)
+
+    async def _async_close_socket(self, ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Close a socket if it is open, leaving no heartbeat timer behind.
+
+        Every close goes through here. The release follows ``close()``, even a
+        failed or cancelled one, because that is where the timer comes back.
+        """
+        try:
+            if not ws.closed:
+                await ws.close()
+        finally:
+            if ws.closed:
+                self._release_heartbeat(ws)
+
+    @staticmethod
+    def _release_heartbeat(ws: aiohttp.ClientWebSocketResponse) -> None:
+        """Cancel the heartbeat of a closed socket (aio-libs/aiohttp#14125).
+
+        aiohttp 3.14 cancels the heartbeat as ``close()`` starts, then re-arms it
+        when the peer's close reply arrives. The live timer would later ping a
+        dead socket. No public API cancels it, and cancelling before ``close()``
+        is too early, so call aiohttp's own idempotent canceller afterwards. It
+        is a no-op where the timer was not re-armed (3.13).
+        """
+        cancel: Callable[[], None] | None = getattr(ws, "_cancel_heartbeat", None)
+        if cancel is not None:
+            cancel()
 
     def _record_reader_exit(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         """Record a disconnect unless a newer socket has replaced this one."""

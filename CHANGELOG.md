@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Diagnostics now record WebSocket connect, message, error, reconnect and disconnect events, and session, server, library and discovery coordinator refreshes. Before this fix, these counters always showed zero (#523). Coordinator keys are fixed kind names. No server ID, user ID or message content is recorded. WebSocket uptime is the current connection only: it stays while the socket is open, and reads 0 after the connection closes or a reconnect fails. The discovery entry counts remote fetches for all users together; cache hits are not counted.
 - WebSocket recovery no longer opens a second connection over a live one. A dropped or unread stream is closed, reconnected, resubscribed and given a new reader. A socket abandoned after repeated malformed frames is now closed (#523).
+- Closing the WebSocket no longer leaves its heartbeat timer running on aiohttp 3.14, which could later ping the closed connection (aio-libs/aiohttp#14125, #523).
 
 ## [0.9.15] - 2026-12-08
 
