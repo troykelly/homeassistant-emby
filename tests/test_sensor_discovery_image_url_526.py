@@ -21,6 +21,8 @@ from custom_components.embymedia.coordinator_discovery import (
     EmbyDiscoveryData,
 )
 from custom_components.embymedia.sensor_discovery import (
+    EmbyContinueWatchingSensor,
+    EmbyNextUpSensor,
     EmbyRecentlyAddedSensor,
     EmbySuggestionsSensor,
 )
@@ -54,8 +56,25 @@ def coordinator(hass: HomeAssistant) -> EmbyDiscoveryCoordinator:
         user_name="Viewer",
     )
     coord.data = EmbyDiscoveryData(
-        next_up=[],
-        continue_watching=[],
+        next_up=[
+            {
+                "Id": "episode1",
+                "Name": "Next Episode",
+                "Type": "Episode",
+                "SeriesId": "series1",
+                "SeriesPrimaryImageTag": "seriestag1",
+                "ImageTags": {"Primary": "episodetag1"},
+            },
+        ],
+        continue_watching=[
+            {
+                "Id": "watch1",
+                "Name": "Continue Movie",
+                "Type": "Movie",
+                "ImageTags": {"Primary": "watchtag1"},
+                "UserData": {"PlayedPercentage": 50},
+            },
+        ],
         recently_added=[
             {
                 "Id": "new1",
@@ -140,6 +159,36 @@ def test_suggestions_attributes_have_signed_image_urls(
     assert attrs is not None
     item = attrs["items"][0]
     _assert_signed_proxy_path(item["image_url"], "suggest1", "Primary")
+
+
+def test_next_up_attributes_have_signed_series_image_urls(
+    hass: HomeAssistant, coordinator: EmbyDiscoveryCoordinator
+) -> None:
+    """Next-up attributes use a signed series image with the real coordinator."""
+    sensor = EmbyNextUpSensor(coordinator, "Emby Server")
+
+    attrs = sensor.extra_state_attributes
+
+    assert attrs is not None
+    item = attrs["items"][0]
+    _assert_signed_proxy_path(item["image_url"], "series1", "Primary")
+    assert parse_qs(urlsplit(item["image_url"]).query)["tag"] == ["seriestag1"]
+    _assert_signed_proxy_path(item["backdrop_url"], "episode1", "Backdrop")
+
+
+def test_continue_watching_attributes_have_signed_image_urls(
+    hass: HomeAssistant, coordinator: EmbyDiscoveryCoordinator
+) -> None:
+    """Continue-watching attributes use a signed item image with the real coordinator."""
+    sensor = EmbyContinueWatchingSensor(coordinator, "Emby Server")
+
+    attrs = sensor.extra_state_attributes
+
+    assert attrs is not None
+    item = attrs["items"][0]
+    _assert_signed_proxy_path(item["image_url"], "watch1", "Primary")
+    assert parse_qs(urlsplit(item["image_url"]).query)["tag"] == ["watchtag1"]
+    _assert_signed_proxy_path(item["backdrop_url"], "watch1", "Backdrop")
 
 
 def test_coordinator_get_image_url_without_optional_params(
