@@ -465,6 +465,47 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         client_name = session.client_name.lower()
         return client_name in WEB_PLAYER_CLIENTS_LOWER
 
+    def _apply_complete_progress_delta(self, data: Mapping[str, Any]) -> None:
+        """Apply a complete progress frame to the currently published session (#492).
+
+        Progress notifications often omit session metadata. Never guess which
+        session/item they refer to: update only on a fully identified frame whose
+        device, user, play-session and item match the current snapshot.
+        """
+        required = ("DeviceId", "UserId", "PlaySessionId", "ItemId", "PositionTicks")
+        if any(not isinstance(data.get(key), str) or not data.get(key) for key in required[:-1]):
+            return
+        device_id = str(data["DeviceId"])
+        position_ticks = data.get("PositionTicks")
+        if not isinstance(position_ticks, int) or position_ticks < 0:
+            return
+        if not self._push_is_healthy() or self.data is None:
+            return
+        session = self.data.get(device_id)
+        if (
+            session is None
+            or session.user_id != data["UserId"]
+            or session.now_playing is None
+            or session.now_playing.item_id != data["ItemId"]
+            or session.play_state is None
+        ):
+            return
+        # The ItemId check guards track transitions while the existing immutable
+        # item metadata remains authoritative; only the position delta is applied.
+        updated = replace(
+            session,
+            play_state=replace(
+                session.play_state,
+                position_seconds=position_ticks / EMBY_TICKS_PER_SECOND,
+            ),
+        )
+        sessions = dict(self.data)
+        sessions[device_id] = updated
+        self._pending_changed_devices = {device_id}
+        self._published_sessions = sessions.copy()
+        self.async_set_updated_data(sessions)
+        self._pending_changed_devices.clear()
+
     def _track_playback_progress(self, data: Mapping[str, Any]) -> None:
         """Track playback progress for watch time statistics (per user).
 
@@ -1052,6 +1093,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             return
 
         if message_type == "PlaybackProgress":
+            # Apply exposed progress only when the complete frame identifies the
+            # exact current session and item; partial frames remain bookkeeping-only.
+            self._apply_complete_progress_delta(data)
             # Track playback progress for watch time statistics (Phase 18)
             self._track_playback_progress(data)
             # Issue #365: a healthy push already carries session state, so only
