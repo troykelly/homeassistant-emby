@@ -119,3 +119,12 @@ def test_untrusted_event_text_is_not_interpolated_into_scripts() -> None:
             for step in cast(list[dict[str, object]], job.get("steps", [])):
                 run = str(step.get("run", ""))
                 assert "github.event" not in run, f"{name} interpolates event data into a script"
+
+
+def test_llap_action_fails_closed_without_credentials() -> None:
+    """Issue #532: both AI workflows refuse to run when the LLAP secret is missing."""
+    text = ACTION_FILE.read_text(encoding="utf-8")
+    guard = 'if [ -z "$LLAP_API_URL" ] || [ -z "$LLAP_API_TOKEN" ]; then'
+    assert guard in text, "action must test for missing LLAP URL or token"
+    after_guard = text.split(guard, 1)[1].split("fi", 1)[0]
+    assert "exit 1" in after_guard, "missing LLAP credentials must exit non-zero"
