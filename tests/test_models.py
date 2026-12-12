@@ -512,6 +512,158 @@ class TestParseSession:
         assert session.supports_remote_control is True
         assert session.now_playing is None
         assert session.play_state is None
+        assert session.transcoding_class == "unknown"
+
+    @pytest.mark.parametrize(
+        ("info", "expected"),
+        [
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+                "software",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": True,
+                },
+                "full_hardware",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": False,
+                },
+                "mixed",
+            ),
+            (
+                {"IsVideoDirect": False, "VideoCodec": "h264", "VideoDecoderIsHardware": False},
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": "false",
+                },
+                "unknown",
+            ),
+            (
+                {"IsVideoDirect": False, "VideoCodec": "h264", "VideoDecoderHwAccel": "vaapi"},
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "AudioCodec": "aac",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "",
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": True,
+                },
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": True,
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+                "software",
+            ),
+            (
+                {
+                    "IsVideoDirect": True,
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": True,
+                },
+                "unknown",
+            ),
+            (
+                {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "IsAudioDirect": True,
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": True,
+                },
+                "full_hardware",
+            ),
+            (
+                {
+                    "IsVideoDirect": True,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+                "unknown",
+            ),
+        ],
+    )
+    def test_parse_transcoding_class(self, info: dict[str, object], expected: str) -> None:
+        """Classify only explicit boolean video acceleration flags."""
+        from typing import cast
+
+        from custom_components.embymedia.const import EmbySessionResponse
+        from custom_components.embymedia.models import parse_session
+
+        data = cast(
+            EmbySessionResponse,
+            {
+                "Id": "session-123",
+                "Client": "Emby",
+                "DeviceId": "device-abc",
+                "DeviceName": "Living Room TV",
+                "SupportsRemoteControl": True,
+                "TranscodingInfo": info,
+            },
+        )
+        session = parse_session(data)
+        assert session.transcoding_class == expected
+        assert session.has_transcoding_info == (
+            info.get("IsVideoDirect") is False and bool(info.get("VideoCodec"))
+        )
+        assert session.play_state is None
+
+    def test_play_method_does_not_classify_transcode(self) -> None:
+        """Ignore PlayMethod when TranscodingInfo is absent."""
+        from custom_components.embymedia.const import EmbySessionResponse
+        from custom_components.embymedia.models import parse_session
+
+        data = EmbySessionResponse(
+            Id="session-123",
+            Client="Emby",
+            DeviceId="device-abc",
+            DeviceName="TV",
+            SupportsRemoteControl=True,
+            PlayState={"PlayMethod": "Transcode"},
+        )
+        assert parse_session(data).transcoding_class == "unknown"
 
     def test_parse_with_now_playing(self) -> None:
         """Test parsing session with now playing item."""

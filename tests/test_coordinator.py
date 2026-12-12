@@ -289,11 +289,18 @@ class TestCoordinatorDataFetch:
             config_entry=mock_config_entry,
         )
 
-        data = await coordinator._async_update_data()
+        sessions = await coordinator._async_update_data()
 
-        # Should have only the valid session
-        assert len(data) == 1
-        assert "device-abc" in data
+        assert set(sessions) == {"device-abc"}
+        assert sessions["device-abc"].session_id == "session-1"
+
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is True
+        assert coordinator.data is not None
+        assert coordinator.data["device-abc"].session_id == "session-1"
+        assert coordinator.transcoding_sessions is not None
+        assert len(coordinator.transcoding_sessions) == 1
+        assert next(iter(coordinator.transcoding_sessions.values())).session_id == "session-1"
 
 
 class TestCoordinatorGetSession:
@@ -1770,6 +1777,414 @@ class TestCoordinatorPlaybackEvents:
         # Should have fired playback_resumed event
         resumed_events = [e for e in events if e.get("type") == "playback_resumed"]
         assert len(resumed_events) >= 1
+
+
+class TestCoordinatorTranscodingTelemetry:
+    """Telemetry includes sessions filtered from media-player entities."""
+
+    @pytest.mark.asyncio
+    async def test_transcoding_sessions_include_filtered_sessions(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Keep telemetry from sessions without remote control."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        mock_emby_client.async_get_sessions = AsyncMock(
+            return_value=[
+                {
+                    "Id": "session-filtered",
+                    "Client": "Emby Theater",
+                    "DeviceId": "device-filtered",
+                    "DeviceName": "Filtered Device",
+                    "SupportsRemoteControl": False,
+                    "TranscodingInfo": {
+                        "IsVideoDirect": False,
+                        "VideoCodec": "h264",
+                        "VideoDecoderIsHardware": True,
+                        "VideoEncoderIsHardware": True,
+                    },
+                }
+            ]
+        )
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+
+        await coordinator.async_refresh()
+        entities = coordinator.data
+
+        assert entities == {}
+        assert coordinator.transcoding_sessions is not None
+        assert (
+            next(iter(coordinator.transcoding_sessions.values())).transcoding_class
+            == "full_hardware"
+        )
+
+        # A telemetry-only change for an ignored session still publishes so
+        # server-level sensors receive coordinator listener callbacks.
+        listener = MagicMock()
+        coordinator.async_add_listener(listener)
+        mock_emby_client.async_get_sessions.return_value = [
+            {
+                "Id": "session-filtered",
+                "Client": "Emby Theater",
+                "DeviceId": "device-filtered",
+                "DeviceName": "Filtered Device",
+                "SupportsRemoteControl": False,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": True,
+                },
+            }
+        ]
+        await coordinator.async_refresh()
+        assert listener.call_count == 1
+
+        coordinator.last_update_success = False
+        assert coordinator.transcoding_sessions is None
+
+    @pytest.mark.asyncio
+    async def test_same_device_distinct_sessions_keep_transcoding_telemetry(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Retain all same-device sessions regardless of source ordering."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        def frame(session_id: str, hardware: bool, remote: bool = False) -> dict[str, object]:
+            return {
+                "Id": session_id,
+                "Client": "Emby Theater",
+                "DeviceId": "shared-device",
+                "DeviceName": "Shared Device",
+                "SupportsRemoteControl": remote,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": hardware,
+                    "VideoEncoderIsHardware": hardware,
+                },
+            }
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+        software = frame("session-software", False)
+        hardware = frame("session-hardware", True)
+
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=[software, hardware])
+        await coordinator.async_refresh()
+        assert coordinator.transcoding_sessions is not None
+        assert {item.session_id for item in coordinator.transcoding_sessions.values()} == {
+            "session-software",
+            "session-hardware",
+        }
+        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+
+        # REST order changes must not drop either independent session.
+        mock_emby_client.async_get_sessions.return_value = [hardware, software]
+        await coordinator.async_refresh()
+        assert coordinator.transcoding_sessions is not None
+        assert {s.transcoding_class for s in coordinator.transcoding_sessions.values()} == {
+            "software",
+            "full_hardware",
+        }
+        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+
+        # WebSocket path preserves session IDs too, in either order.
+        coordinator._process_sessions_data([software, hardware])
+        first = coordinator.transcoding_sessions
+        coordinator._process_sessions_data([hardware, software])
+        second = coordinator.transcoding_sessions
+        assert first is not None and second is not None
+        assert first == second
+        assert {item.session_id: item.transcoding_class for item in second.values()} == {
+            "session-software": "software",
+            "session-hardware": "full_hardware",
+        }
+
+        changed_software = frame("session-software", True)
+        changed_hardware = frame("session-hardware", False)
+        listener = MagicMock()
+        coordinator.async_add_listener(listener)
+        coordinator._process_sessions_data([changed_software, changed_hardware])
+        assert listener.call_count == 1
+        assert {
+            item.session_id: item.transcoding_class
+            for item in coordinator.transcoding_sessions.values()
+        } == {
+            "session-software": "full_hardware",
+            "session-hardware": "software",
+        }
+
+    @pytest.mark.asyncio
+    async def test_websocket_telemetry_only_change_notifies_global_only(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Publish transcode class changes without notifying device listeners."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass=hass,
+            client=mock_emby_client,
+            server_id="server-123",
+            server_name="Test Server",
+            config_entry=mock_config_entry,
+        )
+        frame = {
+            "Id": "session-1",
+            "Client": "Emby Theater",
+            "DeviceId": "device-1",
+            "DeviceName": "Living Room",
+            "SupportsRemoteControl": True,
+            "TranscodingInfo": {
+                "IsVideoDirect": False,
+                "VideoCodec": "h264",
+                "VideoDecoderIsHardware": True,
+                "VideoEncoderIsHardware": True,
+            },
+        }
+        coordinator._process_sessions_data([frame])
+        global_listener = MagicMock()
+        device_listener = MagicMock()
+        coordinator.async_add_listener(global_listener)
+        coordinator.async_add_listener(device_listener, context=frozenset({"device-1"}))
+
+        changed = {
+            **frame,
+            "TranscodingInfo": {**frame["TranscodingInfo"], "VideoEncoderIsHardware": False},
+        }
+        coordinator._process_sessions_data([changed])
+
+        assert coordinator.data["device-1"].transcoding_class == "mixed"
+        global_listener.assert_called_once()
+        device_listener.assert_not_called()
+        assert coordinator.data["device-1"].transcoding_class == "mixed"
+
+        # An identical snapshot after the telemetry update is not publishable.
+        assert not coordinator._has_publishable_change(coordinator.data, coordinator.data)
+        assert (
+            next(
+                session
+                for session in coordinator.transcoding_sessions.values()
+                if session.session_id == "session-1"
+            ).transcoding_class
+            == "mixed"
+        )
+
+    @pytest.mark.asyncio
+    async def test_poll_telemetry_change_publishes_current_entity_snapshot(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """A telemetry-only poll must not leave coordinator data stale."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        def frame(hardware: bool) -> dict[str, object]:
+            return {
+                "Id": "session-1",
+                "Client": "Emby Theater",
+                "DeviceId": "device-1",
+                "DeviceName": "Living Room",
+                "SupportsRemoteControl": True,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": hardware,
+                    "VideoEncoderIsHardware": hardware,
+                },
+            }
+
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=[frame(True)])
+        coordinator = EmbyDataUpdateCoordinator(
+            hass, mock_emby_client, "server", "Server", mock_config_entry
+        )
+        await coordinator.async_refresh()
+        mock_emby_client.async_get_sessions.return_value = [frame(False)]
+        await coordinator.async_refresh()
+
+        assert coordinator.data["device-1"].transcoding_class == "software"
+        assert (
+            next(
+                session
+                for session in coordinator.transcoding_sessions.values()
+                if session.session_id == "session-1"
+            ).transcoding_class
+            == "software"
+        )
+
+    @pytest.mark.asyncio
+    async def test_websocket_parse_failure_does_not_publish_partial_transcode_count(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """A malformed WS session leaves the previous telemetry snapshot intact."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coordinator = EmbyDataUpdateCoordinator(
+            hass, mock_emby_client, "server", "Server", mock_config_entry
+        )
+        good = {
+            "Id": "transcoding",
+            "Client": "Emby Theater",
+            "DeviceId": "device-1",
+            "DeviceName": "Device",
+            "SupportsRemoteControl": False,
+            "UserId": "user-1",
+            "NowPlayingItem": {"Id": "item-1", "Name": "Movie"},
+            "PlayState": {"PositionTicks": 10_000_000, "IsPaused": False},
+            "TranscodingInfo": {
+                "IsVideoDirect": False,
+                "VideoCodec": "h264",
+                "VideoDecoderIsHardware": False,
+                "VideoEncoderIsHardware": False,
+            },
+        }
+        coordinator._process_sessions_data([good])
+        before = coordinator.transcoding_sessions
+        playback_before = coordinator._playback_sessions.copy()
+        watch_before = coordinator._user_watch_times.copy()
+        malformed = {
+            **good,
+            "Id": "broken",
+            "DeviceId": "device-2",
+            "NowPlayingItem": {"Name": "missing id"},
+        }
+
+        coordinator._process_sessions_data([good, malformed])
+
+        assert coordinator.transcoding_sessions == before
+        assert coordinator._playback_sessions == playback_before
+        assert coordinator._user_watch_times == watch_before
+
+    async def test_poll_telemetry_preserves_duplicate_and_blank_session_ids(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """Telemetry keys distinguish duplicate and missing Emby IDs."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        def frame(device: str, session_id: str) -> dict[str, object]:
+            return {
+                "Id": session_id,
+                "Client": "Emby Theater",
+                "DeviceId": device,
+                "DeviceName": device,
+                "SupportsRemoteControl": False,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": False,
+                    "VideoEncoderIsHardware": False,
+                },
+            }
+
+        mock_emby_client.async_get_sessions = AsyncMock(
+            return_value=[
+                frame("one", "duplicate"),
+                frame("two", "duplicate"),
+                frame("two", "duplicate"),
+                frame("two", "duplicate"),
+                frame("five", ""),
+                frame("six", ""),
+            ]
+        )
+        coordinator = EmbyDataUpdateCoordinator(
+            hass, mock_emby_client, "server", "Server", mock_config_entry
+        )
+        await coordinator.async_refresh()
+        assert set(coordinator.transcoding_sessions) == {
+            "duplicate",
+            "duplicate#device:two",
+            "duplicate#device:two#2",
+            "duplicate#device:two#3",
+            "device:five",
+            "device:six",
+        }
+        assert len(coordinator.transcoding_sessions) == 6
+        assert (
+            sum(item.has_transcoding_info for item in coordinator.transcoding_sessions.values())
+            == 6
+        )
+
+    @pytest.mark.asyncio
+    async def test_poll_parse_failure_skips_malformed_session_and_keeps_valid_telemetry(
+        self,
+        hass: HomeAssistant,
+        mock_emby_client: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
+    ) -> None:
+        """A malformed row is skipped while valid telemetry remains available."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        valid = {
+            "Id": "transcoding",
+            "Client": "Emby Theater",
+            "DeviceId": "device-1",
+            "DeviceName": "Device",
+            "SupportsRemoteControl": False,
+            "TranscodingInfo": {
+                "IsVideoDirect": False,
+                "VideoCodec": "h264",
+                "VideoDecoderIsHardware": False,
+                "VideoEncoderIsHardware": False,
+            },
+        }
+        malformed = {
+            **valid,
+            "Id": "broken",
+            "DeviceId": "device-2",
+            "NowPlayingItem": {"Name": "missing id"},
+        }
+        mock_emby_client.async_get_sessions = AsyncMock(return_value=[valid])
+        coordinator = EmbyDataUpdateCoordinator(
+            hass, mock_emby_client, "server", "Server", mock_config_entry
+        )
+        await coordinator.async_refresh()
+        previous = coordinator.transcoding_sessions
+        listener_observations: list[dict[str, object] | None] = []
+        coordinator.async_add_listener(
+            lambda: listener_observations.append(
+                {
+                    "success": coordinator.last_update_success,
+                    "telemetry": coordinator.transcoding_sessions,
+                }
+            )
+        )
+
+        mock_emby_client.async_get_sessions.return_value = [valid, malformed]
+        await coordinator.async_refresh()
+
+        assert coordinator.last_update_success
+        assert coordinator._transcoding_sessions == previous
+        assert coordinator.transcoding_sessions is not None
+        assert len(coordinator.transcoding_sessions) == 1
+        assert next(iter(coordinator.transcoding_sessions.values())).session_id == "transcoding"
+        assert listener_observations == []
 
 
 class TestCoordinatorIgnoreWebPlayers:
