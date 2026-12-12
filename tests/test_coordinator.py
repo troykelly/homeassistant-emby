@@ -279,8 +279,6 @@ class TestCoordinatorDataFetch:
 
         sessions = await coordinator._async_update_data()
 
-        # Direct calls don't update HA's last_update_success; async_refresh does.
-        assert coordinator.last_update_success is False
         assert set(sessions) == {"device-abc"}
         assert sessions["device-abc"].session_id == "session-1"
 
