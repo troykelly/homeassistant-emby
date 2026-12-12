@@ -814,7 +814,6 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         telemetry_keys: set[str] = set()
         active_devices = _active_device_ids(sessions_data)
         ignore_web = self.ignore_web_players
-        parse_failed = False
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
@@ -837,7 +836,6 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     continue
                 sessions[session.device_id] = session
             except (KeyError, ValueError) as err:
-                parse_failed = True
                 _LOGGER.warning(
                     "Failed to parse session data: %s - %s",
                     err,
@@ -845,10 +843,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 )
                 continue
 
-        if parse_failed:
-            raise UpdateFailed(
-                "Failed to parse one or more sessions; telemetry snapshot is incomplete"
-            )
+        # Polls skip malformed rows to preserve the established partial-refresh behavior.
+        # WebSocket frames remain atomic in _process_sessions_data.
 
         # Issue #373: the authoritative REST snapshot retires unlisted records too.
         self._reconcile_playback_with_snapshot(active_devices)

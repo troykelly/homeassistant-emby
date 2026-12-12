@@ -2102,13 +2102,13 @@ class TestCoordinatorTranscodingTelemetry:
         )
 
     @pytest.mark.asyncio
-    async def test_poll_parse_failure_does_not_publish_partial_transcode_count(
+    async def test_poll_parse_failure_skips_malformed_session_and_keeps_valid_telemetry(
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
         mock_config_entry: EmbyConfigEntry,
     ) -> None:
-        """A malformed active session makes the telemetry snapshot unavailable."""
+        """A malformed row is skipped while valid telemetry remains available."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         valid = {
@@ -2149,10 +2149,12 @@ class TestCoordinatorTranscodingTelemetry:
         mock_emby_client.async_get_sessions.return_value = [valid, malformed]
         await coordinator.async_refresh()
 
-        assert not coordinator.last_update_success
+        assert coordinator.last_update_success
         assert coordinator._transcoding_sessions == previous
-        assert coordinator.transcoding_sessions is None
-        assert listener_observations == [{"success": False, "telemetry": None}]
+        assert coordinator.transcoding_sessions is not None
+        assert len(coordinator.transcoding_sessions) == 1
+        assert next(iter(coordinator.transcoding_sessions.values())).session_id == "transcoding"
+        assert listener_observations == []
 
 
 class TestCoordinatorIgnoreWebPlayers:
