@@ -424,3 +424,28 @@ def test_joiner_only_text_counts_as_blank() -> None:
     )
     with pytest.raises(ai.InvalidModelOutput):
         ai.review_plan({"summary": "\u200d\u200b", "verdict": "comment"}, 1)
+
+
+def test_existing_priority_check_ignores_case() -> None:
+    raw = {
+        "add_labels": ["priority: high"],
+        "remove_labels": [],
+        "comment": None,
+        "duplicate_of": None,
+    }
+    plan = ai.triage_plan(raw, ALLOWED, 4, current_labels=["Priority: Low"])
+    assert "priority: high" not in plan.add_labels
+
+
+@pytest.mark.parametrize("text", ["\ufe0f", "\u200d\u2060\ufeff", "\u00ad \u034f"])
+def test_default_ignorable_text_is_blank(text: str) -> None:
+    assert ai._has_content(text) is False
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan({"summary": text, "verdict": "comment"}, 1)
+
+
+def test_review_rejects_text_whose_visible_part_is_cut_away() -> None:
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan(
+            {"summary": "\u200d" * (ai.MAX_REVIEW * 2) + "late", "verdict": "comment"}, 1
+        )

@@ -21,6 +21,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -219,12 +220,16 @@ def sanitize(text: str) -> str:
     return text
 
 
-_INVISIBLE = re.compile(r"[\s\u200b-\u200f\u2060\ufeff]+")
-
-
 def _has_content(text: str) -> bool:
-    """True when the text has a visible character after sanitising."""
-    return _INVISIBLE.sub("", sanitize(text)) != ""
+    """True when the text has a visible character after sanitising.
+
+    Whitespace, format characters (Cf: joiners, BOM, soft hyphen) and
+    combining or variation marks (Mn/Me) do not count as visible.
+    """
+    return any(
+        not ch.isspace() and unicodedata.category(ch) not in {"Cf", "Mn", "Me"}
+        for ch in sanitize(text)
+    )
 
 
 def _literal_body(block: str) -> str:
@@ -315,7 +320,7 @@ def triage_plan(
     if len(priorities) > 1:
         raise InvalidModelOutput(f"more than one priority: {sorted(priorities)}")
     # Never add a second priority to an issue that already has one.
-    has_priority = any(label.startswith("priority: ") for label in current_labels or [])
+    has_priority = any(label.casefold().startswith("priority:") for label in current_labels or [])
     if has_priority:
         add = [label for label in add if not label.startswith("priority: ")]
     is_duplicate = duplicate is not None and duplicate in known_issues
@@ -414,7 +419,10 @@ def review_plan(raw: object, pr_number: int, diff_truncated: bool = False) -> Re
     footer = (
         f"\n\n---\n_AI review via LLAP.{partial} Recommendation: **{verdict}** (advisory only)._"
     )
-    body = fragment(summary.strip(), MAX_REVIEW - len(footer)) + footer
+    block = fragment(summary.strip(), MAX_REVIEW - len(footer))
+    if not _has_content(_literal_body(block)):
+        raise InvalidModelOutput("review summary has no visible content")
+    body = block + footer
     return ReviewPlan(pr_number=pr_number, body=body, verdict_note=verdict)
 
 
