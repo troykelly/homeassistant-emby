@@ -13,12 +13,10 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.media_source.const import MEDIA_SOURCE_DATA
 from homeassistant.core import HomeAssistant
 
-from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
-from custom_components.embymedia.media_source import EmbyMediaSource
+from custom_components.embymedia.media_source import DATA_EMBY_MEDIA_SOURCE, EmbyMediaSource
 
 SERVER_ID = "server-1"
 ENTRY_A = "entry-a"
@@ -112,7 +110,7 @@ class TestPlaybackStoppedRetiresAudio:
         """AC 1: the PlaySessionId of a stopped playback releases its record."""
         hass = _mock_hass()
         source = EmbyMediaSource(hass)
-        hass.data = {MEDIA_SOURCE_DATA: {DOMAIN: source}}
+        hass.data = {DATA_EMBY_MEDIA_SOURCE: source}
         source.register_session(ENTRY_A, "play-42", DEVICE_ID)
         coordinator = _coordinator(hass, ENTRY_A)
 
@@ -127,7 +125,7 @@ class TestPlaybackStoppedRetiresAudio:
         """AC 2: a stop for one play session keeps a concurrent one."""
         hass = _mock_hass()
         source = EmbyMediaSource(hass)
-        hass.data = {MEDIA_SOURCE_DATA: {DOMAIN: source}}
+        hass.data = {DATA_EMBY_MEDIA_SOURCE: source}
         source.register_session(ENTRY_A, "play-42", DEVICE_ID)
         source.register_session(ENTRY_A, "play-43", DEVICE_ID)
         coordinator = _coordinator(hass, ENTRY_A)

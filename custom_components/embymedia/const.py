@@ -30,6 +30,7 @@ class EmbyRuntimeData:
         server_coordinator: EmbyServerCoordinator,
         library_coordinator: EmbyLibraryCoordinator,
         discovery_coordinators: dict[str, EmbyDiscoveryCoordinator] | None = None,
+        server_device_id: str | None = None,
     ) -> None:
         """Initialize runtime data.
 
@@ -38,11 +39,14 @@ class EmbyRuntimeData:
             server_coordinator: Coordinator for server status data.
             library_coordinator: Coordinator for library counts data.
             discovery_coordinators: Optional dict of user_id -> coordinator for discovery data.
+            server_device_id: Device registry ID of this entry's server device, or None
+                when Home Assistant does not support linking by ``via_device_id``.
         """
         self.session_coordinator = session_coordinator
         self.server_coordinator = server_coordinator
         self.library_coordinator = library_coordinator
         self.discovery_coordinators = discovery_coordinators or {}
+        self.server_device_id = server_device_id
 
     # Provide backward compatibility as the old coordinator
     @property
@@ -293,7 +297,7 @@ class EmbyItemsResponse(TypedDict):
 
     Items: list[EmbyBrowseItem]
     TotalRecordCount: int
-    StartIndex: int
+    StartIndex: NotRequired[int]
 
 
 # =============================================================================

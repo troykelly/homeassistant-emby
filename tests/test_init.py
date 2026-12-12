@@ -9,6 +9,7 @@ import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
@@ -28,6 +29,7 @@ from .conftest import (
     create_mock_library_coordinator,
     create_mock_server_coordinator,
     create_mock_session_coordinator,
+    get_entry_device,
 )
 
 
@@ -470,8 +472,6 @@ class TestServerDeviceRegistration:
         This fixes the via_device warning where entities reference
         a server device that doesn't exist yet.
         """
-        from homeassistant.helpers import device_registry as dr
-
         mock_config_entry.add_to_hass(hass)
 
         session_coordinator = create_mock_session_coordinator()
@@ -501,12 +501,11 @@ class TestServerDeviceRegistration:
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
             # Verify server device was registered
-            device_registry = dr.async_get(hass)
-            server_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, mock_server_info["Id"])}
+            server_device = get_entry_device(
+                hass, mock_config_entry.entry_id, (DOMAIN, mock_server_info["Id"])
             )
 
-            assert server_device is not None
+            assert server_device.identifiers == {(DOMAIN, mock_server_info["Id"])}
             assert server_device.manufacturer == "Emby"
             assert server_device.model == "Emby Server"
             assert server_device.name == mock_server_info["ServerName"]
@@ -520,8 +519,6 @@ class TestServerDeviceRegistration:
         mock_server_info: dict[str, Any],
     ) -> None:
         """Test server device is linked to config entry."""
-        from homeassistant.helpers import device_registry as dr
-
         mock_config_entry.add_to_hass(hass)
 
         session_coordinator = create_mock_session_coordinator()
@@ -550,13 +547,12 @@ class TestServerDeviceRegistration:
 
             await hass.config_entries.async_setup(mock_config_entry.entry_id)
 
-            device_registry = dr.async_get(hass)
-            server_device = device_registry.async_get_device(
-                identifiers={(DOMAIN, mock_server_info["Id"])}
+            # Issue #522: DeviceEntry.config_entries is deprecated in HA 2026.10. Ask the
+            # registry which devices the entry owns; this works on every supported HA.
+            owned = dr.async_entries_for_config_entry(
+                dr.async_get(hass), mock_config_entry.entry_id
             )
-
-            assert server_device is not None
-            assert mock_config_entry.entry_id in server_device.config_entries
+            assert [device.identifiers for device in owned] == [{(DOMAIN, mock_server_info["Id"])}]
 
 
 class TestWebSocketSetup:

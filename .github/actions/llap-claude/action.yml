@@ -1,0 +1,114 @@
+name: Claude Code via LLAP
+description: >-
+  Run the Claude Code CLI headless through the LLAP gateway (never the vendor
+  directly). The model gets no tools, no GitHub token, no repository settings
+  and an isolated home and working directory. It reads a prompt file and
+  writes a JSON result that must match a schema; a trusted step applies it.
+
+inputs:
+  llap-api-url:
+    description: LLAP gateway base URL (no /v1). Must equal the trusted origin.
+    required: true
+  llap-api-token:
+    description: Dedicated LLAP proxy key (prx-...) for CI.
+    required: true
+  prompt-file:
+    description: Path to the prompt file.
+    required: true
+  schema-file:
+    description: Path to the JSON Schema for the structured output.
+    required: true
+  result-file:
+    description: Path where the Claude Code JSON result is written.
+    required: true
+  model:
+    description: LLAP model id.
+    required: false
+    default: claude-sonnet-5-5
+  max-budget-usd:
+    description: Spend cap for one run.
+    required: false
+    default: "2"
+  claude-code-version:
+    description: >-
+      Claude Code CLI version. Keep it at the build that LLAP emulates
+      (see LLAP install.sh, _llap_configure_claude).
+    required: false
+    default: "2.1.337"
+
+runs:
+  using: composite
+  steps:
+    - name: Check LLAP configuration
+      shell: bash
+      env:
+        LLAP_API_URL: ${{ inputs.llap-api-url }}
+        LLAP_API_TOKEN: ${{ inputs.llap-api-token }}
+        LLAP_TRUSTED_ORIGIN: https://llap.sy1.ovh.aperim.net
+      run: |
+        if [ -z "$LLAP_API_URL" ] || [ -z "$LLAP_API_TOKEN" ]; then
+          echo "::error::LLAP_API_URL (variable) and LLAP_API_TOKEN (secret) must be set; refusing to run without LLAP."
+          exit 1
+        fi
+        case "$LLAP_API_TOKEN" in
+          prx-*) ;;
+          *) echo "::error::LLAP_API_TOKEN must be an LLAP proxy key (prx-...)."; exit 1 ;;
+        esac
+        # Only the LLAP gateway may receive the prompt and the key.
+        if [ "$LLAP_API_URL" != "$LLAP_TRUSTED_ORIGIN" ]; then
+          echo "::error::LLAP_API_URL must be exactly $LLAP_TRUSTED_ORIGIN; refusing to send the key elsewhere."
+          exit 1
+        fi
+
+    - name: Install Claude Code ${{ inputs.claude-code-version }}
+      shell: bash
+      env:
+        CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+      run: |
+        npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+        claude --version
+
+    - name: Run Claude Code through LLAP (no tools, no GitHub token)
+      shell: bash
+      env:
+        LLAP_API_URL: ${{ inputs.llap-api-url }}
+        LLAP_API_TOKEN: ${{ inputs.llap-api-token }}
+        PROMPT_FILE: ${{ inputs.prompt-file }}
+        SCHEMA_FILE: ${{ inputs.schema-file }}
+        RESULT_FILE: ${{ inputs.result-file }}
+        CLAUDE_MODEL: ${{ inputs.model }}
+        MAX_BUDGET: ${{ inputs.max-budget-usd }}
+      run: |
+        # Isolated home and an empty working directory: no user or project
+        # settings, CLAUDE.md, hooks, MCP servers or repository files.
+        jail="$(mktemp -d)"
+        mkdir "$jail/home" "$jail/work" "$jail/tmp"
+        # Clean environment: only the LLAP wiring from LLAP install.sh. No
+        # GitHub token, vendor key, OAuth slot or alternate backend selector.
+        (
+          cd "$jail/work"
+          env -i \
+            PATH="$PATH" HOME="$jail/home" TMPDIR="$jail/tmp" LANG=C.UTF-8 \
+            ANTHROPIC_BASE_URL="$LLAP_API_URL" \
+            ANTHROPIC_AUTH_TOKEN="$LLAP_API_TOKEN" \
+            ENABLE_PROMPT_CACHING_1H=1 \
+            CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+            DISABLE_AUTOUPDATER=1 \
+            CLAUDE_CODE_GATEWAY_HINT_HEADERS=1 \
+            claude -p --output-format json \
+              --model "$CLAUDE_MODEL" \
+              --max-turns 3 \
+              --max-budget-usd "$MAX_BUDGET" \
+              --tools "" \
+              --restricted \
+              --strict-mcp-config \
+              --setting-sources "" \
+              --json-schema "$(cat "$SCHEMA_FILE")" \
+              < "$PROMPT_FILE" > "$RESULT_FILE"
+        )
+        rm -rf "$jail"
+        jq -r '"model(s): \(.modelUsage // {} | keys | join(", "))  turns: \(.num_turns)  cost_usd: \(.total_cost_usd)  is_error: \(.is_error)"' "$RESULT_FILE"
+        if [ "$(jq -r '.is_error' "$RESULT_FILE")" != "false" ]; then
+          echo "::error::Claude Code reported an error (subtype: $(jq -r '.subtype' "$RESULT_FILE"))."
+          exit 1
+        fi
