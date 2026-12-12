@@ -277,10 +277,20 @@ class TestCoordinatorDataFetch:
             config_entry=mock_config_entry,
         )
 
-        with pytest.raises(UpdateFailed, match="telemetry snapshot is incomplete"):
-            await coordinator._async_update_data()
+        sessions = await coordinator._async_update_data()
 
-        # The invalid row must not let a partial telemetry count look successful.
+        # Direct calls don't update HA's last_update_success; async_refresh does.
+        assert coordinator.last_update_success is False
+        assert set(sessions) == {"device-abc"}
+        assert sessions["device-abc"].session_id == "session-1"
+        assert coordinator.transcoding_sessions is not None
+        assert len(coordinator.transcoding_sessions) == 1
+        assert next(iter(coordinator.transcoding_sessions.values())).session_id == "session-1"
+
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success is True
+        assert coordinator.data is not None
+        assert coordinator.data["device-abc"].session_id == "session-1"
 
 
 class TestCoordinatorGetSession:
