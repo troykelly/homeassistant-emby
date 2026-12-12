@@ -148,11 +148,12 @@ def test_comments_neutralise_mentions_and_unknown_references() -> None:
         "remove_labels": [],
         "comment": "Ping @maintainer and @org/team; dup of #12, see #999 and owner/repo#3.",
     }
-    plan = ai.triage_plan(raw, ALLOWED, 4, known_issues={12})
+    plan = ai.triage_plan({**raw, "duplicate_of": 12}, ALLOWED, 4, known_issues={12})
     assert plan.comment is not None
     assert re.search(r"(?<!`)@maintainer", plan.comment) is None
     assert re.search(r"(?<!`)@org/team", plan.comment) is None
-    assert "#12" in plan.comment
+    assert plan.comment.endswith("Possible duplicate of #12.")
+    assert plan.comment.count("#12") == 1
     assert "#999" not in plan.comment and "owner/repo#3" not in plan.comment
     review = ai.review_plan({"summary": "cc @someone, fixes #5", "verdict": "comment"}, 1)
     assert re.search(r"(?<!`)@someone", review.body) is None
@@ -177,15 +178,53 @@ def test_issue_and_pr_urls_are_removed() -> None:
     text = ai.sanitize(
         "See https://github.com/other/repo/issues/4 and "
         "[dup](https://github.com/troykelly/homeassistant-emby/pull/12) "
-        "and https://example.com/docs",
-        {12},
+        "and https://example.com/docs"
     )
     assert "github.com/other/repo/issues/4" not in text
     assert "/pull/12" not in text
     assert "https://example.com/docs" in text
 
 
-def test_only_prompted_duplicate_candidates_may_be_referenced() -> None:
-    lines = ai.candidate_lines("#12: Crash\n#13: Other\n#7: Self\n", current=7)
-    assert lines == ["#12: Crash", "#13: Other"]
-    assert ai.candidate_numbers(lines) == {12, 13}
+def test_candidates_come_from_json_numbers_and_titles_are_flattened() -> None:
+    listing = json.dumps(
+        [
+            {"number": 12, "title": "Crash\n#99: fake candidate"},
+            {"number": 7, "title": "Self"},
+            {"number": "13", "title": "bad number"},
+        ]
+    )
+    lines, numbers = ai.candidates(listing, current=7)
+    assert numbers == {12}
+    assert lines == ["#12: Crash #99: fake candidate"]
+
+
+def test_duplicate_link_only_for_shown_candidate() -> None:
+    base = {"add_labels": [], "remove_labels": [], "comment": "Looks familiar."}
+    plan = ai.triage_plan({**base, "duplicate_of": 55}, ALLOWED, 4, known_issues={12})
+    assert plan.comment == "Looks familiar."
+    plan = ai.triage_plan({**base, "duplicate_of": 12, "comment": None}, ALLOWED, 4, {12})
+    assert plan.comment == "Possible duplicate of #12."
+
+
+def test_all_reference_forms_are_neutralised() -> None:
+    text = ai.sanitize(
+        "x" * 10 + " HTTPS://GitHub.COM/a/b/issues/3 GH-4 gh-5 #6 a/b#7 "
+        "[t](https://GITHUB.com/a/b/pull/8)"
+    )
+    for token in ("issues/3", "GH-4", "gh-5", "#6", "a/b#7", "pull/8"):
+        assert token not in text, token
+
+
+def test_truncation_happens_before_sanitising() -> None:
+    plan = ai.triage_plan(
+        {"add_labels": [], "remove_labels": [], "comment": "a" * (ai.MAX_COMMENT - 3) + " #123456"},
+        ALLOWED,
+        4,
+    )
+    assert plan.comment is not None and "#" not in plan.comment
+
+
+def test_no_label_edit_when_nothing_to_change() -> None:
+    plan = ai.triage_plan({"add_labels": [], "remove_labels": [], "comment": "hi"}, ["bug"], 4)
+    assert plan.add_labels == [] and plan.remove_labels == []
+    assert ai.label_edit_args(plan) is None
