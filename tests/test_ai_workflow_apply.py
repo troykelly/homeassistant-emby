@@ -60,6 +60,7 @@ def test_triage_plan_keeps_only_allowed_labels_and_triggering_issue() -> None:
         "add_labels": ["bug", "priority: high", "admin", "ai-triaged"],
         "remove_labels": ["needs-triage", "not-a-label"],
         "comment": "Please add debug logs.",
+        "duplicate_of": None,
     }
     plan = ai.triage_plan(raw, ALLOWED, issue_number=7)
 
@@ -71,7 +72,9 @@ def test_triage_plan_keeps_only_allowed_labels_and_triggering_issue() -> None:
 
 def test_triage_plan_always_marks_ai_triaged_and_bounds_comment() -> None:
     plan = ai.triage_plan(
-        {"add_labels": [], "remove_labels": [], "comment": "x" * 10_000}, ALLOWED, 3
+        {"add_labels": [], "remove_labels": [], "comment": "x" * 10_000, "duplicate_of": None},
+        ALLOWED,
+        3,
     )
     assert "ai-triaged" in plan.add_labels
     assert plan.comment is not None and len(plan.comment) <= ai.MAX_COMMENT
@@ -136,6 +139,7 @@ def test_triage_labels_follow_explicit_policy_not_repo_inventory() -> None:
         "add_labels": ["bug", "ship-verified", "needs-triage", "breaking-change"],
         "remove_labels": ["ai-triaged", "status: in-progress", "needs-info"],
         "comment": None,
+        "duplicate_of": None,
     }
     plan = ai.triage_plan(raw, repo_labels, 4)
     assert plan.add_labels == ["bug", "ai-triaged"]
@@ -214,7 +218,12 @@ def test_all_reference_forms_are_neutralised() -> None:
 
 def test_truncation_happens_before_sanitising() -> None:
     plan = ai.triage_plan(
-        {"add_labels": [], "remove_labels": [], "comment": "a" * (ai.MAX_COMMENT - 3) + " #123456"},
+        {
+            "add_labels": [],
+            "remove_labels": [],
+            "comment": "a" * (ai.MAX_COMMENT - 3) + " #123456",
+            "duplicate_of": None,
+        },
         ALLOWED,
         4,
     )
@@ -222,7 +231,9 @@ def test_truncation_happens_before_sanitising() -> None:
 
 
 def test_no_label_edit_when_nothing_to_change() -> None:
-    plan = ai.triage_plan({"add_labels": [], "remove_labels": [], "comment": "hi"}, ["bug"], 4)
+    plan = ai.triage_plan(
+        {"add_labels": [], "remove_labels": [], "comment": "hi", "duplicate_of": None}, ["bug"], 4
+    )
     assert plan.add_labels == [] and plan.remove_labels == []
     assert ai.label_edit_args(plan) is None
 
@@ -307,3 +318,39 @@ def test_huge_backtick_runs_cannot_exceed_limits() -> None:
 def test_carriage_returns_cannot_rebuild_links() -> None:
     assert LINKABLE.search(ai.sanitize("@\rname #\r12 https:\r//x").replace("\r", "")) is None
     assert LINKABLE.search(ai.fragment("@\rname #\r12 https:\r//x", 1000)) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"add_labels": [], "remove_labels": [], "comment": None},
+        {"add_labels": [], "remove_labels": [], "comment": None, "duplicate_of": None, "x": 1},
+    ],
+)
+def test_triage_requires_exact_schema_keys(raw: object) -> None:
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.triage_plan(raw, ALLOWED, 1)
+
+
+def test_review_requires_exact_schema_keys() -> None:
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan({"summary": "x", "verdict": "comment", "extra": 1}, 1)
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan({"summary": "x"}, 1)
+
+
+def test_duplicate_label_needs_a_shown_candidate() -> None:
+    allowed = [*ALLOWED, "status: duplicate"]
+    base = {"add_labels": ["status: duplicate"], "remove_labels": [], "comment": None}
+    assert (
+        "status: duplicate"
+        not in ai.triage_plan({**base, "duplicate_of": None}, allowed, 4, {12}).add_labels
+    )
+    assert (
+        "status: duplicate"
+        not in ai.triage_plan({**base, "duplicate_of": 55}, allowed, 4, {12}).add_labels
+    )
+    assert (
+        "status: duplicate"
+        in ai.triage_plan({**base, "duplicate_of": 12}, allowed, 4, {12}).add_labels
+    )

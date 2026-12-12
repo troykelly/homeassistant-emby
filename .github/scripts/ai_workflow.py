@@ -193,6 +193,12 @@ def _obj(value: object, name: str) -> JsonObject:
     return cast(JsonObject, value)
 
 
+def _exact_keys(data: JsonObject, schema: JsonObject) -> None:
+    expected = set(cast(list[str], schema["required"]))
+    if set(data) != expected:
+        raise InvalidModelOutput(f"output keys {sorted(data)} != schema {sorted(expected)}")
+
+
 def _str_list(value: object, name: str) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise InvalidModelOutput(f"{name} must be a list of strings")
@@ -279,6 +285,7 @@ def triage_plan(
 ) -> TriagePlan:
     """Validate model output and keep only policy labels that exist in the repo."""
     data = _obj(raw, "output")
+    _exact_keys(data, TRIAGE_SCHEMA)
     add = _str_list(data.get("add_labels"), "add_labels")
     remove = _str_list(data.get("remove_labels"), "remove_labels")
     comment = data.get("comment")
@@ -289,7 +296,12 @@ def triage_plan(
         raise InvalidModelOutput("duplicate_of must be an integer or null")
     existing = set(allowed)
     allowed_set = existing & TRIAGE_POLICY
-    add_ok = [label for label in dict.fromkeys(add) if label in allowed_set]
+    is_duplicate = duplicate is not None and duplicate in known_issues
+    add_ok = [
+        label
+        for label in dict.fromkeys(add)
+        if label in allowed_set and (label != "status: duplicate" or is_duplicate)
+    ]
     if ALWAYS_ADD in existing:
         add_ok.append(ALWAYS_ADD)
     remove_ok = [
@@ -297,11 +309,7 @@ def triage_plan(
     ]
     if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
-    note = (
-        f"Possible duplicate of #{duplicate}."
-        if duplicate is not None and duplicate in known_issues
-        else ""
-    )
+    note = f"Possible duplicate of #{duplicate}." if is_duplicate else ""
     text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2) if comment else ""
     if note:
         text = f"{text}\n\n{note}" if text else note
@@ -352,6 +360,7 @@ def review_prompt(event: JsonObject, diff: str) -> str:
 def review_plan(raw: object, pr_number: int) -> ReviewPlan:
     """Validate model output. The review is always posted as a COMMENT."""
     data = _obj(raw, "output")
+    _exact_keys(data, REVIEW_SCHEMA)
     summary = data.get("summary")
     verdict = data.get("verdict")
     if not isinstance(summary, str) or not summary.strip():
