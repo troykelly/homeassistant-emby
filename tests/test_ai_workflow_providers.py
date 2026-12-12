@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import shlex
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -119,3 +122,69 @@ def test_untrusted_event_text_is_not_interpolated_into_scripts() -> None:
             for step in cast(list[dict[str, object]], job.get("steps", [])):
                 run = str(step.get("run", ""))
                 assert "github.event" not in run, f"{name} interpolates event data into a script"
+
+
+def test_each_workflow_wires_both_llap_credentials_to_the_action() -> None:
+    """Each workflow must pass its URL and token to the LLAP composite action."""
+    for name in PROVIDER_WORKFLOWS:
+        steps = _ai_steps(name)
+        assert steps, f"{name} has no LLAP step"
+        for step in steps:
+            inputs = cast(dict[str, object], step.get("with", {}))
+            assert inputs.get("llap-api-url") == "${{ vars.LLAP_API_URL }}", name
+            assert inputs.get("llap-api-token") == "${{ secrets.LLAP_API_TOKEN }}", name
+
+
+def test_llap_action_fails_closed_without_credentials() -> None:
+    """Issue #532: execute the guard script and require failure for missing credentials."""
+    action = yaml.safe_load(ACTION_FILE.read_text(encoding="utf-8"))
+    assert isinstance(action, dict)
+    runs = cast(dict[str, object], action["runs"])
+    steps = cast(list[dict[str, object]], cast(dict[str, object], runs)["steps"])
+    guard = next(step for step in steps if step.get("name") == "Check LLAP configuration")
+    script = str(guard["run"])
+    trusted_environment = os.environ | {
+        "LLAP_API_URL": LLAP_ORIGIN,
+        "LLAP_API_TOKEN": "prx-test-token",
+        "LLAP_TRUSTED_ORIGIN": LLAP_ORIGIN,
+    }
+    valid = subprocess.run(
+        ["bash", "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env=trusted_environment,
+    )
+    assert valid.returncode == 0, "valid LLAP credentials must pass the action guard"
+
+    for missing in ("LLAP_API_URL", "LLAP_API_TOKEN"):
+        environment = trusted_environment | {missing: ""}
+        result = subprocess.run(
+            ["bash", "-c", script],
+            check=False,
+            capture_output=True,
+            text=True,
+            env=environment,
+        )
+        assert result.returncode != 0, f"the action must fail when {missing} is empty"
+
+
+def test_llap_action_does_not_fall_back_to_vendor_credentials() -> None:
+    """The executed model step must use LLAP credentials, never a vendor key."""
+    action = yaml.safe_load(ACTION_FILE.read_text(encoding="utf-8"))
+    assert isinstance(action, dict)
+    runs = cast(dict[str, object], action["runs"])
+    steps = cast(list[dict[str, object]], cast(dict[str, object], runs)["steps"])
+    model_step = next(step for step in steps if step.get("name", "").startswith("Run Claude Code"))
+    environment = cast(dict[str, object], model_step.get("env", {}))
+    assert environment.get("LLAP_API_URL") == "${{ inputs.llap-api-url }}"
+    assert environment.get("LLAP_API_TOKEN") == "${{ inputs.llap-api-token }}"
+    script = str(model_step["run"])
+    command = shlex.split(script.replace("\\\\\n", " "))
+    env_index = command.index("env")
+    assert command[env_index + 1] == "-i"
+    claude_index = command.index("claude", env_index + 2)
+    clean_environment = command[env_index + 2 : claude_index]
+    assert "ANTHROPIC_BASE_URL=$LLAP_API_URL" in clean_environment
+    assert "ANTHROPIC_AUTH_TOKEN=$LLAP_API_TOKEN" in clean_environment
+    assert not any(entry.startswith("ANTHROPIC_API_KEY=") for entry in clean_environment)
