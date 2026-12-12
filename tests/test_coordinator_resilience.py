@@ -205,13 +205,13 @@ class TestGracefulDegradation:
             "session-1",
             "session-2",
         }
-        assert coordinator.transcoding_sessions is not None
-        assert len(coordinator.transcoding_sessions) == 2
 
         await coordinator.async_refresh()
         assert coordinator.last_update_success is True
         assert coordinator.data is not None
         assert set(coordinator.data) == {"device-abc", "device-def"}
+        assert coordinator.transcoding_sessions is not None
+        assert len(coordinator.transcoding_sessions) == 2
 
     @pytest.mark.asyncio
     async def test_outage_warning_logged(
