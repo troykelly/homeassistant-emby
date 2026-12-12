@@ -81,7 +81,6 @@ _NEUTRALISE = (
     (re.compile(r"(www)(?=\.)", re.IGNORECASE), r"\1" + ZWJ),
     (re.compile(r"\b(gh)-(?=\d)", re.IGNORECASE), r"\1" + ZWJ + "-"),
 )
-_FENCE = re.compile(r"^\s{0,3}(```|~~~)", re.MULTILINE)
 
 JsonObject = dict[str, object]
 
@@ -212,12 +211,18 @@ def sanitize(text: str) -> str:
 
 
 def fragment(text: str, limit: int) -> str:
-    """Sanitise, cut to `limit` and close any open code fence."""
-    text = sanitize(text)[: max(limit - 8, 0)]
-    for marker in ("```", "~~~"):
-        if sum(1 for m in _FENCE.finditer(text) if m.group(1) == marker) % 2:
-            text += "\n" + marker
-    return text
+    """Render model text literally: sanitised, cut, inside one code block.
+
+    GitHub renders no links, images, HTML or mentions inside a code block. The
+    fence is longer than any backtick run in the text, so the text cannot close
+    it, and the trusted suffix that follows always renders as Markdown.
+    """
+    text = sanitize(text).replace("\r", "")
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    overhead = 2 * len(fence) + len("text\n\n")
+    text = text[: max(limit - overhead, 0)]
+    return f"{fence}text\n{text}\n{fence}"
 
 
 def candidates(listing_json: str, current: int) -> tuple[list[str], set[int]]:

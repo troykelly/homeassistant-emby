@@ -66,7 +66,7 @@ def test_triage_plan_keeps_only_allowed_labels_and_triggering_issue() -> None:
     assert plan.issue_number == 7
     assert plan.add_labels == ["bug", "priority: high", "ai-triaged"]
     assert plan.remove_labels == ["needs-triage"]
-    assert plan.comment == "Please add debug logs."
+    assert plan.comment == "```text\nPlease add debug logs.\n```"
 
 
 def test_triage_plan_always_marks_ai_triaged_and_bounds_comment() -> None:
@@ -95,7 +95,7 @@ def test_triage_plan_rejects_malformed_output(raw: object) -> None:
 def test_review_plan_never_approves_or_requests_changes() -> None:
     plan = ai.review_plan({"summary": "Looks fine.", "verdict": "approve"}, pr_number=9)
     assert plan.pr_number == 9
-    assert plan.body.startswith("Looks fine.")
+    assert plan.body.startswith("```text\nLooks fine.\n```")
     assert plan.verdict_note == "approve"
 
 
@@ -199,7 +199,7 @@ def test_candidates_come_from_json_numbers_and_titles_are_flattened() -> None:
 def test_duplicate_link_only_for_shown_candidate() -> None:
     base = {"add_labels": [], "remove_labels": [], "comment": "Looks familiar."}
     plan = ai.triage_plan({**base, "duplicate_of": 55}, ALLOWED, 4, known_issues={12})
-    assert plan.comment == "Looks familiar."
+    assert plan.comment == "```text\nLooks familiar.\n```"
     plan = ai.triage_plan({**base, "duplicate_of": 12, "comment": None}, ALLOWED, 4, {12})
     assert plan.comment == "Possible duplicate of #12."
 
@@ -253,9 +253,37 @@ def test_final_bodies_respect_limits_and_close_fences() -> None:
     )
     assert plan.comment is not None
     assert len(plan.comment) <= ai.MAX_COMMENT
-    assert plan.comment.count("```") % 2 == 0
+    assert _outside_literal(plan.comment).strip() == "Possible duplicate of #12."
     assert plan.comment.endswith("Possible duplicate of #12.")
     review = ai.review_plan({"summary": "~~~\n" + "#1 " * 50_000, "verdict": "comment"}, 1)
     assert len(review.body) <= ai.MAX_REVIEW
-    assert review.body.count("~~~") % 2 == 0
+    assert _outside_literal(review.body).strip().endswith("(advisory only)._")
     assert review.body.endswith("(advisory only)._")
+
+
+def _outside_literal(body: str) -> str:
+    """Return the body with its single literal code block removed."""
+    match = re.match(r"(`{3,})text\n.*?\n\1(?:\n|$)", body, re.DOTALL)
+    assert match is not None, body[:200]
+    inner = body[: match.end()]
+    assert inner.count(match.group(1)) == 2
+    return body[match.end() :]
+
+
+def test_model_text_is_rendered_literally() -> None:
+    hostile = (
+        "[x][1]\n\n[1]: https://github.com/a/b/issues/1\n<a href=x>a</a> <img src=y> "
+        "````` nested `````"
+    )
+    review = ai.review_plan({"summary": hostile, "verdict": "comment"}, 1)
+    rest = _outside_literal(review.body)
+    assert "<a" not in rest and "[1]" not in rest
+    assert rest.strip().endswith("(advisory only)._")
+    plan = ai.triage_plan(
+        {"add_labels": [], "remove_labels": [], "comment": hostile, "duplicate_of": 12},
+        ALLOWED,
+        4,
+        known_issues={12},
+    )
+    assert plan.comment is not None
+    assert _outside_literal(plan.comment).strip() == "Possible duplicate of #12."
