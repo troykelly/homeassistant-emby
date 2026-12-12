@@ -143,7 +143,7 @@ def test_triage_labels_follow_explicit_policy_not_repo_inventory() -> None:
     }
     plan = ai.triage_plan(raw, repo_labels, 4)
     assert plan.add_labels == ["bug", "ai-triaged"]
-    assert plan.remove_labels == ["needs-info", "needs-triage"]
+    assert plan.remove_labels == ["needs-triage"]
 
 
 def test_comments_neutralise_mentions_and_unknown_references() -> None:
@@ -449,3 +449,19 @@ def test_review_rejects_text_whose_visible_part_is_cut_away() -> None:
         ai.review_plan(
             {"summary": "\u200d" * (ai.MAX_REVIEW * 2) + "late", "verdict": "comment"}, 1
         )
+
+
+def test_model_cannot_remove_any_label() -> None:
+    raw = {
+        "add_labels": [],
+        "remove_labels": ["priority: low", "needs-info", "bug"],
+        "comment": None,
+        "duplicate_of": None,
+    }
+    plan = ai.triage_plan(raw, [*ALLOWED, "priority: low"], 4, current_labels=["priority: low"])
+    assert plan.remove_labels == ["needs-triage"]
+
+
+@pytest.mark.parametrize("text", ["\u3164", "\u2800\u2800", "\u115f\u1160\uffa0"])
+def test_blank_glyphs_are_blank(text: str) -> None:
+    assert ai._has_content(text) is False
