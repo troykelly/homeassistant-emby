@@ -152,6 +152,121 @@ class TestEmbyActiveSessionsSensor:
         assert sensor.native_value == 3
 
 
+class TestEmbyTranscodingSessionCountSensor:
+    """Tests for aggregate transcoding session counts."""
+
+    async def test_counts_unknown_and_known_transcodes(
+        self, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Include unknown transcode classification in the active total."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+        from custom_components.embymedia.sensor import EmbyTranscodingSessionCountSensor
+
+        known = MagicMock()
+        known.transcoding_class = "full_hardware"
+        known.has_transcoding_info = True
+        unknown = MagicMock()
+        unknown.transcoding_class = "unknown"
+        unknown.has_transcoding_info = True
+        unknown.play_state = None
+        direct = MagicMock()
+        direct.transcoding_class = "software"
+        direct.has_transcoding_info = True
+        # PlayMethod is not a source of transcode-classification telemetry.
+        known.play_state.play_method = "DirectPlay"
+        direct.play_state.play_method = "Transcode"
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {"known": known, "unknown": unknown, "direct": direct}
+        coordinator.transcoding_sessions = {
+            "known": known,
+            "unknown": unknown,
+            "direct": direct,
+        }
+        coordinator.last_update_success = True
+        coordinator.server_id = "test-server-id"
+        coordinator.server_name = "Test Server"
+        coordinator.config_entry = mock_config_entry
+
+        sensor = EmbyTranscodingSessionCountSensor(coordinator)
+        assert sensor.native_value == 3
+
+    async def test_reads_unfiltered_transcoding_sessions(
+        self, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Include ignored/nonremote server sessions from telemetry snapshot."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+        from custom_components.embymedia.sensor import EmbyTranscodingSessionCountSensor
+
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {"remote": MagicMock(has_transcoding_info=True)}
+        coordinator.transcoding_sessions = {
+            "remote": MagicMock(has_transcoding_info=True),
+            "ignored": MagicMock(has_transcoding_info=True),
+            "nonremote": MagicMock(has_transcoding_info=True),
+            "direct": MagicMock(has_transcoding_info=False),
+        }
+        coordinator.last_update_success = True
+        coordinator.server_id = "server"
+        coordinator.server_name = "Server"
+        coordinator.config_entry = mock_config_entry
+
+        assert EmbyTranscodingSessionCountSensor(coordinator).native_value == 3
+
+    async def test_returns_none_before_first_success(
+        self, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Expose unavailable telemetry before the first successful snapshot."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+        from custom_components.embymedia.sensor import EmbyTranscodingSessionCountSensor
+
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = None
+        coordinator.last_update_success = False
+        coordinator.server_id = "test-server-id"
+        coordinator.server_name = "Test Server"
+        coordinator.config_entry = mock_config_entry
+
+        sensor = EmbyTranscodingSessionCountSensor(coordinator)
+        assert sensor.native_value is None
+        assert sensor.available is False
+
+    async def test_returns_none_after_failed_update(
+        self, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Expose unavailable telemetry after a failed poll."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+        from custom_components.embymedia.sensor import EmbyTranscodingSessionCountSensor
+
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {"session": MagicMock(has_transcoding_info=True)}
+        coordinator.transcoding_sessions = {"session": MagicMock(has_transcoding_info=True)}
+        coordinator.last_update_success = False
+        coordinator.server_id = "test-server-id"
+        coordinator.server_name = "Test Server"
+        coordinator.config_entry = mock_config_entry
+
+        sensor = EmbyTranscodingSessionCountSensor(coordinator)
+        assert sensor.native_value is None
+        assert sensor.available is False
+
+    async def test_returns_zero_when_success_confirms_no_transcodes(
+        self, mock_config_entry: MockConfigEntry
+    ) -> None:
+        """Return zero when a successful snapshot confirms no transcodes."""
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+        from custom_components.embymedia.sensor import EmbyTranscodingSessionCountSensor
+
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {}
+        coordinator.transcoding_sessions = {}
+        coordinator.last_update_success = True
+        coordinator.server_id = "test-server-id"
+        coordinator.server_name = "Test Server"
+        coordinator.config_entry = mock_config_entry
+
+        assert EmbyTranscodingSessionCountSensor(coordinator).native_value == 0
+
+
 class TestEmbyPlayingSessionsSensor:
     """Tests for playing sessions sensor (issue #276).
 

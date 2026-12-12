@@ -108,6 +108,15 @@
       },
       "live_tv_enabled": {
         "name": "Live TV Enabled"
+      },
+      "transcoding_software": {
+        "name": "Software Video Transcoding"
+      },
+      "transcoding_mixed": {
+        "name": "Mixed Video Transcoding"
+      },
+      "transcoding_full_hardware": {
+        "name": "Full Hardware Video Transcoding"
       }
     },
     "sensor": {
@@ -122,6 +131,9 @@
       },
       "playing_sessions": {
         "name": "Playing Sessions"
+      },
+      "transcoding_sessions": {
+        "name": "Transcoding Sessions"
       },
       "movie_count": {
         "name": "Movies"

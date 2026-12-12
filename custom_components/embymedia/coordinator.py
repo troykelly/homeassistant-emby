@@ -100,6 +100,20 @@ def _whole_seconds(seconds: float) -> int:
     return int(seconds + _WHOLE_SECOND_EPSILON)
 
 
+def _telemetry_session_key(session: EmbySession, used: set[str]) -> str:
+    """Return a stable telemetry identity without including mutable class data."""
+    base = session.session_id or f"device:{session.device_id}"
+    key = base
+    if key in used:
+        key = f"{base}#device:{session.device_id}"
+    suffix = 2
+    while key in used:
+        key = f"{base}#device:{session.device_id}#{suffix}"
+        suffix += 1
+    used.add(key)
+    return key
+
+
 # Issue #395: message types whose Data is a JSON object. A non-object payload
 # for these is logged and skipped instead of raising out of the receive loop.
 # UserDeleted is excluded: its documented Data is a bare user-id string.
@@ -171,6 +185,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self.config_entry = config_entry
         self._user_id = user_id
         self._previous_sessions: set[str] = set()
+        self._transcoding_sessions: dict[str, EmbySession] = {}
+        self._published_transcoding_sessions: dict[str, EmbySession] = {}
         self._websocket: EmbyWebSocket | None = None
         self._websocket_enabled: bool = False
         self._websocket_receive_task: asyncio.Task[None] | None = None
@@ -220,6 +236,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._ws_consecutive_success: int = 0
         self._polling_disabled: bool = False
         self._health_check_task: asyncio.Task[None] | None = None
+
+    @property
+    def transcoding_sessions(self) -> dict[str, EmbySession] | None:
+        """Return all sessions for transcoding telemetry, before entity filters."""
+        if self.data is None or not self.last_update_success:
+            return None
+        return self._transcoding_sessions
 
     @property
     def user_id(self) -> str | None:
@@ -787,11 +810,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Parse sessions and index by device_id
         sessions: dict[str, EmbySession] = {}
+        telemetry_sessions: dict[str, EmbySession] = {}
+        telemetry_keys: set[str] = set()
         active_devices = _active_device_ids(sessions_data)
         ignore_web = self.ignore_web_players
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
+                telemetry_sessions[_telemetry_session_key(session, telemetry_keys)] = session
                 # Filter to only sessions that support remote control
                 # These are the ones we can create media players for
                 if not session.supports_remote_control:
@@ -817,8 +843,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 )
                 continue
 
+        # Polls skip malformed rows to preserve the established partial-refresh behavior.
+        # WebSocket frames remain atomic in _process_sessions_data.
+
         # Issue #373: the authoritative REST snapshot retires unlisted records too.
         self._reconcile_playback_with_snapshot(active_devices)
+        self._transcoding_sessions = telemetry_sessions
 
         # #355: roll over at local midnight on every refresh, not only on playback.
         self._roll_over_if_new_day()
@@ -830,12 +860,20 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Preserve the failed-to-healthy transition before HA marks the poll successful.
         self._notify_recovery = not self.last_update_success
         self._clear_stopped_positions(sessions)
-        # Issue #363: keep the published mapping when nothing exposed changed so
-        # HA's own data comparison suppresses listener callbacks.
+        # Issue #363: preserve the published mapping when no entity-visible change exists.
+        # Notify global listeners for telemetry-only changes without data replacement.
         previous = self.data
-        if previous is not None and not self._has_publishable_change(previous, sessions):
+        if previous is not None and not self._has_entity_change(previous, sessions):
+            if self._telemetry_changed():
+                self._published_transcoding_sessions = self._transcoding_sessions.copy()
+                self._published_sessions = sessions.copy()
+                self._pending_changed_devices = set()
+                self.async_update_listeners()
+                self._pending_changed_devices.clear()
+                return sessions
             return previous
 
+        self._published_transcoding_sessions = self._transcoding_sessions.copy()
         return sessions
 
     async def _attempt_recovery(self) -> None:
@@ -1248,11 +1286,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             sessions_data: List of session data dictionaries from the API.
         """
         sessions: dict[str, EmbySession] = {}
+        telemetry_sessions: dict[str, EmbySession] = {}
+        telemetry_keys: set[str] = set()
         active_devices = _active_device_ids(sessions_data)
+        parse_failed = False
+        playback_frames: list[EmbySessionResponse] = []
 
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
+                telemetry_sessions[_telemetry_session_key(session, telemetry_keys)] = session
                 # Ignored devices produce no sessions, playback tracking or events (#329).
                 if self._is_ignored_device(session):
                     continue
@@ -1261,14 +1304,22 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
                 # Track playback progress for sessions with active playback (Phase 18)
                 if session_data.get("NowPlayingItem"):
-                    self._track_playback_progress(session_data)
+                    playback_frames.append(session_data)
             except (KeyError, ValueError) as err:
+                parse_failed = True
                 _LOGGER.warning(
                     "Failed to parse session data from WebSocket: %s - %s",
                     err,
                     session_data.get("DeviceName", "Unknown"),
                 )
                 continue
+
+        if parse_failed:
+            return
+
+        for session_data in playback_frames:
+            self._track_playback_progress(session_data)
+        self._transcoding_sessions = telemetry_sessions
 
         # Issue #373: the authoritative snapshot retires records it no longer lists.
         self._reconcile_playback_with_snapshot(active_devices)
@@ -1281,9 +1332,20 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
         # Issue #363: identical healthy frames must not fan out to listeners.
         previous_sessions = self._published_sessions
-        if not self._has_publishable_change(previous_sessions, sessions):
+        entity_visible_changed = self._has_entity_change(previous_sessions, sessions)
+        telemetry_changed = self._telemetry_changed()
+        if not entity_visible_changed:
+            if not telemetry_changed:
+                return
+            self._published_transcoding_sessions = self._transcoding_sessions.copy()
+            self._published_sessions = sessions.copy()
+            self.data = sessions
+            self._pending_changed_devices = set()
+            self._notify_global_listeners()
+            self._pending_changed_devices.clear()
             return
 
+        self._published_transcoding_sessions = self._transcoding_sessions.copy()
         new_devices = set(sessions) - set(previous_sessions or {})
         self._clear_stopped_positions(sessions)
         self._notify_recovery = not self.last_update_success
@@ -1299,6 +1361,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """Notify discovery callbacks after a new device appears."""
         for update_callback, context in tuple(self._listeners.values()):
             if context == SESSION_DISCOVERY_CONTEXT:
+                update_callback()
+
+    def _notify_global_listeners(self) -> None:
+        """Notify only global listeners for telemetry-only updates."""
+        for update_callback, context in tuple(self._listeners.values()):
+            if context is None:
                 update_callback()
 
     def async_update_listeners(self) -> None:
@@ -1362,6 +1430,48 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._position_updated_at[device_id] = (identity, updated_at)
         return updated_at
 
+    def _has_entity_change(
+        self,
+        previous: dict[str, EmbySession] | None,
+        sessions: dict[str, EmbySession],
+    ) -> bool:
+        """Return whether a session entity field changed."""
+        if previous is None or not self.last_update_success:
+            return True
+        if previous.keys() != sessions.keys():
+            return True
+        return any(
+            replace(
+                previous[device_id],
+                last_activity=None,
+                transcoding_class="unknown",
+                has_transcoding_info=False,
+            )
+            != replace(
+                session,
+                last_activity=None,
+                transcoding_class="unknown",
+                has_transcoding_info=False,
+            )
+            for device_id, session in sessions.items()
+        )
+
+    def _telemetry_changed(self) -> bool:
+        """Return whether telemetry differs from the last published snapshot."""
+        return self._transcoding_signature(
+            self._transcoding_sessions
+        ) != self._transcoding_signature(self._published_transcoding_sessions)
+
+    @staticmethod
+    def _transcoding_signature(
+        sessions: dict[str, EmbySession],
+    ) -> dict[str, tuple[bool, str]]:
+        """Return telemetry fields that affect transcoding counts."""
+        return {
+            session_id: (session.has_transcoding_info, session.transcoding_class)
+            for session_id, session in sessions.items()
+        }
+
     def _has_publishable_change(
         self,
         previous: dict[str, EmbySession] | None,
@@ -1381,14 +1491,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Returns:
             True if listeners must be notified.
         """
-        if previous is None or not self.last_update_success:
-            return True
-        if previous.keys() != sessions.keys():
-            return True
-        return any(
-            replace(previous[device_id], last_activity=None) != replace(session, last_activity=None)
-            for device_id, session in sessions.items()
-        )
+        return self._has_entity_change(previous, sessions) or self._telemetry_changed()
 
     def _fire_session_change_events(
         self,
