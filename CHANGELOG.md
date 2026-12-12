@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- On Home Assistant 2026.10, unloading an Emby entry stops its audio transcode sessions again, and a finished playback releases its session record again. Home Assistant removed the internal map that the integration read (#522).
+
 ## [0.9.15] - 2026-12-08
 
 ### Supported versions

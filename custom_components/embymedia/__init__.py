@@ -535,9 +535,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> boo
     return unload_ok
 
 
-_MEDIA_SOURCE_DATA_KEY: Final = "media_source"
-
-
 async def _async_cleanup_entry_transcode_sessions(
     hass: HomeAssistant,
     entry: EmbyConfigEntry,
@@ -551,11 +548,9 @@ async def _async_cleanup_entry_transcode_sessions(
         hass: Home Assistant instance.
         entry: Config entry being unloaded.
     """
-    from .media_source import EmbyMediaSource
+    from .media_source import DATA_EMBY_MEDIA_SOURCE, EmbyMediaSource
 
-    # Local key: avoids a private HA import that is removed in HA 2026.12.
-    # The value is HA's media_source domain key in hass.data.
-    source = hass.data.get(_MEDIA_SOURCE_DATA_KEY, {}).get(DOMAIN)
+    source = hass.data.get(DATA_EMBY_MEDIA_SOURCE)
     if not isinstance(source, EmbyMediaSource):
         return
     try:

@@ -183,6 +183,9 @@ class TestBoundedReconciliation:
         assert coordinator._reconcile_dirty is False
         assert coordinator._reconcile_task is None
 
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
+
     @pytest.mark.asyncio
     async def test_burst_over_debounce_window_coalesces_to_one_trailing_refresh(
         self,
@@ -347,6 +350,9 @@ class TestDebouncedProgressAtLongInterval:
 
         # 60 s elapsed with a 2 s debounce: at most one refresh per window (30) plus one.
         assert mock_emby_client.async_get_sessions.await_count <= 31
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
 
 class TestFreshnessThreshold:
