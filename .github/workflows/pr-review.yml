@@ -90,6 +90,7 @@ jobs:
   review:
     name: AI Code Review
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: wait-for-ci
     # Same-repository PRs only. Fork PRs get no secrets. On pull_request the
     # workflow file itself comes from the PR, so the trust boundary is write

@@ -26,6 +26,7 @@ jobs:
   triage:
     name: AI Issue Triage
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: add-to-project
     permissions:
       issues: write

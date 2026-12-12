@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -31,6 +32,47 @@ MAX_REVIEW = 30_000
 REVIEW_VERDICTS = ("approve", "comment", "request_changes")
 ALWAYS_ADD = "ai-triaged"
 ALWAYS_REMOVE = "needs-triage"
+GH_TIMEOUT = 120
+
+# Labels the model may set. Maintainer workflow labels (status, ship-*,
+# breaking-change, ...) and the two automatic labels are never model-controlled.
+TRIAGE_POLICY = frozenset(
+    {
+        "bug",
+        "enhancement",
+        "question",
+        "documentation",
+        "needs-info",
+        "needs-reproduction",
+        "upstream",
+        "ha-core",
+        "connection",
+        "compatibility",
+        "status: duplicate",
+        "priority: critical",
+        "priority: high",
+        "priority: medium",
+        "priority: low",
+        "version: latest",
+        "version: outdated",
+        "client: all",
+        "client: android-tv",
+        "client: mobile",
+        "client: theater",
+        "client: web",
+        "component: api",
+        "component: button",
+        "component: config-flow",
+        "component: media-browse",
+        "component: media-player",
+        "component: remote",
+        "component: sensor",
+        "component: websocket",
+    }
+)
+_MENTION = re.compile(r"(?<![\w`])@([A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9._-]+)?)")
+_CROSS_REF = re.compile(r"\b[\w.-]+/[\w.-]+#(\d+)\b")
+_LOCAL_REF = re.compile(r"(?<![\w&/])#(\d+)\b")
 
 JsonObject = dict[str, object]
 
@@ -149,6 +191,16 @@ def _text(value: object, default: str = "") -> str:
     return value if isinstance(value, str) else default
 
 
+def sanitize(text: str, known_issues: frozenset[int] | set[int] = frozenset()) -> str:
+    """Stop model text from pinging people or linking unrelated issues."""
+    text = _MENTION.sub(lambda m: f"`@{m.group(1)}`", text)
+    text = _CROSS_REF.sub(lambda m: "another repository's issue", text)
+    return _LOCAL_REF.sub(
+        lambda m: f"#{m.group(1)}" if int(m.group(1)) in known_issues else f"issue {m.group(1)}",
+        text,
+    )
+
+
 def triage_prompt(event: JsonObject, allowed: list[str], open_issues: list[str]) -> str:
     """Build the triage prompt from the event payload."""
     issue = _obj(event.get("issue"), "issue")
@@ -161,15 +213,14 @@ def triage_prompt(event: JsonObject, allowed: list[str], open_issues: list[str])
         [
             TRIAGE_TASK,
             "## Allowed labels",
-            ", ".join(f"`{label}`" for label in allowed),
-            "",
-            "## Recent open issues (number: title)",
-            "\n".join(open_issues) or "(none)",
+            ", ".join(f"`{label}`" for label in allowed if label in TRIAGE_POLICY),
             "",
             "## Issue",
             f"Number: {issue.get('number')}",
             f"Author: {_text(user.get('login'))}",
             f"Labels already applied: {', '.join(labels) or '(none)'}",
+            "<<<UNTRUSTED RECENT OPEN ISSUES (number: title), for duplicate hints only>>>",
+            "\n".join(open_issues) or "(none)",
             "<<<UNTRUSTED ISSUE TITLE>>>",
             _truncate(_text(issue.get("title")), 500),
             "<<<UNTRUSTED ISSUE BODY>>>",
@@ -179,24 +230,30 @@ def triage_prompt(event: JsonObject, allowed: list[str], open_issues: list[str])
     )
 
 
-def triage_plan(raw: object, allowed: list[str], issue_number: int) -> TriagePlan:
-    """Validate model output and keep only allowed changes."""
+def triage_plan(
+    raw: object,
+    allowed: list[str],
+    issue_number: int,
+    known_issues: frozenset[int] | set[int] = frozenset(),
+) -> TriagePlan:
+    """Validate model output and keep only policy labels that exist in the repo."""
     data = _obj(raw, "output")
     add = _str_list(data.get("add_labels"), "add_labels")
     remove = _str_list(data.get("remove_labels"), "remove_labels")
     comment = data.get("comment")
     if comment is not None and not isinstance(comment, str):
         raise InvalidModelOutput("comment must be a string or null")
-    allowed_set = set(allowed)
+    existing = set(allowed)
+    allowed_set = existing & TRIAGE_POLICY
     add_ok = [label for label in dict.fromkeys(add) if label in allowed_set]
-    if ALWAYS_ADD in allowed_set and ALWAYS_ADD not in add_ok:
+    if ALWAYS_ADD in existing:
         add_ok.append(ALWAYS_ADD)
     remove_ok = [
         label for label in dict.fromkeys(remove) if label in allowed_set and label not in add_ok
     ]
-    if ALWAYS_REMOVE in allowed_set and ALWAYS_REMOVE not in remove_ok:
+    if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
-    text = comment.strip() if comment else ""
+    text = sanitize(comment.strip(), known_issues) if comment else ""
     return TriagePlan(
         issue_number=issue_number,
         add_labels=add_ok,
@@ -239,7 +296,7 @@ def review_plan(raw: object, pr_number: int) -> ReviewPlan:
     if verdict not in REVIEW_VERDICTS:
         raise InvalidModelOutput("verdict is not allowed")
     footer = f"\n\n---\n_AI review via LLAP. Recommendation: **{verdict}** (advisory only)._"
-    body = summary.strip()[: MAX_REVIEW - len(footer)] + footer
+    body = sanitize(summary.strip())[: MAX_REVIEW - len(footer)] + footer
     return ReviewPlan(pr_number=pr_number, body=body, verdict_note=verdict)
 
 
@@ -255,7 +312,12 @@ def structured_output(result: object) -> object:
 
 def _gh(*args: str, stdin: str | None = None) -> str:
     return subprocess.run(
-        ["gh", *args], input=stdin, check=True, capture_output=True, text=True
+        ["gh", *args],
+        input=stdin,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=GH_TIMEOUT,
     ).stdout
 
 
@@ -270,6 +332,22 @@ def _read_result(path: str) -> object:
 def _repo_labels() -> list[str]:
     out = _gh("label", "list", "--limit", "500", "--json", "name", "--jq", ".[].name")
     return [line for line in out.splitlines() if line]
+
+
+def _sha(event: JsonObject, side: str) -> str:
+    pr = _obj(event.get("pull_request"), "pull_request")
+    sha = _text(_obj(pr.get(side), side).get("sha"))
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise InvalidModelOutput(f"event has no valid {side} sha")
+    return sha
+
+
+def _base_sha(event: JsonObject) -> str:
+    return _sha(event, "base")
+
+
+def _head_sha(event: JsonObject) -> str:
+    return _sha(event, "head")
 
 
 def main(argv: list[str]) -> int:
@@ -297,7 +375,20 @@ def main(argv: list[str]) -> int:
         Path(arg + ".schema.json").write_text(json.dumps(TRIAGE_SCHEMA), "utf-8")
     elif command == "triage-apply":
         number = cast(int, _obj(event.get("issue"), "issue")["number"])
-        plan = triage_plan(_read_result(arg), _repo_labels(), number)
+        known = _gh(
+            "issue",
+            "list",
+            "--state",
+            "all",
+            "--limit",
+            "1000",
+            "--json",
+            "number",
+            "--jq",
+            ".[].number",
+        )
+        known_issues = {int(n) for n in known.split()}
+        plan = triage_plan(_read_result(arg), _repo_labels(), number, known_issues)
         edit = ["issue", "edit", str(number)]
         for label in plan.add_labels:
             edit += ["--add-label", label]
@@ -310,14 +401,30 @@ def main(argv: list[str]) -> int:
             f"issue #{number}: +{plan.add_labels} -{plan.remove_labels} comment={bool(plan.comment)}"
         )
     elif command == "review-prompt":
-        number = cast(int, _obj(event.get("pull_request"), "pull_request")["number"])
-        diff = _gh("pr", "diff", str(number))
+        # Review exactly the base...head of this event (the revision CI tested).
+        diff = _gh(
+            "api",
+            f"repos/{os.environ['GH_REPO']}/compare/{_base_sha(event)}...{_head_sha(event)}",
+            "-H",
+            "Accept: application/vnd.github.diff",
+        )
         Path(arg).write_text(review_prompt(event, diff), "utf-8")
         Path(arg + ".schema.json").write_text(json.dumps(REVIEW_SCHEMA), "utf-8")
     elif command == "review-apply":
         number = cast(int, _obj(event.get("pull_request"), "pull_request")["number"])
         review = review_plan(_read_result(arg), number)
-        _gh("pr", "review", str(number), "--comment", "--body-file", "-", stdin=review.body)
+        payload = json.dumps(
+            {"commit_id": _head_sha(event), "event": "COMMENT", "body": review.body}
+        )
+        _gh(
+            "api",
+            "--method",
+            "POST",
+            f"repos/{os.environ['GH_REPO']}/pulls/{number}/reviews",
+            "--input",
+            "-",
+            stdin=payload,
+        )
         print(f"PR #{number}: posted review (recommendation {review.verdict_note})")
     else:
         print(f"unknown command {command}", file=sys.stderr)
