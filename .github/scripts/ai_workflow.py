@@ -24,6 +24,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+from urllib.parse import quote
 
 MAX_BODY = 60_000
 MAX_DIFF = 300_000
@@ -325,16 +326,22 @@ def triage_plan(
     )
 
 
-def label_edit_args(plan: TriagePlan) -> list[str] | None:
-    """`gh issue edit` arguments, or None when there is nothing to change."""
-    if not plan.add_labels and not plan.remove_labels:
-        return None
-    args = ["issue", "edit", str(plan.issue_number)]
-    for label in plan.add_labels:
-        args += ["--add-label", label]
+def label_calls(plan: TriagePlan, repo: str) -> list[list[str]]:
+    """`gh api` calls that add and remove only the planned labels.
+
+    `gh issue edit` rewrites the whole label set and could erase a label added
+    concurrently; the issue label endpoints change only the named labels.
+    """
+    calls: list[list[str]] = []
+    base = f"repos/{repo}/issues/{plan.issue_number}/labels"
+    if plan.add_labels:
+        add = ["api", "--method", "POST", base]
+        for label in plan.add_labels:
+            add += ["-f", f"labels[]={label}"]
+        calls.append(add)
     for label in plan.remove_labels:
-        args += ["--remove-label", label]
-    return args
+        calls.append(["api", "--method", "DELETE", f"{base}/{quote(label, safe='')}"])
+    return calls
 
 
 def review_prompt(event: JsonObject, diff: str) -> str:
@@ -456,9 +463,13 @@ def main(argv: list[str]) -> int:
         shown = json.loads(Path(os.environ["RUNNER_TEMP"], "triage-candidates.json").read_text())
         known_issues = {int(n) for n in cast(list[int], shown)}
         plan = triage_plan(_read_result(arg), _repo_labels(), number, known_issues)
-        edit = label_edit_args(plan)
-        if edit is not None:
-            _gh(*edit)
+        for call in label_calls(plan, os.environ["GH_REPO"]):
+            try:
+                _gh(*call)
+            except subprocess.CalledProcessError as err:
+                # Removing a label that is already gone returns 404; that is fine.
+                if call[2] != "DELETE" or "404" not in (err.stderr or ""):
+                    raise
         if plan.comment:
             _gh("issue", "comment", str(number), "--body-file", "-", stdin=plan.comment)
         print(

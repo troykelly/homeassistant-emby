@@ -235,7 +235,16 @@ def test_no_label_edit_when_nothing_to_change() -> None:
         {"add_labels": [], "remove_labels": [], "comment": "hi", "duplicate_of": None}, ["bug"], 4
     )
     assert plan.add_labels == [] and plan.remove_labels == []
-    assert ai.label_edit_args(plan) is None
+    assert ai.label_calls(plan, "o/r") == []
+
+
+def test_label_changes_use_additive_and_subtractive_endpoints() -> None:
+    plan = ai.TriagePlan(4, ["bug", "priority: high"], ["needs-triage"], None)
+    calls = ai.label_calls(plan, "o/r")
+    assert calls[0][:4] == ["api", "--method", "POST", "repos/o/r/issues/4/labels"]
+    assert calls[0][4:] == ["-f", "labels[]=bug", "-f", "labels[]=priority: high"]
+    assert calls[1] == ["api", "--method", "DELETE", "repos/o/r/issues/4/labels/needs-triage"]
+    assert all("edit" not in call for call in calls)
 
 
 LINKABLE = re.compile(r"@[A-Za-z0-9]|#\d|://|\]\(|www\.|\bgh-\d", re.IGNORECASE)
