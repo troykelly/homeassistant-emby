@@ -2095,8 +2095,8 @@ class TestCoordinatorTranscodingTelemetry:
             return_value=[
                 frame("one", "duplicate"),
                 frame("two", "duplicate"),
-                frame("three", "duplicate"),
-                frame("four", "duplicate"),
+                frame("two", "duplicate"),
+                frame("two", "duplicate"),
                 frame("five", ""),
                 frame("six", ""),
             ]
@@ -2108,8 +2108,8 @@ class TestCoordinatorTranscodingTelemetry:
         assert set(coordinator.transcoding_sessions) == {
             "duplicate",
             "duplicate#device:two",
-            "duplicate#device:three",
-            "duplicate#device:four",
+            "duplicate#device:two#2",
+            "duplicate#device:two#3",
             "device:five",
             "device:six",
         }
