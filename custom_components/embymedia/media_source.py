@@ -11,7 +11,7 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass
 from time import monotonic
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from homeassistant.components.media_player import MediaClass
 from homeassistant.components.media_player.browse_media import (
@@ -26,6 +26,7 @@ from homeassistant.components.media_source import (
     PlayMedia,
     Unresolvable,
 )
+from homeassistant.util.hass_dict import HassKey
 
 from .browse import can_expand_emby_type, can_play_emby_type, emby_types_for_search
 from .const import (
@@ -59,6 +60,11 @@ _LOGGER = logging.getLogger(__name__)
 # has no MediaSource.async_search_media, so search is never advertised there and
 # the media source still imports and browses. The minimum HA version is unchanged.
 SEARCH_CONTRACT_AVAILABLE: bool = hasattr(MediaSource, "async_search_media")
+
+# Issue #522: the integration's own reference to the source that HA created. HA
+# 2026.10 removed the shared hass.data["media_source"] map, and its replacement is
+# private, so unload and playback completion read this key on every HA version.
+DATA_EMBY_MEDIA_SOURCE: Final[HassKey[EmbyMediaSource]] = HassKey(f"{DOMAIN}_media_source")
 
 # Issue #345: MIME type of the stream for each configurable video container.
 _CONTAINER_MIME: dict[str, str] = {
@@ -240,7 +246,9 @@ async def async_get_media_source(hass: HomeAssistant) -> EmbyMediaSource:
     Returns:
         Emby media source instance.
     """
-    return EmbyMediaSource(hass)
+    source = EmbyMediaSource(hass)
+    hass.data[DATA_EMBY_MEDIA_SOURCE] = source
+    return source
 
 
 def parse_identifier(
