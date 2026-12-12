@@ -11,6 +11,8 @@ from urllib.parse import quote
 
 import aiohttp
 
+from .metrics import MetricsCollector
+
 _LOGGER = logging.getLogger(__name__)
 
 # Default reconnection settings
@@ -55,6 +57,7 @@ class EmbyWebSocket:
         session: aiohttp.ClientSession,
         reconnect_interval: float = DEFAULT_RECONNECT_INTERVAL,
         max_reconnect_interval: float = DEFAULT_MAX_RECONNECT_INTERVAL,
+        metrics: MetricsCollector | None = None,
     ) -> None:
         """Initialize WebSocket client.
 
@@ -83,6 +86,7 @@ class EmbyWebSocket:
         self._stop_reconnect = False
         self._reconnect_lock = asyncio.Lock()
         self._json_decode_errors = 0
+        self._metrics = metrics
 
     @property
     def connected(self) -> bool:
@@ -134,6 +138,8 @@ class EmbyWebSocket:
                     heartbeat=30,
                 )
             _LOGGER.info("WebSocket connected to Emby server")
+            if self._metrics is not None:
+                self._metrics.record_websocket_connect()
 
             if self._connection_callback:
                 self._connection_callback(True)
@@ -159,6 +165,8 @@ class EmbyWebSocket:
             _LOGGER.info("WebSocket disconnected")
 
         self._ws = None
+        if self._metrics is not None:
+            self._metrics.record_websocket_disconnect()
 
         if self._connection_callback:
             self._connection_callback(False)
@@ -246,6 +254,8 @@ class EmbyWebSocket:
                 message_data = data.get("Data")
 
                 _LOGGER.debug("Received WebSocket message: %s", message_type)
+                if self._metrics is not None:
+                    self._metrics.record_websocket_message(message_type)
                 # Reset error counter on successful parse
                 self._json_decode_errors = 0
 
@@ -282,9 +292,13 @@ class EmbyWebSocket:
         if self._ws is None:
             return
 
-        async for msg in self._ws:
-            if not self._process_message(msg):
-                break
+        try:
+            async for msg in self._ws:
+                if not self._process_message(msg):
+                    break
+        finally:
+            if not self.connected and self._metrics is not None:
+                self._metrics.record_websocket_disconnect()
 
     async def async_run_receive_loop(self) -> None:
         """Public wrapper for the receive loop.

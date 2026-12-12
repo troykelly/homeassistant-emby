@@ -364,6 +364,18 @@ class EmbyQueueItem(TypedDict):
     PlaylistItemId: NotRequired[str]
 
 
+class EmbyTranscodingInfo(TypedDict, total=False):
+    """Video transcoding acceleration flags reported by Emby."""
+
+    VideoDecoderIsHardware: bool
+    IsVideoDirect: bool
+    VideoCodec: str
+    AudioCodec: str
+    VideoEncoderIsHardware: bool
+    VideoDecoderHwAccel: str
+    VideoEncoderHwAccel: str
+
+
 class EmbySessionResponse(TypedDict):
     """Type definition for /Sessions endpoint response item.
 
@@ -386,6 +398,7 @@ class EmbySessionResponse(TypedDict):
     PlayableMediaTypes: NotRequired[list[str]]
     SupportedCommands: NotRequired[list[str]]
     NowPlayingQueue: NotRequired[list[EmbyQueueItem]]
+    TranscodingInfo: NotRequired[EmbyTranscodingInfo]
 
 
 # =============================================================================

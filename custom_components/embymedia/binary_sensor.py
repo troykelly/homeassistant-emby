@@ -13,6 +13,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
+from .coordinator import EmbyDataUpdateCoordinator
 from .coordinator_sensors import EmbyServerCoordinator
 
 if TYPE_CHECKING:
@@ -43,6 +44,7 @@ async def async_setup_entry(
     """
     runtime_data = config_entry.runtime_data
     server_coordinator: EmbyServerCoordinator = runtime_data.server_coordinator
+    session_coordinator: EmbyDataUpdateCoordinator = runtime_data.session_coordinator
 
     entities: list[BinarySensorEntity] = [
         EmbyServerConnectedBinarySensor(server_coordinator),
@@ -50,9 +52,53 @@ async def async_setup_entry(
         EmbyUpdateAvailableBinarySensor(server_coordinator),
         EmbyLibraryScanActiveBinarySensor(server_coordinator),
         EmbyLiveTvEnabledBinarySensor(server_coordinator),
+        EmbyTranscodingClassBinarySensor(session_coordinator, "software"),
+        EmbyTranscodingClassBinarySensor(session_coordinator, "mixed"),
+        EmbyTranscodingClassBinarySensor(session_coordinator, "full_hardware"),
     ]
 
     async_add_entities(entities)
+
+
+class EmbyTranscodingClassBinarySensor(
+    CoordinatorEntity[EmbyDataUpdateCoordinator], BinarySensorEntity
+):
+    """Report whether any session has one confirmed video transcode class."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, coordinator: EmbyDataUpdateCoordinator, transcode_class: str) -> None:
+        """Initialize the class sensor."""
+        super().__init__(coordinator)
+        self._transcode_class = transcode_class
+        self._attr_unique_id = f"{coordinator.server_id}_transcoding_{transcode_class}"
+        self._attr_translation_key = f"transcoding_{transcode_class}"
+        self._attr_icon = "mdi:video"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        """Return Emby server device information."""
+        return DeviceInfo(
+            identifiers={(DOMAIN, self.coordinator.server_id)},
+            name=self.coordinator.server_name,
+            manufacturer="Emby",
+            model="Emby Server",
+        )
+
+    @property
+    def available(self) -> bool:
+        """Return availability only when session telemetry is fresh."""
+        return self.coordinator.transcoding_sessions is not None
+
+    @property
+    def is_on(self) -> bool:
+        """Return true when one or more server sessions has this class."""
+        sessions = self.coordinator.transcoding_sessions
+        if sessions is None:
+            return False
+        return any(
+            session.transcoding_class == self._transcode_class for session in sessions.values()
+        )
 
 
 class EmbyServerBinarySensorBase(

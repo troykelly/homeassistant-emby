@@ -249,6 +249,8 @@ class EmbySession:
     supported_commands: tuple[str, ...] = field(default_factory=tuple)
     queue_item_ids: tuple[str, ...] = field(default_factory=tuple)
     queue_position: int = 0
+    transcoding_class: str = "unknown"
+    has_transcoding_info: bool = False
 
     @property
     def is_active(self) -> bool:
@@ -410,6 +412,29 @@ def parse_play_state(data: EmbyPlayState) -> EmbyPlaybackState:
     )
 
 
+def _is_video_transcode(value: object) -> bool:
+    """Return true for confirmed video transcodes; audio-only transcodes do not count."""
+    if not isinstance(value, dict) or value.get("IsVideoDirect") is not False:
+        return False
+    codec = value.get("VideoCodec")
+    return isinstance(codec, str) and bool(codec)
+
+
+def _parse_transcoding_class(value: object) -> str:
+    """Classify explicit video hardware flags for an actual video transcode."""
+    if not isinstance(value, dict) or not _is_video_transcode(value):
+        return "unknown"
+    decoder = value.get("VideoDecoderIsHardware")
+    encoder = value.get("VideoEncoderIsHardware")
+    if not isinstance(decoder, bool) or not isinstance(encoder, bool):
+        return "unknown"
+    if decoder and encoder:
+        return "full_hardware"
+    if decoder != encoder:
+        return "mixed"
+    return "software"
+
+
 def parse_session(data: EmbySessionResponse) -> EmbySession:
     """Parse API response into EmbySession.
 
@@ -463,6 +488,8 @@ def parse_session(data: EmbySessionResponse) -> EmbySession:
         supported_commands=tuple(data.get("SupportedCommands", [])),
         queue_item_ids=queue_item_ids,
         queue_position=queue_position,
+        transcoding_class=_parse_transcoding_class(data.get("TranscodingInfo")),
+        has_transcoding_info=_is_video_transcode(data.get("TranscodingInfo")),
     )
 
 
