@@ -219,6 +219,19 @@ def sanitize(text: str) -> str:
     return text
 
 
+_INVISIBLE = re.compile(r"[\s\u200b-\u200f\u2060\ufeff]+")
+
+
+def _has_content(text: str) -> bool:
+    """True when the text has a visible character after sanitising."""
+    return _INVISIBLE.sub("", sanitize(text)) != ""
+
+
+def _literal_body(block: str) -> str:
+    """The text inside a block produced by `fragment`."""
+    return block.split("\n", 1)[1].rsplit("\n", 1)[0] if "\n" in block else ""
+
+
 def fragment(text: str, limit: int) -> str:
     """Render model text literally: sanitised, cut, inside one code block.
 
@@ -283,6 +296,7 @@ def triage_plan(
     allowed: list[str],
     issue_number: int,
     known_issues: frozenset[int] | set[int] = frozenset(),
+    current_labels: list[str] | None = None,
 ) -> TriagePlan:
     """Validate model output and keep only policy labels that exist in the repo."""
     data = _obj(raw, "output")
@@ -300,6 +314,10 @@ def triage_plan(
     priorities = {label for label in add if label.startswith("priority: ") and label in allowed_set}
     if len(priorities) > 1:
         raise InvalidModelOutput(f"more than one priority: {sorted(priorities)}")
+    # Never add a second priority to an issue that already has one.
+    has_priority = any(label.startswith("priority: ") for label in current_labels or [])
+    if has_priority:
+        add = [label for label in add if not label.startswith("priority: ")]
     is_duplicate = duplicate is not None and duplicate in known_issues
     add_ok = [
         label
@@ -318,8 +336,11 @@ def triage_plan(
     if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
     note = f"Possible duplicate of #{duplicate}." if is_duplicate else ""
-    meaningful = comment is not None and sanitize(comment).strip() != ""
-    text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2) if meaningful and comment else ""
+    text = ""
+    if comment is not None and _has_content(comment):
+        text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2)
+        if not _has_content(_literal_body(text)):
+            text = ""
     if note:
         text = f"{text}\n\n{note}" if text else note
     return TriagePlan(
@@ -383,7 +404,7 @@ def review_plan(raw: object, pr_number: int, diff_truncated: bool = False) -> Re
     _exact_keys(data, REVIEW_SCHEMA)
     summary = data.get("summary")
     verdict = data.get("verdict")
-    if not isinstance(summary, str) or not sanitize(summary).strip():
+    if not isinstance(summary, str) or not _has_content(summary):
         raise InvalidModelOutput("summary must be a non-empty string")
     if verdict not in REVIEW_VERDICTS:
         raise InvalidModelOutput("verdict is not allowed")
@@ -476,7 +497,15 @@ def main(argv: list[str]) -> int:
         number = cast(int, _obj(event.get("issue"), "issue")["number"])
         shown = json.loads(Path(os.environ["RUNNER_TEMP"], "triage-candidates.json").read_text())
         known_issues = {int(n) for n in cast(list[int], shown)}
-        plan = triage_plan(_read_result(arg), _repo_labels(), number, known_issues)
+        # Current labels, read now (not from the event) to see later changes.
+        current = _gh("issue", "view", str(number), "--json", "labels", "--jq", ".labels[].name")
+        plan = triage_plan(
+            _read_result(arg),
+            _repo_labels(),
+            number,
+            known_issues,
+            current_labels=[line for line in current.splitlines() if line],
+        )
         for call in label_calls(plan, os.environ["GH_REPO"]):
             try:
                 _gh(*call)

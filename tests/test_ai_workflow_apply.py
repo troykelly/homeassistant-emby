@@ -404,3 +404,23 @@ def test_partial_diff_is_disclosed_and_approval_suppressed() -> None:
     assert "only part of the diff" in plan.body
     assert ai.diff_truncated("x" * (ai.MAX_DIFF + 1)) is True
     assert ai.diff_truncated("x") is False
+
+
+def test_existing_priority_blocks_a_second_one() -> None:
+    raw = {
+        "add_labels": ["priority: high", "bug"],
+        "remove_labels": [],
+        "comment": None,
+        "duplicate_of": None,
+    }
+    plan = ai.triage_plan(raw, ALLOWED, 4, current_labels=["priority: low"])
+    assert plan.add_labels == ["bug", "ai-triaged"]
+
+
+def test_joiner_only_text_counts_as_blank() -> None:
+    raw = {"add_labels": [], "remove_labels": [], "comment": "\u200d \u200d", "duplicate_of": 12}
+    assert (
+        ai.triage_plan(raw, ALLOWED, 4, known_issues={12}).comment == "Possible duplicate of #12."
+    )
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan({"summary": "\u200d\u200b", "verdict": "comment"}, 1)
