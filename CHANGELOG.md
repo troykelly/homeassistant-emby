@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.16]
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: tested only for the years probe measurement recorded in docs/YEARS_FALLBACK.md (one run, 2026-12-08). Not otherwise tested.
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Live-server verification remains open for #492 (progress reconciliation) and #515 (transcoding sensor telemetry); these changes are verified by tests, not live-server checks.
+- Project-board status synchronization (#442) is automation, not runtime behavior.
+- On Home Assistant versions before 2026.8, a client reported by two Emby servers remains one shared device linked to the server set up last (#352). See docs/KNOWN_ISSUES.md.
+
+### Added
+- Transcoding sensor telemetry for Emby sessions (#515).
+
+### Changed
+- Progress reconciliation uses progress updates to reconcile server state without accumulating stale progress deltas (#492).
+- An hourly workflow copies the project-board `Backlog` status to the `Backlog` label, so stale closure exempts these issues. Its first run backfills the open items (#442).
+- Client devices link to their server by device registry ID on Home Assistant versions that support it (2026.8 and later), replacing the deprecated `via_device` link. A client reported by two Emby servers gets one device per server, each linked to its own server; identifiers and entity unique IDs do not change (#352).
+
+### Fixed
+- On Home Assistant 2026.10, unloading an Emby entry stops its audio transcode sessions again, and a finished playback releases its session record again (#522).
+
 ### Added
 - An hourly workflow copies the project-board `Backlog` status to the `Backlog` label, so stale closure exempts these issues. Its first run backfills the open items (#442).
 
