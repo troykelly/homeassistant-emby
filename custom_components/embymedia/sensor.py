@@ -72,6 +72,7 @@ async def async_setup_entry(
         # Session sensors
         EmbyActiveSessionsSensor(session_coordinator),
         EmbyPlayingSessionsSensor(session_coordinator),
+        EmbyTranscodingSessionCountSensor(session_coordinator),
         # Library count sensors
         EmbyMovieCountSensor(library_coordinator, server_name),
         EmbySeriesCountSensor(library_coordinator, server_name),
@@ -247,7 +248,7 @@ class EmbySessionSensorBase(
     @property
     def available(self) -> bool:
         """Return True if entity is available."""
-        return bool(self.coordinator.last_update_success)
+        return self.coordinator.last_update_success and self.coordinator.data is not None
 
 
 class EmbyActiveSessionsSensor(EmbySessionSensorBase):
@@ -276,6 +277,30 @@ class EmbyActiveSessionsSensor(EmbySessionSensorBase):
         if self.coordinator.data is None:
             return 0
         return len(self.coordinator.data)
+
+
+class EmbyTranscodingSessionCountSensor(EmbySessionSensorBase):
+    """Count sessions with confirmed video transcode data, including unknown class.
+
+    Audio-only transcodes do not count because they are not video transcoding.
+    """
+
+    _attr_icon = "mdi:video"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_translation_key = "transcoding_sessions"
+
+    def __init__(self, coordinator: EmbyDataUpdateCoordinator) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.server_id}_transcoding_sessions"
+
+    @property
+    def native_value(self) -> int | None:
+        """Return sessions with confirmed transcode telemetry, including unknown class."""
+        sessions = self.coordinator.transcoding_sessions
+        if sessions is None or not self.coordinator.last_update_success:
+            return None
+        return sum(1 for session in sessions.values() if session.has_transcoding_info)
 
 
 class EmbyPlayingSessionsSensor(EmbySessionSensorBase):

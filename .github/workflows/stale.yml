@@ -37,15 +37,8 @@ jobs:
             2. Reference this issue number for context
 
             Thank you!
-          exempt-issue-labels: |
-            enhancement
-            help wanted
-            good first issue
-            priority: critical
-            priority: high
-            status: in-progress
-            status: blocked
-            Backlog
-            confirmed
+          exempt-issue-labels: >-
+            enhancement, help wanted, good first issue, priority: critical,
+            priority: high, status: in-progress, status: blocked, Backlog, confirmed
           exempt-all-milestones: true
           remove-stale-when-updated: true

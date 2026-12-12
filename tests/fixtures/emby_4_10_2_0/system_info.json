@@ -1,0 +1,10 @@
+{
+  "Id": "00000000000000000000000000000001",
+  "ServerName": "Fixture Server",
+  "Version": "4.10.2.0",
+  "OperatingSystem": "Linux",
+  "HasPendingRestart": true,
+  "IsShuttingDown": false,
+  "HasUpdateAvailable": true,
+  "LocalAddress": "http://emby.invalid:8096"
+}

@@ -75,8 +75,8 @@ def test_stale_interval_is_stated_in_message() -> None:
 
 def test_stale_exempts_backlog_and_confirmed_work() -> None:
     with_block = cast(dict[str, object], _stale_step()["with"])
-    exempt = str(with_block["exempt-issue-labels"]).splitlines()
-    names = {line.strip() for line in exempt if line.strip()}
+    exempt = str(with_block["exempt-issue-labels"]).split(",")
+    names = {label.strip() for label in exempt if label.strip()}
     assert "Backlog" in names
     assert "confirmed" in names
 

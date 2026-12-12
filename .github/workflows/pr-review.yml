@@ -90,123 +90,44 @@ jobs:
   review:
     name: AI Code Review
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     needs: wait-for-ci
-    if: needs.wait-for-ci.outputs.ci_passed == 'true'
+    # Same-repository PRs only. Fork PRs get no secrets. On pull_request the
+    # workflow file itself comes from the PR, so the trust boundary is write
+    # access to this repository, not the checkout of the local action.
+    if: >-
+      needs.wait-for-ci.outputs.ci_passed == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository
     permissions:
       contents: read
       pull-requests: write
       issues: write
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Review with Claude
-        uses: grll/claude-code-action@beta
+      - name: Write review prompt (PR text and diff are data)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py review-prompt "$RUNNER_TEMP/prompt.md"
+
+      - name: Review with Claude (via LLAP, no tools)
+        uses: ./.github/actions/llap-claude
+        timeout-minutes: 10
         with:
-          use_oauth: true
-          claude_access_token: ${{ secrets.CLAUDE_ACCESS_TOKEN }}
-          claude_refresh_token: ${{ secrets.CLAUDE_REFRESH_TOKEN }}
-          claude_expires_at: ${{ secrets.CLAUDE_EXPIRES_AT }}
-          secrets_admin_pat: ${{ secrets.SECRETS_ADMIN_PAT }}
-          timeout_minutes: 10
-          direct_prompt: |
-            You are reviewing a Pull Request for the Home Assistant Emby Media integration.
+          llap-api-url: ${{ vars.LLAP_API_URL }}
+          llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
+          prompt-file: ${{ runner.temp }}/prompt.md
+          schema-file: ${{ runner.temp }}/prompt.md.schema.json
+          result-file: ${{ runner.temp }}/result.json
+          model: claude-sonnet-5-5
 
-            ## PR Details
-            - **Repository:** ${{ github.repository }}
-            - **PR Number:** ${{ github.event.pull_request.number }}
-            - **Title:** ${{ github.event.pull_request.title }}
-            - **Author:** ${{ github.event.pull_request.user.login }}
-            - **Base Branch:** ${{ github.event.pull_request.base.ref }}
-            - **Head Branch:** ${{ github.event.pull_request.head.ref }}
-
-            First, get the full PR details and diff:
-            ```
-            gh pr view ${{ github.event.pull_request.number }} --json title,author,body,files
-            gh pr diff ${{ github.event.pull_request.number }}
-            ```
-
-            ## Your Task
-
-            Perform a thorough code review focusing on:
-
-            ### 1. Code Quality
-            - Clean, readable code
-            - Appropriate naming conventions
-            - No unnecessary complexity
-            - DRY principle (Don't Repeat Yourself)
-
-            ### 2. Type Safety (CRITICAL for this project)
-            - **NO `Any` type usage** (except `**kwargs: Any` for HA base class overrides)
-            - All functions must have return type annotations
-            - Use `TypedDict` for API response structures
-            - Use modern syntax: `str | None` not `Optional[str]`
-            - Use `from __future__ import annotations`
-
-            ### 3. Testing
-            - All new code should have corresponding tests
-            - Tests should follow TDD pattern (test written first)
-            - Check for adequate test coverage
-            - Tests should be meaningful, not just for coverage
-
-            ### 4. Home Assistant Patterns
-            - Proper use of `_attr_*` pattern for entity attributes
-            - No I/O in properties
-            - Correct use of `async`/`await`
-            - Proper coordinator usage
-            - Config flow best practices
-
-            ### 5. Security
-            - No hardcoded credentials or secrets
-            - Proper input validation
-            - Safe handling of user data
-            - No command injection vulnerabilities
-
-            ### 6. Documentation
-            - Docstrings for public functions/classes
-            - Comments for complex logic
-            - Updated README/docs if needed
-
-            ### 7. Breaking Changes
-            - Identify any breaking changes
-            - Check for backward compatibility
-            - Note any migration requirements
-
-            ## Review Guidelines
-
-            - Be constructive and helpful
-            - Explain WHY something should be changed, not just WHAT
-            - Provide code examples for suggested improvements
-            - Acknowledge good practices you see
-            - Prioritize issues (blocking vs. suggestions)
-
-            ## Output Format
-
-            Use `gh pr review` to submit your review:
-
-            **If changes are needed:**
-            ```
-            gh pr review ${{ github.event.pull_request.number }} --request-changes --body "review comments"
-            ```
-
-            **If approved:**
-            ```
-            gh pr review ${{ github.event.pull_request.number }} --approve --body "approval message"
-            ```
-
-            **If just commenting:**
-            ```
-            gh pr review ${{ github.event.pull_request.number }} --comment --body "comments"
-            ```
-
-            ## Important Notes
-
-            - First, examine the diff to understand all changes
-            - For this project, type safety and testing are non-negotiable
-            - Be especially careful with changes to config_flow.py, coordinator.py, and API handling
-            - This PR has already passed CI (tests, linting, type checking) so focus on design and logic
-
-          allowed_tools: "Bash(gh pr:*),Bash(gh api:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+      - name: Post review as a comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py review-apply "$RUNNER_TEMP/result.json"

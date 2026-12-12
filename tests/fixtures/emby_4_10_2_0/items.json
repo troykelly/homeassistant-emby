@@ -1,0 +1,19 @@
+{
+  "Items": [
+    {
+      "Id": "9002",
+      "Name": "Fixture Film",
+      "ServerId": "00000000000000000000000000000001",
+      "Type": "Movie",
+      "IsFolder": false,
+      "MediaType": "Video",
+      "RunTimeTicks": 50000000,
+      "UserData": {
+        "Played": false,
+        "PlayCount": 0,
+        "PlaybackPositionTicks": 0
+      }
+    }
+  ],
+  "TotalRecordCount": 1
+}
