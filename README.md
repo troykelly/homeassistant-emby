@@ -10,7 +10,7 @@
 
 <!-- ha-marketplace:exclude-start -->
 <p align="center">
-  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=troykelly&amp;repository=homeassistant-emby&amp;category=integration"><img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Add Emby Media to Home Assistant"></a>
+  <a href="#-installation"><img src="https://my.home-assistant.io/badges/marketplace_repository.svg" alt="Add Emby Media to Home Assistant"></a>
 </p>
 <!-- ha-marketplace:exclude-end -->
 
