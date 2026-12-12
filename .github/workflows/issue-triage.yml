@@ -31,8 +31,13 @@ jobs:
       issues: write
       contents: read
     steps:
-      - name: Checkout
+      # Triage needs only the LLAP action, taken from the default branch.
+      - name: Checkout trusted action
         uses: actions/checkout@v4
+        with:
+          path: .trusted
+          persist-credentials: false
+          sparse-checkout: .github/actions
 
       - name: Write triage prompt
         env:
@@ -144,7 +149,8 @@ jobs:
           PROMPT
 
       - name: Triage with Claude (via LLAP)
-        uses: ./.github/actions/llap-claude
+        uses: ./.trusted/.github/actions/llap-claude
+        timeout-minutes: 5
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}
           llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
@@ -152,4 +158,4 @@ jobs:
           prompt-file: ${{ runner.temp }}/prompt.md
           model: claude-sonnet-5-5
           max-turns: "25"
-          allowed-tools: "Bash(gh issue:*),Bash(gh search:*)"
+          allowed-tools: "Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh search issues:*)"

@@ -16,7 +16,9 @@ LEGACY_CLAUDE_SECRETS = (
     "CLAUDE_EXPIRES_AT",
     "SECRETS_ADMIN_PAT",
 )
-LLAP_ACTION = "./.github/actions/llap-claude"
+LLAP_ACTION = "./.trusted/.github/actions/llap-claude"
+ACTION_FILE = WORKFLOWS.parent / "actions" / "llap-claude" / "action.yml"
+LLAP_ORIGIN = "https://llap.sy1.ovh.aperim.net"
 LLAP_CREDENTIALS = ("LLAP_API_URL", "LLAP_API_TOKEN")
 
 
@@ -62,3 +64,44 @@ def test_non_model_project_automation_remains() -> None:
     issue_workflow = _load_workflow("issue-triage.yml")
     jobs = cast(dict[str, object], issue_workflow["jobs"])
     assert "add-to-project" in jobs
+
+
+def _ai_steps(name: str) -> list[dict[str, object]]:
+    workflow = _load_workflow(name)
+    jobs = cast(dict[str, dict[str, object]], workflow["jobs"])
+    return [
+        step
+        for job in jobs.values()
+        for step in cast(list[dict[str, object]], job.get("steps", []))
+        if str(step.get("uses", "")).endswith("llap-claude")
+    ]
+
+
+def test_llap_action_is_loaded_from_trusted_base_checkout() -> None:
+    for name in PROVIDER_WORKFLOWS:
+        steps = _ai_steps(name)
+        assert steps, f"{name} has no LLAP step"
+        for step in steps:
+            assert step["uses"] == LLAP_ACTION, f"{name} loads the action from the PR tree"
+            assert "timeout-minutes" in step, f"{name} LLAP step has no wall-clock limit"
+    review = "\n".join(_walk_strings(_load_workflow("pr-review.yml")))
+    assert "github.event.pull_request.base.sha" in review
+
+
+def test_action_pins_llap_origin_and_isolates_environment() -> None:
+    text = ACTION_FILE.read_text(encoding="utf-8")
+    assert f"LLAP_TRUSTED_ORIGIN: {LLAP_ORIGIN}" in text
+    assert '"$LLAP_API_URL" != "$LLAP_TRUSTED_ORIGIN"' in text
+    assert "env -i" in text, "Claude must run with a clean environment"
+    assert "ANTHROPIC_API_KEY" not in text.split("env -i", 1)[1]
+    assert "::stop-commands::" in text, "model output must not be parsed as workflow commands"
+
+
+def test_untrusted_event_text_is_not_interpolated_into_scripts() -> None:
+    for name in PROVIDER_WORKFLOWS:
+        workflow = _load_workflow(name)
+        jobs = cast(dict[str, dict[str, object]], workflow["jobs"])
+        for job in jobs.values():
+            for step in cast(list[dict[str, object]], job.get("steps", [])):
+                run = str(step.get("run", ""))
+                assert "github.event" not in run, f"{name} interpolates event data into a script"

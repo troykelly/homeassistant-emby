@@ -44,6 +44,7 @@ runs:
       env:
         LLAP_API_URL: ${{ inputs.llap-api-url }}
         LLAP_API_TOKEN: ${{ inputs.llap-api-token }}
+        LLAP_TRUSTED_ORIGIN: https://llap.sy1.ovh.aperim.net
       run: |
         if [ -z "$LLAP_API_URL" ] || [ -z "$LLAP_API_TOKEN" ]; then
           echo "::error::LLAP_API_URL (variable) and LLAP_API_TOKEN (secret) must be set; refusing to run without LLAP."
@@ -53,6 +54,11 @@ runs:
           prx-*) ;;
           *) echo "::error::LLAP_API_TOKEN must be an LLAP proxy key (prx-...)."; exit 1 ;;
         esac
+        # Only the LLAP gateway may receive the prompt and the key.
+        if [ "$LLAP_API_URL" != "$LLAP_TRUSTED_ORIGIN" ]; then
+          echo "::error::LLAP_API_URL must be exactly $LLAP_TRUSTED_ORIGIN; refusing to send the key elsewhere."
+          exit 1
+        fi
 
     - name: Install Claude Code ${{ inputs.claude-code-version }}
       shell: bash
@@ -78,18 +84,32 @@ runs:
         CLAUDE_MODEL: ${{ inputs.model }}
         MAX_TURNS: ${{ inputs.max-turns }}
       run: |
-        # Never let a vendor credential outrank or bypass the LLAP key.
-        unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_SCOPES \
-          CLAUDE_CODE_CUSTOM_OAUTH_URL _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL \
-          VOICE_STREAM_BASE_URL
-        args=(-p --output-format json --max-turns "$MAX_TURNS" --allowedTools "$ALLOWED_TOOLS")
+        args=(-p --output-format json --max-turns "$MAX_TURNS"
+          --allowedTools "$ALLOWED_TOOLS"
+          --disallowedTools "Write,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Task")
         if [ -n "$CLAUDE_MODEL" ]; then
           args+=(--model "$CLAUDE_MODEL")
         fi
         out="$RUNNER_TEMP/claude-result.json"
-        claude "${args[@]}" < "$PROMPT_FILE" > "$out"
+        # Clean environment: only the LLAP wiring and what the agent needs.
+        # No inherited vendor key, OAuth slot or alternate backend selector
+        # (Bedrock, Vertex, Foundry) can reach the CLI.
+        env -i \
+          PATH="$PATH" HOME="$HOME" LANG=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+          GITHUB_REPOSITORY="$GITHUB_REPOSITORY" GH_TOKEN="$GH_TOKEN" GH_PROMPT_DISABLED=1 \
+          ANTHROPIC_BASE_URL="$ANTHROPIC_BASE_URL" \
+          ANTHROPIC_AUTH_TOKEN="$ANTHROPIC_AUTH_TOKEN" \
+          ENABLE_PROMPT_CACHING_1H=1 \
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+          DISABLE_AUTOUPDATER=1 \
+          CLAUDE_CODE_GATEWAY_HINT_HEADERS=1 \
+          claude "${args[@]}" < "$PROMPT_FILE" > "$out"
         jq -r '"model(s): \(.modelUsage // {} | keys | join(", "))  turns: \(.num_turns)  cost_usd: \(.total_cost_usd)"' "$out" || true
+        # Model text is data: stop the runner from parsing it as workflow commands.
+        stop="$(openssl rand -hex 16)"
+        echo "::stop-commands::${stop}"
         jq -r '.result // empty' "$out"
+        echo "::${stop}::"
         if [ "$(jq -r '.is_error' "$out")" != "false" ]; then
           echo "::error::Claude Code reported an error (subtype: $(jq -r '.subtype' "$out"))."
           exit 1

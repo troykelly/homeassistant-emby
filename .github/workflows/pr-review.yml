@@ -104,6 +104,17 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+
+      # The step that holds the LLAP key runs the action from the base
+      # branch, never from the PR tree, so a PR cannot replace it.
+      - name: Checkout trusted action (base branch)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trusted
+          persist-credentials: false
+          sparse-checkout: .github/actions
 
       - name: Write review prompt
         env:
@@ -215,7 +226,8 @@ jobs:
           PROMPT
 
       - name: Review with Claude (via LLAP)
-        uses: ./.github/actions/llap-claude
+        uses: ./.trusted/.github/actions/llap-claude
+        timeout-minutes: 10
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}
           llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
@@ -223,4 +235,4 @@ jobs:
           prompt-file: ${{ runner.temp }}/prompt.md
           model: claude-sonnet-5-5
           max-turns: "40"
-          allowed-tools: "Bash(gh pr:*),Bash(gh api:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+          allowed-tools: "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr review:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
