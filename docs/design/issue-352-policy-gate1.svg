@@ -1,0 +1,204 @@
+<svg xml:space="preserve" xmlns="http://www.w3.org/2000/svg" width="1800" height="2290" viewBox="0 0 1800 2290">
+<defs>
+<marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4b5563"/></marker>
+<marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#059669"/></marker>
+<marker id="r" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/></marker>
+<marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+</defs>
+<rect x="0" y="0" width="1800" height="2290" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="0"/>
+<text x="40" y="50" font-family="DejaVu Sans" font-size="26" font-weight="bold" fill="#111827" text-anchor="start">Issue #352 — Gate 1 (policy rework): Emby client → server device links across config entries</text>
+<text x="40" y="82" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Base: origin/main 99eae39 (v0.9.15). Policy: issue #352 comment "DECISION (#352 migration policy)". HA source checked: 2026.12.0 helpers/device_registry.py, entity_registry.py.</text>
+<text x="40" y="106" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Integration keeps identifiers and unique IDs, writes no registry migration, and relies on HA core's 2026.8 per-config-entry split. Design only — no product code.</text>
+<rect x="40" y="122" width="214.20000000000002" height="28" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="52" y="141" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">SUPPORTED behaviour</text>
+<rect x="270.20000000000005" y="122" width="233.8" height="28" rx="14" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+<text x="282.20000000000005" y="141" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#991b1b" text-anchor="start">FALSE / NOT SUPPORTED</text>
+<rect x="520.0" y="122" width="361.20000000000005" height="28" rx="14" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="532.0" y="141" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="start">LIMITATION (documented, not fixed)</text>
+<rect x="897.2" y="122" width="330" height="28" rx="14" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+<text x="909.2" y="141" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#1e3a8a" text-anchor="start">Done by HA core, not integration</text>
+<text x="40" y="178" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Registry ids such as dev_srvA are readable stand-ins for HA's random 32-hex DeviceEntry.id values. DOMAIN = "embymedia". Same stand-in = same row everywhere in this diagram.</text>
+<rect x="30" y="200" width="1740" height="250" rx="12" fill="#f9fafb" stroke="#6b7280" stroke-width="2.5"/>
+<text x="48" y="232" font-family="DejaVu Sans" font-size="20" font-weight="bold" fill="#111827" text-anchor="start">1. Inputs (identical on every HA version)</text>
+<text x="48" y="256" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Two config entries (two Emby servers) both see the same physical Emby client, device_id "tv1".</text>
+<rect x="50" y="272" width="520" height="128" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="62" y="296" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Config entry E1   entry_id = entry_A</text>
+<text x="62" y="324" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">Emby server_id      = srvA</text>
+<text x="62" y="345" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">server identifiers  = {("embymedia", "srvA")}</text>
+<text x="62" y="366" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entity unique_id    = srvA_tv1   (unchanged)</text>
+<text x="62" y="387" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entity_id           = media_player.living_room_tv</text>
+<rect x="600" y="272" width="520" height="128" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="612" y="296" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Config entry E2   entry_id = entry_B</text>
+<text x="612" y="324" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">Emby server_id      = srvB</text>
+<text x="612" y="345" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">server identifiers  = {("embymedia", "srvB")}</text>
+<text x="612" y="366" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entity unique_id    = srvB_tv1   (unchanged)</text>
+<text x="612" y="387" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entity_id           = media_player.living_room_tv_2</text>
+<rect x="1150" y="272" width="590" height="128" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="1162" y="296" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Client DeviceInfo identifiers (entity.py:91,99)</text>
+<text x="1162" y="324" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">identifiers = {("embymedia", "tv1")}  in BOTH entries</text>
+<text x="1162" y="345" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#065f46" text-anchor="start">Kept as is: no server-scoped rewrite,</text>
+<text x="1162" y="366" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#065f46" text-anchor="start">no new_identifiers, no async_migrate_entry bump.</text>
+<text x="1162" y="387" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">Same tuple in two entries is the input to both panels.</text>
+<rect x="30" y="475" width="855" height="720" rx="12" fill="#fff7ed" stroke="#ea580c" stroke-width="2.5"/>
+<text x="48" y="507" font-family="DejaVu Sans" font-size="20" font-weight="bold" fill="#7c2d12" text-anchor="start">2. HA 2025.11.3 floor … before 2026.8 (legacy branch)</text>
+<text x="48" y="531" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Lookup helper absent → DeviceInfo(via_device=("embymedia", server_id)), as today.</text>
+<rect x="55" y="555" width="360" height="86" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="67" y="579" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_srvA  (server device)</text>
+<text x="67" y="607" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entries = {entry_A}</text>
+<text x="67" y="628" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">ids = {("embymedia","srvA")}</text>
+<rect x="500" y="555" width="360" height="86" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2"/>
+<text x="512" y="579" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_srvB  (server device)</text>
+<text x="512" y="607" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entries = {entry_B}</text>
+<text x="512" y="628" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">ids = {("embymedia","srvB")}</text>
+<rect x="150" y="765" width="615" height="128" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="2"/>
+<text x="162" y="789" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="start">dev_tv_shared  (ONE client row, shared)</text>
+<text x="162" y="817" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entries = {entry_A, entry_B}</text>
+<text x="162" y="838" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">ids = {("embymedia","tv1")}</text>
+<text x="162" y="859" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#991b1b" text-anchor="start">via_device_id = dev_srvA OR dev_srvB</text>
+<text x="162" y="880" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#991b1b" text-anchor="start">  (whichever entry set up last wins)</text>
+<line x1="240" y1="765" x2="235.0" y2="641" stroke="#ea580c" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="675" y1="765" x2="680.0" y2="641" stroke="#ea580c" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#a)"/>
+<text x="457.5" y="725" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="middle">exactly ONE of these two links exists at any time</text>
+<text x="55" y="917" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Entities (both point at the same row):</text>
+<text x="55" y="941" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">srvA_tv1  → device_id dev_tv_shared</text>
+<text x="55" y="963" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">srvB_tv1  → device_id dev_tv_shared</text>
+<rect x="50" y="987" width="815" height="128" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+<text x="66" y="1013" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#991b1b" text-anchor="start">✗ FALSE on this floor: "each server has its own client device and own parent link".</text>
+<text x="66" y="1037" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#991b1b" text-anchor="start">HA &lt; 2026.8 merges identical identifiers into one row across entries, so #352</text>
+<text x="66" y="1059" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#991b1b" text-anchor="start">acceptance 1 is NOT met here. Fixing it needs an identifier migration (rejected:</text>
+<text x="66" y="1081" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#991b1b" text-anchor="start">orphans rows) or a raised floor (rejected). Behaviour is unchanged from today.</text>
+<text x="66" y="1103" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="start">Docs must state this limitation; floor stays 2025.11.3 (hacs.json).</text>
+<rect x="915" y="475" width="855" height="720" rx="12" fill="#eff6ff" stroke="#2563eb" stroke-width="2.5"/>
+<text x="933" y="507" font-family="DejaVu Sans" font-size="20" font-weight="bold" fill="#1e3a8a" text-anchor="start">3. Upgrade to HA ≥ 2026.8: one-time storage split (HA core)</text>
+<text x="933" y="531" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Device storage v3 splits per entry; entity _split_device_id moves entities.</text>
+<rect x="1035" y="555" width="615" height="86" rx="8" fill="#ffffff" stroke="#6b7280" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1047" y="579" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Before load: dev_tv_shared (from panel 2)</text>
+<text x="1047" y="607" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entries = {entry_A, entry_B}</text>
+<text x="1047" y="628" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">via_device_id  = dev_srvA  (example: A last)</text>
+<rect x="940" y="765" width="370" height="128" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+<text x="952" y="789" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_tv_A  (new split row)</text>
+<text x="952" y="817" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entry_id = entry_A</text>
+<text x="952" y="838" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">ids = {("embymedia","tv1")}</text>
+<text x="952" y="859" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">composite_device_id = dev_tv_shared</text>
+<text x="952" y="880" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#374151" text-anchor="start">via_device_id = dev_srvA (copied)</text>
+<rect x="1375" y="765" width="370" height="149" rx="8" fill="#ffffff" stroke="#2563eb" stroke-width="2"/>
+<text x="1387" y="789" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_tv_B  (new split row)</text>
+<text x="1387" y="817" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">config_entry_id = entry_B</text>
+<text x="1387" y="838" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">ids = {("embymedia","tv1")}</text>
+<text x="1387" y="859" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">composite_device_id = dev_tv_shared</text>
+<text x="1387" y="880" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#991b1b" text-anchor="start">via_device_id = dev_srvA (copied,</text>
+<text x="1387" y="901" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#991b1b" text-anchor="start">  stale: fixed in panel 4, step 2)</text>
+<line x1="1115" y1="641" x2="1125.0" y2="765" stroke="#2563eb" stroke-width="2.5" marker-end="url(#b)"/>
+<line x1="1570" y1="641" x2="1560.0" y2="765" stroke="#2563eb" stroke-width="2.5" marker-end="url(#b)"/>
+<text x="1342.5" y="675" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#1e3a8a" text-anchor="middle">split by config entry</text>
+<text x="940" y="938" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Entity ownership move (by entity.config_entry_id):</text>
+<text x="940" y="962" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#1e3a8a" text-anchor="start">srvA_tv1 (entry_A): dev_tv_shared → dev_tv_A</text>
+<text x="940" y="984" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#1e3a8a" text-anchor="start">srvB_tv1 (entry_B): dev_tv_shared → dev_tv_B</text>
+<text x="940" y="1006" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="start">No split for the entity's entry → entity detached (device_id None); re-linked</text>
+<text x="940" y="1026" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="start">by its own DeviceInfo at that entry's next setup. Integration does not move it.</text>
+<rect x="935" y="1042" width="815" height="76" rx="8" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+<text x="951" y="1068" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">✓ Deterministic: n entries on the shared row → exactly n split rows, one per entry.</text>
+<text x="951" y="1094" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#065f46" text-anchor="start">Server rows dev_srvA/dev_srvB have one entry each → not split, ids unchanged.</text>
+<rect x="30" y="1220" width="1740" height="640" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="2.5"/>
+<text x="48" y="1252" font-family="DejaVu Sans" font-size="20" font-weight="bold" fill="#065f46" text-anchor="start">4. HA ≥ 2026.8: integration setup per entry, then reload (new branch: helper present)</text>
+<text x="48" y="1276" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#374151" text-anchor="start">Same rows for fresh installs on ≥ 2026.8 (created per entry directly, no split). Order: server device first, then platforms.</text>
+<rect x="50" y="1296" width="560" height="149" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="62" y="1320" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Step 1 — async_setup_entry(entry_A)</text>
+<text x="62" y="1348" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dr.async_get_or_create(</text>
+<text x="62" y="1369" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">  config_entry_id="entry_A",</text>
+<text x="62" y="1390" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">  identifiers={("embymedia","srvA")})</text>
+<text x="62" y="1411" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">→ DeviceEntry.id = dev_srvA</text>
+<text x="62" y="1432" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">stored in entry_A runtime data</text>
+<rect x="50" y="1465" width="560" height="128" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="62" y="1489" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Step 2 — client entity DeviceInfo (entry_A)</text>
+<text x="62" y="1517" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">identifiers   = {("embymedia","tv1")}</text>
+<text x="62" y="1538" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">via_device_id = dev_srvA   (entry_A's own)</text>
+<text x="62" y="1559" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#065f46" text-anchor="start">via_device    = not set (never both)</text>
+<text x="62" y="1580" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">→ matches dev_tv_A within entry_A only</text>
+<rect x="650" y="1296" width="230" height="65" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="662" y="1320" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_srvA</text>
+<text x="662" y="1348" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entry_A</text>
+<rect x="920" y="1296" width="230" height="65" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="932" y="1320" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_srvB</text>
+<text x="932" y="1348" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entry_B</text>
+<rect x="650" y="1460" width="230" height="86" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="662" y="1484" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_tv_A</text>
+<text x="662" y="1512" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entry_A</text>
+<text x="662" y="1533" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">via = dev_srvA</text>
+<rect x="920" y="1460" width="230" height="86" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="932" y="1484" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">dev_tv_B</text>
+<text x="932" y="1512" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">entry_B</text>
+<text x="932" y="1533" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">via = dev_srvB</text>
+<line x1="765" y1="1460" x2="765" y2="1361" stroke="#059669" stroke-width="3" marker-end="url(#g)"/>
+<line x1="1035" y1="1460" x2="1035" y2="1361" stroke="#059669" stroke-width="3" marker-end="url(#g)"/>
+<text x="900.0" y="1430" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="middle">via_device_id (child → parent)</text>
+<text x="650" y="1576" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">srvA_tv1 → dev_tv_A</text>
+<text x="920" y="1576" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">srvB_tv1 → dev_tv_B</text>
+<text x="900.0" y="1608" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="middle">dev_tv_B stale via (panel 3) → dev_srvB</text>
+<text x="900.0" y="1630" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#065f46" text-anchor="middle">after step 2 runs for entry_B.</text>
+<text x="900.0" y="1662" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="middle">Optional lookup form (only after step 1):</text>
+<text x="900.0" y="1682" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#374151" text-anchor="middle">async_get_device_id_by_identifier(hass,</text>
+<text x="900.0" y="1702" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#374151" text-anchor="middle">("embymedia","srvB"), config_entry_id="entry_B")</text>
+<rect x="1190" y="1296" width="550" height="300" rx="8" fill="#ffffff" stroke="#059669" stroke-width="2"/>
+<text x="1202" y="1320" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#111827" text-anchor="start">Step 3 — reload entry_B (also HA restart)</text>
+<text x="1204" y="1354" font-family="DejaVu Sans Mono" font-size="14" font-weight="bold" fill="#111827" text-anchor="start">row</text>
+<text x="1390" y="1354" font-family="DejaVu Sans Mono" font-size="14" font-weight="bold" fill="#111827" text-anchor="start">before</text>
+<text x="1560" y="1354" font-family="DejaVu Sans Mono" font-size="14" font-weight="bold" fill="#111827" text-anchor="start">after reload</text>
+<line x1="1200" y1="1362" x2="1730" y2="1362" stroke="#4b5563" stroke-width="1"/>
+<text x="1204" y="1384" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_srvB</text>
+<text x="1390" y="1384" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">same id</text>
+<text x="1560" y="1384" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">same id</text>
+<text x="1204" y="1414" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_tv_B.via</text>
+<text x="1390" y="1414" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_srvB</text>
+<text x="1560" y="1414" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_srvB</text>
+<text x="1204" y="1444" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_tv_A.via</text>
+<text x="1390" y="1444" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_srvA</text>
+<text x="1560" y="1444" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_srvA</text>
+<text x="1204" y="1474" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">srvB_tv1</text>
+<text x="1390" y="1474" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_tv_B</text>
+<text x="1560" y="1474" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">dev_tv_B</text>
+<text x="1204" y="1504" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">tv1 rows/entry</text>
+<text x="1390" y="1504" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">1</text>
+<text x="1560" y="1504" font-family="DejaVu Sans Mono" font-size="14" font-weight="normal" fill="#111827" text-anchor="start">1</text>
+<text x="1204" y="1550" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#065f46" text-anchor="start">All inputs are entry-scoped, so get_or_create returns</text>
+<text x="1204" y="1572" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#065f46" text-anchor="start">the same rows: no duplicate, no cross-entry link.</text>
+<rect x="50" y="1734" width="1700" height="90" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+<text x="66" y="1760" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#991b1b" text-anchor="start">✗ Not done by the integration (forbidden by policy): async_update_device(new_config_entry_id=…), add_/remove_config_entry_id, merge_identifiers,</text>
+<text x="66" y="1784" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#991b1b" text-anchor="start">removing devices owned by another entry, async_update_entity(device_id=…), reading DeviceEntry.config_entries / deleted_devices, version-string checks,</text>
+<text x="66" y="1808" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#991b1b" text-anchor="start">via_device_id built from another entry's data, and via_device together with via_device_id (HA raises).</text>
+<rect x="30" y="1885" width="1740" height="370" rx="12" fill="#f9fafb" stroke="#6b7280" stroke-width="2.5"/>
+<text x="48" y="1917" font-family="DejaVu Sans" font-size="20" font-weight="bold" fill="#111827" text-anchor="start">5. Claims: supported vs false</text>
+<rect x="50" y="1955" width="1700" height="30" rx="6" fill="#ecfdf5" stroke="#065f46" stroke-width="1.5"/>
+<text x="62" y="1976" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">✓ SUPPORTED</text>
+<text x="200" y="1976" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">HA ≥ 2026.8: two entries + same client tv1 → two client rows, each linked to its own entry's server row.</text>
+<text x="1730" y="1976" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panels 3–4</text>
+<rect x="50" y="1991" width="1700" height="30" rx="6" fill="#ecfdf5" stroke="#065f46" stroke-width="1.5"/>
+<text x="62" y="2012" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">✓ SUPPORTED</text>
+<text x="200" y="2012" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">HA ≥ 2026.8: entity srvX_tv1 lives on the split owned by its own config entry; reload keeps the same rows.</text>
+<text x="1730" y="2012" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panels 3–4</text>
+<rect x="50" y="2027" width="1700" height="30" rx="6" fill="#ecfdf5" stroke="#065f46" stroke-width="1.5"/>
+<text x="62" y="2048" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">✓ SUPPORTED</text>
+<text x="200" y="2048" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">Branch chosen by feature check: hasattr(device_registry, "async_get_device_id_by_identifier").</text>
+<text x="1730" y="2048" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Policy 4</text>
+<rect x="50" y="2063" width="1700" height="30" rx="6" fill="#ecfdf5" stroke="#065f46" stroke-width="1.5"/>
+<text x="62" y="2084" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#065f46" text-anchor="start">✓ SUPPORTED</text>
+<text x="200" y="2084" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">Unique IDs srvA_tv1 / srvB_tv1 and identifiers ("embymedia","tv1") stay unchanged on all versions.</text>
+<text x="1730" y="2084" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panel 1</text>
+<rect x="50" y="2099" width="1700" height="30" rx="6" fill="#fff7ed" stroke="#7c2d12" stroke-width="1.5"/>
+<text x="62" y="2120" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="start">! LIMITATION</text>
+<text x="200" y="2120" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">HA 2025.11.3 … &lt; 2026.8: one shared client row; one parent at a time (last setup wins). Documented limitation.</text>
+<text x="1730" y="2120" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panel 2</text>
+<rect x="50" y="2135" width="1700" height="30" rx="6" fill="#fef2f2" stroke="#991b1b" stroke-width="1.5"/>
+<text x="62" y="2156" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#991b1b" text-anchor="start">✗ FALSE</text>
+<text x="200" y="2156" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">"Two servers give two independent client devices on HA &lt; 2026.8" — FALSE; this design does not claim it.</text>
+<text x="1730" y="2156" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panel 2</text>
+<rect x="50" y="2171" width="1700" height="30" rx="6" fill="#fef2f2" stroke="#991b1b" stroke-width="1.5"/>
+<text x="62" y="2192" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#991b1b" text-anchor="start">✗ FALSE</text>
+<text x="200" y="2192" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">"The integration migrates/splits registry rows itself" — FALSE; HA core does the one-time split.</text>
+<text x="1730" y="2192" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">Panel 3</text>
+<rect x="50" y="2207" width="1700" height="30" rx="6" fill="#fff7ed" stroke="#7c2d12" stroke-width="1.5"/>
+<text x="62" y="2228" font-family="DejaVu Sans" font-size="15" font-weight="bold" fill="#7c2d12" text-anchor="start">! LIMITATION</text>
+<text x="200" y="2228" font-family="DejaVu Sans" font-size="15" font-weight="normal" fill="#111827" text-anchor="start">Automations holding the pre-split id dev_tv_shared rely on HA compat shims, removed in HA 2027.8.</text>
+<text x="1730" y="2228" font-family="DejaVu Sans" font-size="14" font-weight="normal" fill="#374151" text-anchor="end">HA blog</text>
+<text x="40" y="2276" font-family="DejaVu Sans" font-size="13" font-weight="normal" fill="#374151" text-anchor="start">Sources: contributors.home-assistant.io/blog/2026/07/21/device-registry-single-config-entry/ and /2026/08/24/device-registry-follow-up-changes/; HA 2026.12.0 source.</text>
+</svg>

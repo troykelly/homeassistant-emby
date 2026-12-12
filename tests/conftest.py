@@ -8,6 +8,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.device_registry import DeviceEntry, DeviceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
@@ -104,6 +107,19 @@ def mock_emby_client(
         client.close = AsyncMock()
         client.base_url = "http://emby.local:8096"
         yield client
+
+
+def device_info_fields(info: DeviceInfo | None) -> dict[str, object]:
+    """Return the fields that a DeviceInfo sets.
+
+    DeviceInfo is a TypedDict up to HA 2026.11 and a dataclass from HA 2026.12,
+    where mapping-style access is deprecated (#352).
+    """
+    assert info is not None
+    if isinstance(info, dict):
+        return dict(info)
+    fields: dict[str, object] = info.as_dict()
+    return fields
 
 
 def add_coordinator_mocks(client: MagicMock) -> None:
@@ -341,3 +357,22 @@ def scope_coordinator_to_user(
     coordinator.config_entry.data = {CONF_USER_ID: user_id}
     coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": user_id, "Name": "Test"}])
     return coordinator
+
+
+def get_entry_device(
+    hass: HomeAssistant, config_entry_id: str, identifier: tuple[str, str]
+) -> DeviceEntry | None:
+    """Return the config entry's device that carries ``identifier`` (issue #522).
+
+    HA 2026.10 turns ``DeviceRegistry.async_get_device`` into an error in tests:
+    identifiers are unique only per config entry. This lookup is scoped to the
+    entry and uses only API that the 2025.11.3 floor also has.
+    """
+    registry = dr.async_get(hass)
+    matches = [
+        device
+        for device in dr.async_entries_for_config_entry(registry, config_entry_id)
+        if identifier in device.identifiers
+    ]
+    assert len(matches) <= 1, f"identifier {identifier} is not unique in the entry"
+    return matches[0] if matches else None

@@ -6,7 +6,17 @@ This document tracks known issues and planned fixes for the Home Assistant Emby 
 
 ## Active Issues
 
-*No active issues.*
+### Shared client device before Home Assistant 2026.8
+
+**Severity:** Low (device page only; entities keep working)
+
+**Affects:** Home Assistant 2025.11.3 up to, but not including, 2026.8, with two or more Emby servers that report the same client.
+
+**Symptom:** The client appears as one device shared by all the servers. Its "Connected via" link shows only the server that was set up last.
+
+**Cause:** Those Home Assistant versions merge devices that have the same identifier, and a device can have only one parent.
+
+**Resolution:** Upgrade to Home Assistant 2026.8 or later. Home Assistant then splits the shared device into one device per server and moves each entity to the matching device. The integration links each device to its own server at the next setup. It does not change identifiers or move registry entries itself (#352).
 
 ---
 

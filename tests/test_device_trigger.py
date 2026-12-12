@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -20,7 +19,7 @@ from custom_components.embymedia.const import (
     DOMAIN,
 )
 
-from .conftest import add_coordinator_mocks
+from .conftest import add_coordinator_mocks, get_entry_device
 
 
 class TestGetTriggers:
@@ -80,8 +79,7 @@ class TestGetTriggers:
                 await hass.async_block_till_done()
 
             # Get device ID
-            device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "device-123")})
+            device = get_entry_device(hass, mock_entry.entry_id, (DOMAIN, "device-123"))
             assert device is not None
 
             # Import and call async_get_triggers
@@ -143,8 +141,7 @@ class TestGetTriggers:
                 await hass.async_block_till_done()
 
             # Get the server device (not a media player device)
-            device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "test-server-id")})
+            device = get_entry_device(hass, mock_entry.entry_id, (DOMAIN, "test-server-id"))
             assert device is not None
 
             from custom_components.embymedia.device_trigger import async_get_triggers
@@ -215,8 +212,7 @@ class TestAttachTrigger:
                 await hass.async_block_till_done()
 
             # Get device and entity IDs
-            device_registry = dr.async_get(hass)
-            device = device_registry.async_get_device(identifiers={(DOMAIN, "device-123")})
+            device = get_entry_device(hass, mock_entry.entry_id, (DOMAIN, "device-123"))
             assert device is not None
 
             entity_registry = er.async_get(hass)

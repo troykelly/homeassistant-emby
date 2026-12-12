@@ -10,6 +10,8 @@ from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.const import DOMAIN
 
+from .conftest import device_info_fields
+
 if TYPE_CHECKING:
     pass
 
@@ -39,6 +41,7 @@ def mock_coordinator(hass: HomeAssistant, mock_session: MagicMock) -> MagicMock:
     # Phase 11: Add config_entry with default prefix settings (enabled by default)
     mock_config_entry = MagicMock()
     mock_config_entry.options = {CONF_PREFIX_MEDIA_PLAYER: True}
+    mock_config_entry.runtime_data.server_device_id = None
     coordinator.config_entry = mock_config_entry
     return coordinator
 
@@ -181,7 +184,7 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        device_info = device_info_fields(entity.device_info)
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Emby Living Room TV"  # Phase 11: Prefixed
@@ -209,7 +212,7 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        device_info = device_info_fields(entity.device_info)
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Living Room TV"  # No prefix
@@ -235,7 +238,7 @@ class TestEmbyEntityDeviceInfo:
             device_id="device-abc-123",
         )
 
-        device_info = entity.device_info
+        device_info = device_info_fields(entity.device_info)
 
         assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
         assert device_info["name"] == "Emby Client device-a"  # Fallback with prefix
@@ -243,6 +246,30 @@ class TestEmbyEntityDeviceInfo:
         assert "model" not in device_info
         assert "sw_version" not in device_info
         assert device_info["via_device"] == (DOMAIN, "server-123")
+
+    @pytest.mark.parametrize("has_session", [True, False])
+    def test_device_info_links_by_stored_server_device_id(
+        self,
+        hass: HomeAssistant,
+        mock_coordinator: MagicMock,
+        mock_session: MagicMock,
+        has_session: bool,
+    ) -> None:
+        """A stored server device id replaces the deprecated via_device (#352)."""
+        from custom_components.embymedia.entity import EmbyEntity
+
+        mock_coordinator.get_session.return_value = mock_session if has_session else None
+        mock_coordinator.config_entry.runtime_data.server_device_id = "server-row-id"
+
+        entity = EmbyEntity(coordinator=mock_coordinator, device_id="device-abc-123")
+        device_info = device_info_fields(entity.device_info)
+
+        assert device_info["via_device_id"] == "server-row-id"
+        # Home Assistant rejects a device info that sets both links.
+        assert "via_device" not in device_info
+        assert device_info["identifiers"] == {(DOMAIN, "device-abc-123")}
+        assert ("model" in device_info) is has_session
+        assert entity.unique_id == "server-123_device-abc-123"
 
 
 class TestEmbyEntityUniqueId:

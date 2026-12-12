@@ -192,6 +192,9 @@ class TestBurstReplayCoalesces:
         assert _pending_flush_count(coordinator) == 1
         assert spy.call_count == 0
 
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
+
     @pytest.mark.asyncio
     async def test_burst_arms_one_timer_not_one_per_frame(self, hass: HomeAssistant) -> None:
         """1000 frames call async_call_later exactly once, not once per frame."""
@@ -206,6 +209,9 @@ class TestBurstReplayCoalesces:
             await _settle()
 
         assert arm.call_count == 1
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_burst_clears_browse_cache_once_per_flush(self, hass: HomeAssistant) -> None:
@@ -283,6 +289,9 @@ class TestExternalEventsNotCoalesced:
             unsub()
 
         assert len(events) == 50
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
 
 class TestContinuousScanLatency:
@@ -484,6 +493,11 @@ class TestLibraryFlushBranches:
         assert refresh_task is not None
         assert not refresh_task.done()
         # The timer callback runs while the refresh task is still pending.
+        # Issue #522: cancel the armed loop timer before driving its callback, so the
+        # real timer cannot fire after the test.
+        armed_flush = coordinator._library_flush_unsub
+        assert armed_flush is not None
+        armed_flush()
         coordinator._fire_library_flush(datetime.now(UTC))
 
         assert client.clear_browse_cache.call_count == clears_before
@@ -491,6 +505,9 @@ class TestLibraryFlushBranches:
         assert coordinator._library_dirty_all is True
         gate.set()
         await _settle()
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_refresh_without_library_coordinator_completes(self, hass: HomeAssistant) -> None:

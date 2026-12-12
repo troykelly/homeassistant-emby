@@ -26,6 +26,8 @@ from custom_components.embymedia.sensor_discovery import (
     EmbyUserPlaylistCountSensor,
 )
 
+from .conftest import device_info_fields
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -551,7 +553,7 @@ class TestDiscoverySensorDeviceInfo:
         """Test device_info returns correct structure."""
         sensor = EmbyNextUpSensor(mock_coordinator, "Emby Server")
 
-        device_info = sensor.device_info
+        device_info = device_info_fields(sensor.device_info)
         assert device_info is not None
         assert device_info["identifiers"] == {(DOMAIN, "server123")}
         assert device_info["name"] == "Emby Server"
