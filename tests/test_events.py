@@ -226,6 +226,9 @@ class TestLibraryUpdatedEvent:
         assert event.data["folders_added_to"] == ["lib1"]
         assert event.data["folders_removed_from"] == []
 
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
+
     @pytest.mark.asyncio
     async def test_library_changed_clears_browse_cache(
         self,
@@ -260,6 +263,11 @@ class TestLibraryUpdatedEvent:
         mock_emby_client.clear_browse_cache.assert_not_called()
         from datetime import UTC, datetime
 
+        # Issue #522: cancel the armed loop timer before driving its callback, so the
+        # real timer cannot fire after the test.
+        armed_flush = coordinator._library_flush_unsub
+        assert armed_flush is not None
+        armed_flush()
         coordinator._fire_library_flush(datetime.now(UTC))
         mock_emby_client.clear_browse_cache.assert_called_once()
 
@@ -302,6 +310,9 @@ class TestLibraryUpdatedEvent:
         assert event.data["items_added"] == ["item1"]
         assert event.data["items_updated"] == []
         assert event.data["items_removed"] == []
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_library_changed_invalid_data_no_event(
@@ -886,6 +897,9 @@ class TestLibraryCoordinatorRefresh:
         await hass.async_block_till_done()
 
         assert len(events) == 1
+
+        # Issue #522: release the coordinator as unload does, so no timer outlives the test.
+        await coordinator.async_shutdown_websocket()
 
 
 def _make_user_event_coordinator(
