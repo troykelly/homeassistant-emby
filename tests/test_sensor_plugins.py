@@ -7,6 +7,8 @@ from unittest.mock import MagicMock
 from homeassistant.components.sensor import SensorStateClass
 from homeassistant.core import HomeAssistant
 
+from .conftest import device_info_fields
+
 
 class TestEmbyPluginCountSensor:
     """Test EmbyPluginCountSensor class."""
@@ -198,7 +200,7 @@ class TestEmbyPluginCountSensor:
         mock_coordinator.async_add_listener = MagicMock(return_value=MagicMock())
 
         sensor = EmbyPluginCountSensor(mock_coordinator)
-        device_info = sensor.device_info
+        device_info = device_info_fields(sensor.device_info)
 
         assert device_info is not None
         assert (DOMAIN, "server-123") in device_info["identifiers"]

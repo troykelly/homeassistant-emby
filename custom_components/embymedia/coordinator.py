@@ -657,20 +657,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
     def _release_audio_session(self, play_session_id: str) -> None:
         """Retire this entry's audio session record once its playback completed (#422).
 
-        The media source is created lazily, so a missing or foreign value under
-        the media_source key means no audio was resolved and nothing is tracked.
+        The media source is created lazily, so a missing value means no audio was
+        resolved and nothing is tracked.
 
         Args:
             play_session_id: The PlaySessionId of the stopped playback.
         """
-        from .media_source import EmbyMediaSource
+        from .media_source import DATA_EMBY_MEDIA_SOURCE, EmbyMediaSource
 
-        # Same HA media_source key that __init__ reads; avoids a private HA import.
-        hass_data: Mapping[str, object] = getattr(self.hass, "data", None) or {}
-        domain_map: object = hass_data.get("media_source")
-        if not isinstance(domain_map, Mapping):
-            return
-        source: object = domain_map.get(DOMAIN)
+        hass_data: Mapping[object, object] = getattr(self.hass, "data", None) or {}
+        source: object = hass_data.get(DATA_EMBY_MEDIA_SOURCE)
         if isinstance(source, EmbyMediaSource):
             source.release_session(self.config_entry.entry_id, play_session_id)
 
