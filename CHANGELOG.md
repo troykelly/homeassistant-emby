@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.17] - 2026-12-12
+
+### Supported versions
+- Home Assistant: the pinned test version is 2026.2.3. Other versions are not tested in this release.
+- Emby Server 4.10.2.0: tested only for the years probe measurement recorded in docs/YEARS_FALLBACK.md (one run, 2026-12-08). Not otherwise tested.
+- Emby Server 4.11 previews: not tested (beta-only; not supported).
+
+### Known issues
+- Live-server verification is not recorded for #523 (diagnostics metrics) or #529 (signed discovery image URLs).
+- On Home Assistant versions before 2026.8, a client reported by two Emby servers remains one shared device linked to the server set up last (#352). See docs/KNOWN_ISSUES.md.
+
+### Fixed
+- Diagnostics record WebSocket and coordinator metrics, and the WebSocket metrics clear on remote close (#523).
+- Discovery image URLs are signed, so sensor discovery image links load on Home Assistant (#529).
+
 ## [0.9.16]
 
 ### Supported versions
