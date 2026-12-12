@@ -304,8 +304,12 @@ def triage_plan(
     ]
     if ALWAYS_ADD in existing:
         add_ok.append(ALWAYS_ADD)
+    # AI triage never removes labels a maintainer may have set by hand.
+    add_only = {"status: duplicate"}
     remove_ok = [
-        label for label in dict.fromkeys(remove) if label in allowed_set and label not in add_ok
+        label
+        for label in dict.fromkeys(remove)
+        if label in allowed_set and label not in add_ok and label not in add_only
     ]
     if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
@@ -382,6 +386,15 @@ def structured_output(result: object) -> object:
     return data["structured_output"]
 
 
+def decode_diff(raw: bytes) -> str:
+    """Decode a diff; bytes that are not UTF-8 are escaped, never fatal."""
+    return raw.decode("utf-8", errors="backslashreplace")
+
+
+def _gh_bytes(*args: str) -> bytes:
+    return subprocess.run(["gh", *args], check=True, capture_output=True, timeout=GH_TIMEOUT).stdout
+
+
 def _gh(*args: str, stdin: str | None = None) -> str:
     return subprocess.run(
         ["gh", *args],
@@ -453,11 +466,13 @@ def main(argv: list[str]) -> int:
         )
     elif command == "review-prompt":
         # Review exactly the base...head of this event (the revision CI tested).
-        diff = _gh(
-            "api",
-            f"repos/{os.environ['GH_REPO']}/compare/{_base_sha(event)}...{_head_sha(event)}",
-            "-H",
-            "Accept: application/vnd.github.diff",
+        diff = decode_diff(
+            _gh_bytes(
+                "api",
+                f"repos/{os.environ['GH_REPO']}/compare/{_base_sha(event)}...{_head_sha(event)}",
+                "-H",
+                "Accept: application/vnd.github.diff",
+            )
         )
         Path(arg).write_text(review_prompt(event, diff), "utf-8")
         Path(arg + ".schema.json").write_text(json.dumps(REVIEW_SCHEMA), "utf-8")

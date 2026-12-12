@@ -354,3 +354,18 @@ def test_duplicate_label_needs_a_shown_candidate() -> None:
         "status: duplicate"
         in ai.triage_plan({**base, "duplicate_of": 12}, allowed, 4, {12}).add_labels
     )
+
+
+def test_duplicate_label_is_never_removed_by_ai() -> None:
+    allowed = [*ALLOWED, "status: duplicate"]
+    raw = {
+        "add_labels": [],
+        "remove_labels": ["status: duplicate"],
+        "comment": None,
+        "duplicate_of": None,
+    }
+    assert "status: duplicate" not in ai.triage_plan(raw, allowed, 4).remove_labels
+
+
+def test_non_utf8_diff_bytes_are_escaped() -> None:
+    assert ai.decode_diff(b"+caf\xe9\n") == "+caf\\xe9\n"
