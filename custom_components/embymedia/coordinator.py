@@ -100,6 +100,20 @@ def _whole_seconds(seconds: float) -> int:
     return int(seconds + _WHOLE_SECOND_EPSILON)
 
 
+def _telemetry_session_key(session: EmbySession, used: set[str]) -> str:
+    """Return a stable telemetry identity without including mutable class data."""
+    base = session.session_id or f"device:{session.device_id}"
+    key = base
+    if key in used:
+        key = f"{base}#device:{session.device_id}"
+    suffix = 2
+    while key in used:
+        key = f"{base}#device:{session.device_id}#{suffix}"
+        suffix += 1
+    used.add(key)
+    return key
+
+
 # Issue #395: message types whose Data is a JSON object. A non-object payload
 # for these is logged and skipped instead of raising out of the receive loop.
 # UserDeleted is excluded: its documented Data is a bare user-id string.
@@ -801,12 +815,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         # Parse sessions and index by device_id
         sessions: dict[str, EmbySession] = {}
         telemetry_sessions: dict[str, EmbySession] = {}
+        telemetry_keys: set[str] = set()
         active_devices = _active_device_ids(sessions_data)
         ignore_web = self.ignore_web_players
+        parse_failed = False
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                telemetry_sessions[session.session_id] = session
+                telemetry_sessions[_telemetry_session_key(session, telemetry_keys)] = session
                 # Filter to only sessions that support remote control
                 # These are the ones we can create media players for
                 if not session.supports_remote_control:
@@ -825,6 +841,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     continue
                 sessions[session.device_id] = session
             except (KeyError, ValueError) as err:
+                parse_failed = True
                 _LOGGER.warning(
                     "Failed to parse session data: %s - %s",
                     err,
@@ -832,10 +849,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 )
                 continue
 
-        self._transcoding_sessions = telemetry_sessions
+        if parse_failed:
+            raise UpdateFailed(
+                "Failed to parse one or more sessions; telemetry snapshot is incomplete"
+            )
 
         # Issue #373: the authoritative REST snapshot retires unlisted records too.
         self._reconcile_playback_with_snapshot(active_devices)
+        self._transcoding_sessions = telemetry_sessions
 
         # #355: roll over at local midnight on every refresh, not only on playback.
         self._roll_over_if_new_day()
@@ -853,9 +874,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if previous is not None and not self._has_entity_change(previous, sessions):
             if self._telemetry_changed():
                 self._published_transcoding_sessions = self._transcoding_sessions.copy()
+                self._published_sessions = sessions.copy()
                 self._pending_changed_devices = set()
                 self.async_update_listeners()
                 self._pending_changed_devices.clear()
+                return sessions
             return previous
 
         self._published_transcoding_sessions = self._transcoding_sessions.copy()
@@ -1272,12 +1295,15 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         sessions: dict[str, EmbySession] = {}
         telemetry_sessions: dict[str, EmbySession] = {}
+        telemetry_keys: set[str] = set()
         active_devices = _active_device_ids(sessions_data)
+        parse_failed = False
+        playback_frames: list[EmbySessionResponse] = []
 
         for session_data in sessions_data:
             try:
                 session = parse_session(session_data)
-                telemetry_sessions[session.session_id] = session
+                telemetry_sessions[_telemetry_session_key(session, telemetry_keys)] = session
                 # Ignored devices produce no sessions, playback tracking or events (#329).
                 if self._is_ignored_device(session):
                     continue
@@ -1286,8 +1312,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
                 # Track playback progress for sessions with active playback (Phase 18)
                 if session_data.get("NowPlayingItem"):
-                    self._track_playback_progress(session_data)
+                    playback_frames.append(session_data)
             except (KeyError, ValueError) as err:
+                parse_failed = True
                 _LOGGER.warning(
                     "Failed to parse session data from WebSocket: %s - %s",
                     err,
@@ -1295,6 +1322,11 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 )
                 continue
 
+        if parse_failed:
+            return
+
+        for session_data in playback_frames:
+            self._track_playback_progress(session_data)
         self._transcoding_sessions = telemetry_sessions
 
         # Issue #373: the authoritative snapshot retires records it no longer lists.
@@ -1314,6 +1346,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             if not telemetry_changed:
                 return
             self._published_transcoding_sessions = self._transcoding_sessions.copy()
+            self._published_sessions = sessions.copy()
+            self.data = sessions
             self._pending_changed_devices = set()
             self._notify_global_listeners()
             self._pending_changed_devices.clear()

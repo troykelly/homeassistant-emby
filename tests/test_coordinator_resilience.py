@@ -160,7 +160,7 @@ class TestGracefulDegradation:
     async def test_coordinator_handles_partial_session_data(
         self, hass: HomeAssistant, mock_emby_client: MagicMock, mock_config_entry: EmbyConfigEntry
     ) -> None:
-        """Test coordinator continues processing when some sessions fail to parse."""
+        """Test coordinator fails closed when any session fails to parse."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         # Mix of valid and invalid sessions
@@ -198,11 +198,9 @@ class TestGracefulDegradation:
             config_entry=mock_config_entry,
         )
 
-        # Should succeed and have 2 valid sessions
-        data = await coordinator._async_update_data()
-        assert len(data) == 2
-        assert "device-abc" in data
-        assert "device-def" in data
+        # A partial snapshot must not replace successful telemetry with an incomplete count.
+        with pytest.raises(UpdateFailed, match="telemetry snapshot is incomplete"):
+            await coordinator._async_update_data()
 
     @pytest.mark.asyncio
     async def test_outage_warning_logged(
