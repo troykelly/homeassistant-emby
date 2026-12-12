@@ -378,3 +378,29 @@ def test_duplicate_label_is_never_removed_by_ai() -> None:
 
 def test_non_utf8_diff_bytes_are_escaped() -> None:
     assert ai.decode_diff(b"+caf\xe9\n") == "+caf\\xe9\n"
+
+
+def test_conflicting_priorities_are_rejected() -> None:
+    raw = {
+        "add_labels": ["priority: high", "priority: low"],
+        "remove_labels": [],
+        "comment": None,
+        "duplicate_of": None,
+    }
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.triage_plan(raw, [*ALLOWED, "priority: low"], 4)
+
+
+def test_blank_texts_are_not_posted() -> None:
+    raw = {"add_labels": [], "remove_labels": [], "comment": "  \n\t ", "duplicate_of": None}
+    assert ai.triage_plan(raw, ALLOWED, 4).comment is None
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.review_plan({"summary": " \x00\n ", "verdict": "comment"}, 1)
+
+
+def test_partial_diff_is_disclosed_and_approval_suppressed() -> None:
+    plan = ai.review_plan({"summary": "ok", "verdict": "approve"}, 1, diff_truncated=True)
+    assert plan.verdict_note == "comment"
+    assert "only part of the diff" in plan.body
+    assert ai.diff_truncated("x" * (ai.MAX_DIFF + 1)) is True
+    assert ai.diff_truncated("x") is False

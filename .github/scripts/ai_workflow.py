@@ -297,6 +297,9 @@ def triage_plan(
         raise InvalidModelOutput("duplicate_of must be an integer or null")
     existing = set(allowed)
     allowed_set = existing & TRIAGE_POLICY
+    priorities = {label for label in add if label.startswith("priority: ") and label in allowed_set}
+    if len(priorities) > 1:
+        raise InvalidModelOutput(f"more than one priority: {sorted(priorities)}")
     is_duplicate = duplicate is not None and duplicate in known_issues
     add_ok = [
         label
@@ -315,7 +318,8 @@ def triage_plan(
     if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
     note = f"Possible duplicate of #{duplicate}." if is_duplicate else ""
-    text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2) if comment else ""
+    meaningful = comment is not None and sanitize(comment).strip() != ""
+    text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2) if meaningful and comment else ""
     if note:
         text = f"{text}\n\n{note}" if text else note
     return TriagePlan(
@@ -368,17 +372,27 @@ def review_prompt(event: JsonObject, diff: str) -> str:
     )
 
 
-def review_plan(raw: object, pr_number: int) -> ReviewPlan:
+def diff_truncated(diff: str) -> bool:
+    """True when the prompt shows only part of the diff."""
+    return len(diff) > MAX_DIFF
+
+
+def review_plan(raw: object, pr_number: int, diff_truncated: bool = False) -> ReviewPlan:
     """Validate model output. The review is always posted as a COMMENT."""
     data = _obj(raw, "output")
     _exact_keys(data, REVIEW_SCHEMA)
     summary = data.get("summary")
     verdict = data.get("verdict")
-    if not isinstance(summary, str) or not summary.strip():
+    if not isinstance(summary, str) or not sanitize(summary).strip():
         raise InvalidModelOutput("summary must be a non-empty string")
     if verdict not in REVIEW_VERDICTS:
         raise InvalidModelOutput("verdict is not allowed")
-    footer = f"\n\n---\n_AI review via LLAP. Recommendation: **{verdict}** (advisory only)._"
+    if diff_truncated:
+        verdict = "comment"
+    partial = " The model saw only part of the diff." if diff_truncated else ""
+    footer = (
+        f"\n\n---\n_AI review via LLAP.{partial} Recommendation: **{verdict}** (advisory only)._"
+    )
     body = fragment(summary.strip(), MAX_REVIEW - len(footer)) + footer
     return ReviewPlan(pr_number=pr_number, body=body, verdict_note=verdict)
 
@@ -486,10 +500,14 @@ def main(argv: list[str]) -> int:
             )
         )
         Path(arg).write_text(review_prompt(event, diff), "utf-8")
+        Path(os.environ["RUNNER_TEMP"], "review-truncated.json").write_text(
+            json.dumps(diff_truncated(diff)), "utf-8"
+        )
         Path(arg + ".schema.json").write_text(json.dumps(REVIEW_SCHEMA), "utf-8")
     elif command == "review-apply":
         number = cast(int, _obj(event.get("pull_request"), "pull_request")["number"])
-        review = review_plan(_read_result(arg), number)
+        truncated = json.loads(Path(os.environ["RUNNER_TEMP"], "review-truncated.json").read_text())
+        review = review_plan(_read_result(arg), number, diff_truncated=truncated is True)
         payload = json.dumps(
             {"commit_id": _head_sha(event), "event": "COMMENT", "body": review.body}
         )
