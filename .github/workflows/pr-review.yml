@@ -108,123 +108,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Write review prompt
+      - name: Write review prompt (PR text and diff are data)
         env:
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: |
-          # Untrusted values reach the prompt only through the environment.
-          envsubst '${REPO} ${PR_NUMBER} ${PR_TITLE} ${PR_AUTHOR} ${BASE_REF} ${HEAD_REF}' \
-            > "$RUNNER_TEMP/prompt.md" <<'PROMPT'
-          You are reviewing a Pull Request for the Home Assistant Emby Media integration.
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py review-prompt "$RUNNER_TEMP/prompt.md"
 
-          ## PR Details
-          - **Repository:** ${REPO}
-          - **PR Number:** ${PR_NUMBER}
-          - **Title:** ${PR_TITLE}
-          - **Author:** ${PR_AUTHOR}
-          - **Base Branch:** ${BASE_REF}
-          - **Head Branch:** ${HEAD_REF}
-
-          First, get the full PR details and diff:
-          ```
-          gh pr view ${PR_NUMBER} --json title,author,body,files
-          gh pr diff ${PR_NUMBER}
-          ```
-
-          ## Your Task
-
-          Perform a thorough code review focusing on:
-
-          ### 1. Code Quality
-          - Clean, readable code
-          - Appropriate naming conventions
-          - No unnecessary complexity
-          - DRY principle (Don't Repeat Yourself)
-
-          ### 2. Type Safety (CRITICAL for this project)
-          - **NO `Any` type usage** (except `**kwargs: Any` for HA base class overrides)
-          - All functions must have return type annotations
-          - Use `TypedDict` for API response structures
-          - Use modern syntax: `str | None` not `Optional[str]`
-          - Use `from __future__ import annotations`
-
-          ### 3. Testing
-          - All new code should have corresponding tests
-          - Tests should follow TDD pattern (test written first)
-          - Check for adequate test coverage
-          - Tests should be meaningful, not just for coverage
-
-          ### 4. Home Assistant Patterns
-          - Proper use of `_attr_*` pattern for entity attributes
-          - No I/O in properties
-          - Correct use of `async`/`await`
-          - Proper coordinator usage
-          - Config flow best practices
-
-          ### 5. Security
-          - No hardcoded credentials or secrets
-          - Proper input validation
-          - Safe handling of user data
-          - No command injection vulnerabilities
-
-          ### 6. Documentation
-          - Docstrings for public functions/classes
-          - Comments for complex logic
-          - Updated README/docs if needed
-
-          ### 7. Breaking Changes
-          - Identify any breaking changes
-          - Check for backward compatibility
-          - Note any migration requirements
-
-          ## Review Guidelines
-
-          - Be constructive and helpful
-          - Explain WHY something should be changed, not just WHAT
-          - Provide code examples for suggested improvements
-          - Acknowledge good practices you see
-          - Prioritize issues (blocking vs. suggestions)
-
-          ## Output Format
-
-          Use `gh pr review` to submit your review:
-
-          **If changes are needed:**
-          ```
-          gh pr review ${PR_NUMBER} --request-changes --body "review comments"
-          ```
-
-          **If approved:**
-          ```
-          gh pr review ${PR_NUMBER} --approve --body "approval message"
-          ```
-
-          **If just commenting:**
-          ```
-          gh pr review ${PR_NUMBER} --comment --body "comments"
-          ```
-
-          ## Important Notes
-
-          - First, examine the diff to understand all changes
-          - For this project, type safety and testing are non-negotiable
-          - Be especially careful with changes to config_flow.py, coordinator.py, and API handling
-          - This PR has already passed CI (tests, linting, type checking) so focus on design and logic
-          PROMPT
-
-      - name: Review with Claude (via LLAP)
+      - name: Review with Claude (via LLAP, no tools)
         uses: ./.github/actions/llap-claude
         timeout-minutes: 10
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}
           llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
-          github-token: ${{ github.token }}
           prompt-file: ${{ runner.temp }}/prompt.md
+          schema-file: ${{ runner.temp }}/prompt.md.schema.json
+          result-file: ${{ runner.temp }}/result.json
           model: claude-sonnet-5-5
-          max-turns: "40"
-          allowed-tools: "Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr review:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
+
+      - name: Post review as a comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py review-apply "$RUNNER_TEMP/result.json"

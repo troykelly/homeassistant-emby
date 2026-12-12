@@ -57,7 +57,7 @@ def test_claude_cli_name_is_allowed_when_action_uses_llap() -> None:
     workflow = _load_workflow("pr-review.yml")
     contents = "\n".join(_walk_strings(workflow))
     assert LLAP_ACTION in contents
-    assert "Review with Claude (via LLAP)" in contents
+    assert "Review with Claude (via LLAP, no tools)" in contents
 
 
 def test_non_model_project_automation_remains() -> None:
@@ -94,8 +94,21 @@ def test_action_pins_llap_origin_and_isolates_environment() -> None:
     assert f"LLAP_TRUSTED_ORIGIN: {LLAP_ORIGIN}" in text
     assert '"$LLAP_API_URL" != "$LLAP_TRUSTED_ORIGIN"' in text
     assert "env -i" in text, "Claude must run with a clean environment"
-    assert "ANTHROPIC_API_KEY" not in text.split("env -i", 1)[1]
-    assert "::stop-commands::" in text, "model output must not be parsed as workflow commands"
+    isolated = text.split("env -i", 1)[1]
+    assert "ANTHROPIC_API_KEY" not in isolated
+    assert "GH_TOKEN" not in text, "the model process must not hold a GitHub token"
+    for flag in ('--tools ""', "--restricted", "--strict-mcp-config", '--setting-sources ""'):
+        assert flag in isolated, f"Claude must run with {flag}"
+    assert 'HOME="$jail/home"' in isolated, "Claude must run with an isolated home"
+    assert ".result // empty" not in text, "free-form model text must not reach the log"
+
+
+def test_only_trusted_steps_hold_the_github_token() -> None:
+    for name in PROVIDER_WORKFLOWS:
+        for step in _ai_steps(name):
+            inputs = cast(dict[str, object], step.get("with", {}))
+            assert "github-token" not in inputs, f"{name} gives the model a GitHub token"
+            assert "allowed-tools" not in inputs, f"{name} gives the model tools"
 
 
 def test_untrusted_event_text_is_not_interpolated_into_scripts() -> None:

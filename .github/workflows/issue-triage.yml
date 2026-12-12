@@ -37,123 +37,25 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Write triage prompt
+      - name: Write triage prompt (event text is data)
         env:
-          REPO: ${{ github.repository }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
-          ISSUE_LABELS: ${{ join(github.event.issue.labels.*.name, ', ') }}
-          ISSUE_BODY: ${{ github.event.issue.body }}
-        run: |
-          # Untrusted issue text reaches the prompt only through the environment.
-          envsubst '${REPO} ${ISSUE_NUMBER} ${ISSUE_TITLE} ${ISSUE_AUTHOR} ${ISSUE_LABELS} ${ISSUE_BODY}' \
-            > "$RUNNER_TEMP/prompt.md" <<'PROMPT'
-          You are triaging a GitHub issue for the Home Assistant Emby Media integration.
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py triage-prompt "$RUNNER_TEMP/prompt.md"
 
-          ## Issue Details
-          - **Repository:** ${REPO}
-          - **Issue Number:** ${ISSUE_NUMBER}
-          - **Title:** ${ISSUE_TITLE}
-          - **Author:** ${ISSUE_AUTHOR}
-          - **Labels Already Applied:** ${ISSUE_LABELS}
-
-          ## Issue Body
-          ${ISSUE_BODY}
-
-          ## Your Task
-
-          Analyze this issue and perform the following actions:
-
-          ### 1. Validate Issue Quality
-          Check if the issue has:
-          - Sufficient information to understand the problem
-          - Required version information (if applicable)
-          - Debug logs (for bugs/connection issues)
-          - Clear reproduction steps (for bugs)
-
-          If information is missing, add the `needs-info` label.
-
-          ### 2. Classify Priority
-          Based on impact and severity:
-          - `priority: critical` - Integration completely unusable, affects all users
-          - `priority: high` - Major functionality broken, no workaround
-          - `priority: medium` - Functionality impaired but workaround exists
-          - `priority: low` - Minor issue, cosmetic, or nice-to-have
-
-          ### 3. Identify Components
-          Add relevant component labels:
-          - `component: media-player` - Playback, volume, media info
-          - `component: remote` - Navigation commands
-          - `component: sensor` - Library stats, server info
-          - `component: button` - Action buttons
-          - `component: config-flow` - Setup, authentication
-          - `component: websocket` - Real-time updates, connection stability
-          - `component: api` - Emby server communication
-          - `component: media-browse` - Media library browsing
-
-          ### 4. Check for Upstream Issues
-          If the issue is actually:
-          - An Emby server problem → add `upstream` label
-          - A Home Assistant core issue → add `ha-core` label
-          - A user configuration issue → consider adding `needs-info`
-
-          ### 5. Version Analysis
-          - If using outdated versions, add `version: outdated`
-          - If using latest version, add `version: latest`
-          - Check if the reported versions are in the supported range
-
-          ### 6. Identify Affected Clients
-          If the issue specifies Emby clients:
-          - `client: all` - Affects all clients
-          - `client: android-tv` - Android TV specific
-          - `client: web` - Web client specific
-          - `client: mobile` - Mobile apps
-          - `client: theater` - Emby Theater
-
-          ### 7. Check for Duplicates
-          Search for similar existing issues. If you find a likely duplicate:
-          - Add a comment referencing the original issue
-          - Add `status: duplicate` label
-
-          ### 8. Remove needs-triage
-          After completing triage, remove the `needs-triage` label.
-
-          ### 9. Add ai-triaged
-          Add the `ai-triaged` label to indicate this issue was automatically processed.
-
-          ### 10. Project Board
-          The issue has already been automatically added to the project board (Home Assistant Emby Component).
-          No action needed for project assignment.
-
-          ## Actions
-
-          Use the GitHub CLI to:
-          1. Add appropriate labels: `gh issue edit ${ISSUE_NUMBER} --add-label "label1,label2"`
-          2. Remove needs-triage: `gh issue edit ${ISSUE_NUMBER} --remove-label "needs-triage"`
-          3. If needed, add a helpful comment: `gh issue comment ${ISSUE_NUMBER} --body "message"`
-
-          ## Comment Guidelines
-
-          Only add a comment if:
-          - Important information is missing (be specific about what's needed)
-          - The issue appears to be a duplicate (link to the original)
-          - The issue seems to be upstream (explain why and where to report)
-          - You need clarification on something specific
-
-          Keep comments friendly, helpful, and professional. Thank users for reporting.
-
-          Do NOT add a comment just to say "thank you" or acknowledge the issue.
-          PROMPT
-
-      - name: Triage with Claude (via LLAP)
+      - name: Triage with Claude (via LLAP, no tools)
         uses: ./.github/actions/llap-claude
         timeout-minutes: 5
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}
           llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
-          github-token: ${{ github.token }}
           prompt-file: ${{ runner.temp }}/prompt.md
+          schema-file: ${{ runner.temp }}/prompt.md.schema.json
+          result-file: ${{ runner.temp }}/result.json
           model: claude-sonnet-5-5
-          max-turns: "25"
-          allowed-tools: "Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh issue edit:*),Bash(gh issue comment:*),Bash(gh search issues:*)"
+
+      - name: Apply validated triage to this issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: python3 .github/scripts/ai_workflow.py triage-apply "$RUNNER_TEMP/result.json"
