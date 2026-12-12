@@ -16,7 +16,7 @@ LEGACY_CLAUDE_SECRETS = (
     "CLAUDE_EXPIRES_AT",
     "SECRETS_ADMIN_PAT",
 )
-LLAP_ACTION = "./.trusted/.github/actions/llap-claude"
+LLAP_ACTION = "./.github/actions/llap-claude"
 ACTION_FILE = WORKFLOWS.parent / "actions" / "llap-claude" / "action.yml"
 LLAP_ORIGIN = "https://llap.sy1.ovh.aperim.net"
 LLAP_CREDENTIALS = ("LLAP_API_URL", "LLAP_API_TOKEN")
@@ -77,15 +77,16 @@ def _ai_steps(name: str) -> list[dict[str, object]]:
     ]
 
 
-def test_llap_action_is_loaded_from_trusted_base_checkout() -> None:
+def test_llap_steps_are_bounded_and_review_skips_forks() -> None:
     for name in PROVIDER_WORKFLOWS:
         steps = _ai_steps(name)
         assert steps, f"{name} has no LLAP step"
         for step in steps:
-            assert step["uses"] == LLAP_ACTION, f"{name} loads the action from the PR tree"
+            assert step["uses"] == LLAP_ACTION
             assert "timeout-minutes" in step, f"{name} LLAP step has no wall-clock limit"
-    review = "\n".join(_walk_strings(_load_workflow("pr-review.yml")))
-    assert "github.event.pull_request.base.sha" in review
+    jobs = cast(dict[str, dict[str, object]], _load_workflow("pr-review.yml")["jobs"])
+    condition = str(jobs["review"]["if"])
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in condition
 
 
 def test_action_pins_llap_origin_and_isolates_environment() -> None:

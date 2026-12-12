@@ -91,7 +91,9 @@ jobs:
     name: AI Code Review
     runs-on: ubuntu-latest
     needs: wait-for-ci
-    # Fork PRs get no secrets, so the LLAP key is unavailable; skip them.
+    # Same-repository PRs only. Fork PRs get no secrets. On pull_request the
+    # workflow file itself comes from the PR, so the trust boundary is write
+    # access to this repository, not the checkout of the local action.
     if: >-
       needs.wait-for-ci.outputs.ci_passed == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository
@@ -105,16 +107,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-
-      # The step that holds the LLAP key runs the action from the base
-      # branch, never from the PR tree, so a PR cannot replace it.
-      - name: Checkout trusted action (base branch)
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: .trusted
-          persist-credentials: false
-          sparse-checkout: .github/actions
 
       - name: Write review prompt
         env:
@@ -226,7 +218,7 @@ jobs:
           PROMPT
 
       - name: Review with Claude (via LLAP)
-        uses: ./.trusted/.github/actions/llap-claude
+        uses: ./.github/actions/llap-claude
         timeout-minutes: 10
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}

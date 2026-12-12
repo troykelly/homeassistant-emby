@@ -31,13 +31,11 @@ jobs:
       issues: write
       contents: read
     steps:
-      # Triage needs only the LLAP action, taken from the default branch.
-      - name: Checkout trusted action
+      # issues events run the default-branch workflow and action.
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          path: .trusted
           persist-credentials: false
-          sparse-checkout: .github/actions
 
       - name: Write triage prompt
         env:
@@ -149,7 +147,7 @@ jobs:
           PROMPT
 
       - name: Triage with Claude (via LLAP)
-        uses: ./.trusted/.github/actions/llap-claude
+        uses: ./.github/actions/llap-claude
         timeout-minutes: 5
         with:
           llap-api-url: ${{ vars.LLAP_API_URL }}
