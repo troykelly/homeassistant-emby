@@ -221,5 +221,6 @@ jobs:
           llap-api-token: ${{ secrets.LLAP_API_TOKEN }}
           github-token: ${{ github.token }}
           prompt-file: ${{ runner.temp }}/prompt.md
+          model: claude-sonnet-5-5
           max-turns: "40"
           allowed-tools: "Bash(gh pr:*),Bash(gh api:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*)"
