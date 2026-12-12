@@ -70,16 +70,18 @@ TRIAGE_POLICY = frozenset(
         "component: websocket",
     }
 )
-_MENTION = re.compile(r"@(?=[A-Za-z0-9])")
-_GITHUB_ISSUE_URL = re.compile(
-    r"\[([^\]]*)\]\(\s*https?://(?:[\w-]+\.)*github\.com/[^)]*\)"
-    r"|https?://(?:[\w-]+\.)*github\.com/\S*",
-    re.IGNORECASE,
-)
+# Every sequence GitHub turns into a mention, link or reference gets a
+# zero-width joiner inside it. The text stays readable; nothing links.
 ZWJ = "\u200d"
-_CROSS_REF = re.compile(r"\b[\w.-]+/[\w.-]+#(\d+)\b")
-_LOCAL_REF = re.compile(r"#(\d+)\b")
-_GH_REF = re.compile(r"\bgh-(\d+)\b", re.IGNORECASE)
+_NEUTRALISE = (
+    (re.compile(r"@(?=[A-Za-z0-9])"), "@" + ZWJ),
+    (re.compile(r"#(?=\d)"), "#" + ZWJ),
+    (re.compile(r":(?=//)"), ":" + ZWJ),
+    (re.compile(r"\]\("), "]" + ZWJ + "("),
+    (re.compile(r"(www)(?=\.)", re.IGNORECASE), r"\1" + ZWJ),
+    (re.compile(r"\b(gh)-(?=\d)", re.IGNORECASE), r"\1" + ZWJ + "-"),
+)
+_FENCE = re.compile(r"^\s{0,3}(```|~~~)", re.MULTILINE)
 
 JsonObject = dict[str, object]
 
@@ -203,18 +205,19 @@ def _text(value: object, default: str = "") -> str:
 
 
 def sanitize(text: str) -> str:
-    """Stop model text from pinging people or linking issues and pull requests.
+    """Stop model text from pinging people or linking issues and pull requests."""
+    for pattern, replacement in _NEUTRALISE:
+        text = pattern.sub(replacement, text)
+    return text
 
-    The model never writes references: every GitHub URL, `#N`, `owner/repo#N`
-    and `GH-N` form is neutralised. Trusted code adds any allowed link.
-    """
-    # A zero-width joiner after "@" breaks mention syntax in the text itself,
-    # whatever Markdown surrounds it and wherever the text is cut.
-    text = _MENTION.sub("@" + ZWJ, text)
-    text = _GITHUB_ISSUE_URL.sub(lambda m: m.group(1) or "(link removed)", text)
-    text = _CROSS_REF.sub(lambda m: "another repository's issue", text)
-    text = _GH_REF.sub(lambda m: f"issue {m.group(1)}", text)
-    return _LOCAL_REF.sub(lambda m: f"issue {m.group(1)}", text)
+
+def fragment(text: str, limit: int) -> str:
+    """Sanitise, cut to `limit` and close any open code fence."""
+    text = sanitize(text)[: max(limit - 8, 0)]
+    for marker in ("```", "~~~"):
+        if sum(1 for m in _FENCE.finditer(text) if m.group(1) == marker) % 2:
+            text += "\n" + marker
+    return text
 
 
 def candidates(listing_json: str, current: int) -> tuple[list[str], set[int]]:
@@ -287,10 +290,13 @@ def triage_plan(
     ]
     if ALWAYS_REMOVE in existing:
         remove_ok.append(ALWAYS_REMOVE)
-    # Cut first, then sanitise, so the limit cannot split a neutralised token.
-    text = sanitize(comment.strip()[:MAX_COMMENT]) if comment else ""
-    if duplicate is not None and duplicate in known_issues:
-        note = f"Possible duplicate of #{duplicate}."
+    note = (
+        f"Possible duplicate of #{duplicate}."
+        if duplicate is not None and duplicate in known_issues
+        else ""
+    )
+    text = fragment(comment.strip(), MAX_COMMENT - len(note) - 2) if comment else ""
+    if note:
         text = f"{text}\n\n{note}" if text else note
     return TriagePlan(
         issue_number=issue_number,
@@ -346,7 +352,7 @@ def review_plan(raw: object, pr_number: int) -> ReviewPlan:
     if verdict not in REVIEW_VERDICTS:
         raise InvalidModelOutput("verdict is not allowed")
     footer = f"\n\n---\n_AI review via LLAP. Recommendation: **{verdict}** (advisory only)._"
-    body = sanitize(summary.strip()[: MAX_REVIEW - len(footer) - 200]) + footer
+    body = fragment(summary.strip(), MAX_REVIEW - len(footer)) + footer
     return ReviewPlan(pr_number=pr_number, body=body, verdict_note=verdict)
 
 

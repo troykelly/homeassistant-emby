@@ -154,10 +154,9 @@ def test_comments_neutralise_mentions_and_unknown_references() -> None:
     assert re.search(r"(?<!`)@org/team", plan.comment) is None
     assert plan.comment.endswith("Possible duplicate of #12.")
     assert plan.comment.count("#12") == 1
-    assert "#999" not in plan.comment and "owner/repo#3" not in plan.comment
+    assert LINKABLE.search(plan.comment.replace("#12.", "")) is None
     review = ai.review_plan({"summary": "cc @someone, fixes #5", "verdict": "comment"}, 1)
-    assert re.search(r"(?<!`)@someone", review.body) is None
-    assert "#5" not in review.body
+    assert LINKABLE.search(review.body) is None
 
 
 def test_recent_issue_titles_are_inside_untrusted_markers() -> None:
@@ -180,9 +179,8 @@ def test_issue_and_pr_urls_are_removed() -> None:
         "[dup](https://github.com/troykelly/homeassistant-emby/pull/12) "
         "and https://example.com/docs"
     )
-    assert "github.com/other/repo/issues/4" not in text
-    assert "/pull/12" not in text
-    assert "https://example.com/docs" in text
+    assert LINKABLE.search(text) is None
+    assert "example.com/docs" in text
 
 
 def test_candidates_come_from_json_numbers_and_titles_are_flattened() -> None:
@@ -211,8 +209,7 @@ def test_all_reference_forms_are_neutralised() -> None:
         "x" * 10 + " HTTPS://GitHub.COM/a/b/issues/3 GH-4 gh-5 #6 a/b#7 "
         "[t](https://GITHUB.com/a/b/pull/8)"
     )
-    for token in ("issues/3", "GH-4", "gh-5", "#6", "a/b#7", "pull/8"):
-        assert token not in text, token
+    assert LINKABLE.search(text) is None
 
 
 def test_truncation_happens_before_sanitising() -> None:
@@ -221,10 +218,44 @@ def test_truncation_happens_before_sanitising() -> None:
         ALLOWED,
         4,
     )
-    assert plan.comment is not None and "#" not in plan.comment
+    assert plan.comment is not None and LINKABLE.search(plan.comment) is None
 
 
 def test_no_label_edit_when_nothing_to_change() -> None:
     plan = ai.triage_plan({"add_labels": [], "remove_labels": [], "comment": "hi"}, ["bug"], 4)
     assert plan.add_labels == [] and plan.remove_labels == []
     assert ai.label_edit_args(plan) is None
+
+
+LINKABLE = re.compile(r"@[A-Za-z0-9]|#\d|://|\]\(|www\.|\bgh-\d", re.IGNORECASE)
+
+
+def test_no_linkable_form_survives_sanitising() -> None:
+    hostile = (
+        "@user https://github.com:443/a/b/issues/1 [see https://github.com/a/b/pull/2](x) "
+        "[label](https://github.com/a/b/issues/3) www.github.com/a/b/issues/4 #5 a/b#6 GH-7 "
+        "<https://github.com/a/b/issues/8>"
+    )
+    assert LINKABLE.search(ai.sanitize(hostile)) is None
+
+
+def test_final_bodies_respect_limits_and_close_fences() -> None:
+    plan = ai.triage_plan(
+        {
+            "add_labels": [],
+            "remove_labels": [],
+            "comment": "```\n" + "#1 @a " * 5000,
+            "duplicate_of": 12,
+        },
+        ALLOWED,
+        4,
+        known_issues={12},
+    )
+    assert plan.comment is not None
+    assert len(plan.comment) <= ai.MAX_COMMENT
+    assert plan.comment.count("```") % 2 == 0
+    assert plan.comment.endswith("Possible duplicate of #12.")
+    review = ai.review_plan({"summary": "~~~\n" + "#1 " * 50_000, "verdict": "comment"}, 1)
+    assert len(review.body) <= ai.MAX_REVIEW
+    assert review.body.count("~~~") % 2 == 0
+    assert review.body.endswith("(advisory only)._")
