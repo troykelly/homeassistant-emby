@@ -1,0 +1,9 @@
+[
+  {
+    "Id": "00000000000000000000000000000002",
+    "Name": "Fixture User",
+    "ServerId": "00000000000000000000000000000001",
+    "HasPassword": true,
+    "HasConfiguredPassword": true
+  }
+]

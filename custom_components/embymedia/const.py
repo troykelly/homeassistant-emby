@@ -297,7 +297,7 @@ class EmbyItemsResponse(TypedDict):
 
     Items: list[EmbyBrowseItem]
     TotalRecordCount: int
-    StartIndex: int
+    StartIndex: NotRequired[int]
 
 
 # =============================================================================
