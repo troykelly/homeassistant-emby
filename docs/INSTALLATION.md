@@ -10,35 +10,55 @@ Get Emby Media for Home Assistant up and running in minutes.
 | **Emby Server** | 4.9.1.90+ |
 | **Network** | HA must reach Emby server |
 
-## Installation
+## Choose an installation method
 
-### Option 1: HACS (Recommended)
+| Your Home Assistant version | Recommended method |
+|-----------------------------|--------------------|
+| 2026.11 or later | [Home Assistant Marketplace](#home-assistant-marketplace) |
+| 2025.11.3 through 2026.10.x | [HACS](#hacs-legacy) |
+| Any supported version without Marketplace or HACS | [Manual installation](#manual-installation) |
 
-[HACS](https://hacs.xyz/) keeps your integration updated automatically.
+Already installed with HACS? Follow [Upgrade from HACS to Marketplace](#upgrade-from-hacs-to-marketplace). Use only one installation method for Emby Media.
 
-#### If you don't have HACS installed
+### Home Assistant Marketplace
 
-Follow the [official HACS installation guide](https://hacs.xyz/docs/setup/download) first.
+[Marketplace](https://www.home-assistant.io/integrations/marketplace/) comes with Home Assistant 2026.11 and later. You do not need to install HACS.
 
-#### Install Emby Media
+1. Sign in as a Home Assistant administrator and open **Settings** → **Marketplace**.
+2. Accept the Marketplace warning if this is your first visit.
+3. Select **Add from link** in the upper-right corner.
+4. Enter `https://github.com/troykelly/homeassistant-emby` in **GitHub link**. If prompted, follow the [GitHub connection steps](https://www.home-assistant.io/integrations/marketplace/#connecting-your-github-account).
+5. Select **Add**. If Marketplace asks for a type, choose **Integration** and select **Add** again.
+6. Select **Emby Media** from the list. If you already added the repository, search for `troykelly/homeassistant-emby` to find it.
+7. Select **Install**, review the version, and select **Install** again to confirm.
+8. Follow the restart prompt if one appears, then follow [Set up Emby Media](#set-up-emby-media).
 
-1. Open **HACS** in Home Assistant
-2. Click the ⋮ menu → **Custom repositories**
-3. Add repository:
-   ```
-   https://github.com/troykelly/homeassistant-emby
-   ```
-4. Select **Integration** as category → **Add**
-5. Search for **"Emby Media"** → **Download**
-6. Select latest version → **Download**
-7. **Restart Home Assistant**
+### Upgrade from HACS to Marketplace
 
-### Option 2: Manual Installation
+1. [Create a Home Assistant backup](https://www.home-assistant.io/common-tasks/general/#backups) before the Home Assistant update.
+2. Update Home Assistant to 2026.11 or later. Do not uninstall HACS or remove the Emby Media integration first.
+3. Let Home Assistant start. [Marketplace migrates HACS installations automatically](https://www.home-assistant.io/integrations/marketplace/#coming-from-hacs), including custom repositories and their update entities.
+4. Open **Settings** → **Marketplace**, accept the warning if prompted, and check that **Emby Media** appears as installed. Reconnect GitHub if Marketplace prompts you to do so for custom repository updates.
+5. Check your existing Emby Media entry under **Settings** → **Devices & services**. Do not add it again. If Emby Media does not appear as installed in Marketplace, check **Settings** → **System** → **Repairs** and the logs before changing your setup.
 
-1. Download `embymedia.zip` from the [Releases page](https://github.com/troykelly/homeassistant-emby/releases)
-2. Extract the `embymedia` folder
-3. Copy to your `config/custom_components/` directory
-4. **Restart Home Assistant**
+### HACS (legacy)
+
+Use HACS on supported releases older than Home Assistant 2026.11. If you do not have HACS, follow the [HACS download guide](https://www.hacs.xyz/docs/use/download/download/) and [initial configuration guide](https://www.hacs.xyz/docs/use/configuration/basic/) first.
+
+1. Open **HACS** in Home Assistant.
+2. Open the three-dot menu and select **Custom repositories**.
+3. Enter `https://github.com/troykelly/homeassistant-emby`, select **Integration** as the type, and select **Add**.
+4. Search for **Emby Media** and open the repository.
+5. Select **Download**, choose a compatible version, and confirm the download.
+6. Restart Home Assistant and follow [Set up Emby Media](#set-up-emby-media).
+
+### Manual installation
+
+1. Open [GitHub Releases](https://github.com/troykelly/homeassistant-emby/releases) and select a compatible stable release.
+2. Download **`embymedia.zip`** under **Assets**, not the source code archive.
+3. Create an `embymedia` folder inside `custom_components` in your Home Assistant configuration directory (usually `/config`). Create `custom_components` first if it does not exist.
+4. Extract the ZIP contents directly into `custom_components/embymedia/`. Check that `manifest.json` and `__init__.py` are directly inside `embymedia/`.
+5. Restart Home Assistant and follow [Set up Emby Media](#set-up-emby-media).
 
 <details>
 <summary>📁 Expected folder structure</summary>
@@ -58,15 +78,20 @@ config/
 
 </details>
 
-## Verify Installation
+## Set up Emby Media
 
-After restarting:
+1. [Create an API key in Emby](CONFIGURATION.md#1-get-your-api-key).
+2. In Home Assistant, go to **Settings** → **Devices & services** → **Add integration** if the setup dialog is not already open.
+3. Search for **Emby Media**. Choose **Emby Media**, not the built-in **Emby** integration.
+4. Enter your Emby Server connection details and API key, then submit. See [Configuration](CONFIGURATION.md) for the available options.
 
-1. Go to **Settings** → **Devices & Services**
-2. Click **+ Add Integration**
-3. Search for **"Emby Media"**
+## Update Emby Media
 
-If you see it in the list, installation succeeded! Continue to [Configuration](CONFIGURATION.md).
+- **Marketplace:** Go to **Settings** → **Updates**. Select the Emby Media update, review the release notes, and install it. Restart Home Assistant to apply the update.
+- **HACS:** Open the Emby Media repository in **HACS**, download the new compatible release, and restart Home Assistant.
+- **Manual:** Back up Home Assistant. Replace only the `custom_components/embymedia/` folder with the contents of the new release ZIP. Restart Home Assistant.
+
+For all methods, keep your existing Emby Media entry in **Devices & services**. An update does not require you to configure it again.
 
 ---
 
