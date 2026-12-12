@@ -1,0 +1,96 @@
+name: Claude Code via LLAP
+description: >-
+  Run the Claude Code CLI headless through the LLAP gateway (never the vendor
+  directly). The environment matches the wiring that LLAP's install.sh writes
+  for Claude Code. The prompt is read from a file so that untrusted event text
+  never passes through workflow expression interpolation.
+
+inputs:
+  llap-api-url:
+    description: LLAP gateway base URL (no /v1).
+    required: true
+  llap-api-token:
+    description: Dedicated LLAP proxy key (prx-...) for CI.
+    required: true
+  prompt-file:
+    description: Path to a file that holds the prompt.
+    required: true
+  allowed-tools:
+    description: Comma-separated Claude Code tool allow-list.
+    required: true
+  github-token:
+    description: Token for the gh CLI calls that the agent makes.
+    required: true
+  model:
+    description: Optional LLAP model id. Empty uses the CLI default.
+    required: false
+    default: ""
+  max-turns:
+    description: Maximum agent turns.
+    required: false
+    default: "30"
+  claude-code-version:
+    description: >-
+      Claude Code CLI version. Keep it at the build that LLAP emulates
+      (see LLAP install.sh, _llap_configure_claude).
+    required: false
+    default: "2.1.337"
+
+runs:
+  using: composite
+  steps:
+    - name: Check LLAP configuration
+      shell: bash
+      env:
+        LLAP_API_URL: ${{ inputs.llap-api-url }}
+        LLAP_API_TOKEN: ${{ inputs.llap-api-token }}
+      run: |
+        if [ -z "$LLAP_API_URL" ] || [ -z "$LLAP_API_TOKEN" ]; then
+          echo "::error::LLAP_API_URL (variable) and LLAP_API_TOKEN (secret) must be set; refusing to run without LLAP."
+          exit 1
+        fi
+        case "$LLAP_API_TOKEN" in
+          prx-*) ;;
+          *) echo "::error::LLAP_API_TOKEN must be an LLAP proxy key (prx-...)."; exit 1 ;;
+        esac
+
+    - name: Install Claude Code ${{ inputs.claude-code-version }}
+      shell: bash
+      env:
+        CLAUDE_CODE_VERSION: ${{ inputs.claude-code-version }}
+      run: |
+        npm install --global --no-audit --no-fund "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+        claude --version
+
+    - name: Run Claude Code through LLAP
+      shell: bash
+      env:
+        # LLAP wiring, as written by LLAP install.sh for Claude Code.
+        ANTHROPIC_BASE_URL: ${{ inputs.llap-api-url }}
+        ANTHROPIC_AUTH_TOKEN: ${{ inputs.llap-api-token }}
+        ENABLE_PROMPT_CACHING_1H: "1"
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        DISABLE_AUTOUPDATER: "1"
+        CLAUDE_CODE_GATEWAY_HINT_HEADERS: "1"
+        GH_TOKEN: ${{ inputs.github-token }}
+        PROMPT_FILE: ${{ inputs.prompt-file }}
+        ALLOWED_TOOLS: ${{ inputs.allowed-tools }}
+        CLAUDE_MODEL: ${{ inputs.model }}
+        MAX_TURNS: ${{ inputs.max-turns }}
+      run: |
+        # Never let a vendor credential outrank or bypass the LLAP key.
+        unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CODE_OAUTH_SCOPES \
+          CLAUDE_CODE_CUSTOM_OAUTH_URL _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL \
+          VOICE_STREAM_BASE_URL
+        args=(-p --output-format json --max-turns "$MAX_TURNS" --allowedTools "$ALLOWED_TOOLS")
+        if [ -n "$CLAUDE_MODEL" ]; then
+          args+=(--model "$CLAUDE_MODEL")
+        fi
+        out="$RUNNER_TEMP/claude-result.json"
+        claude "${args[@]}" < "$PROMPT_FILE" > "$out"
+        jq -r '"model(s): \(.modelUsage // {} | keys | join(", "))  turns: \(.num_turns)  cost_usd: \(.total_cost_usd)"' "$out" || true
+        jq -r '.result // empty' "$out"
+        if [ "$(jq -r '.is_error' "$out")" != "false" ]; then
+          echo "::error::Claude Code reported an error (subtype: $(jq -r '.subtype' "$out"))."
+          exit 1
+        fi
