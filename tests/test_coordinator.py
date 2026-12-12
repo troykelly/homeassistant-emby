@@ -2095,18 +2095,28 @@ class TestCoordinatorTranscodingTelemetry:
             return_value=[
                 frame("one", "duplicate"),
                 frame("two", "duplicate"),
-                frame("three", ""),
-                frame("four", ""),
+                frame("three", "duplicate"),
+                frame("four", "duplicate"),
+                frame("five", ""),
+                frame("six", ""),
             ]
         )
         coordinator = EmbyDataUpdateCoordinator(
             hass, mock_emby_client, "server", "Server", mock_config_entry
         )
         await coordinator.async_refresh()
-        assert len(coordinator.transcoding_sessions) == 4
+        assert set(coordinator.transcoding_sessions) == {
+            "duplicate",
+            "duplicate#device:two",
+            "duplicate#device:three",
+            "duplicate#device:four",
+            "device:five",
+            "device:six",
+        }
+        assert len(coordinator.transcoding_sessions) == 6
         assert (
             sum(item.has_transcoding_info for item in coordinator.transcoding_sessions.values())
-            == 4
+            == 6
         )
 
     @pytest.mark.asyncio
