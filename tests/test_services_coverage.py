@@ -85,7 +85,7 @@ class TestGetEntityIdsFromCall:
         )
 
         # Create an entity for the device
-        entity_reg.async_get_or_create(
+        entity_entry = entity_reg.async_get_or_create(
             "media_player",
             DOMAIN,
             "test-device-entity",
@@ -97,8 +97,9 @@ class TestGetEntityIdsFromCall:
         call.data = {ATTR_DEVICE_ID: device.id}  # String, not list
 
         result = _get_entity_ids_from_call(hass, call)
-        assert len(result) == 1
-        assert "test_device_entity" in result[0]
+        # Issue #522: HA 2026.10 derives the entity_id from the device name, so the
+        # exact registered id is the contract, not a guess about the naming scheme.
+        assert result == [entity_entry.entity_id]
 
     @pytest.mark.asyncio
     async def test_device_id_not_found(self, hass: HomeAssistant) -> None:

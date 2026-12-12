@@ -11,16 +11,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.components.media_source import MediaSourceItem
-from homeassistant.components.media_source.const import MEDIA_SOURCE_DATA
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia import async_unload_entry
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
 from custom_components.embymedia.media_source import (
+    DATA_EMBY_MEDIA_SOURCE,
     MAX_TRACKED_SESSIONS_PER_ENTRY,
     SESSION_TTL_SECONDS,
     EmbyMediaSource,
+    async_get_media_source,
 )
 
 SERVER_ID = "server-1"
@@ -142,7 +143,7 @@ class TestUnload:
     ) -> None:
         """AC: unloading entry A stops only A's sessions and clears A to zero."""
         source = _source(hass)
-        hass.data.setdefault(MEDIA_SOURCE_DATA, {})[DOMAIN] = source
+        hass.data[DATA_EMBY_MEDIA_SOURCE] = source
         coord_a = _coordinator("server-a")
         coord_b = _coordinator("server-b")
         source.register_session(ENTRY_A, "a-1", "device-x")
@@ -175,7 +176,7 @@ class TestUnload:
     @pytest.mark.asyncio
     async def test_unload_without_media_source_is_noop(self, hass: HomeAssistant) -> None:
         """Unload before any audio resolve has created the source does nothing extra."""
-        hass.data.pop(MEDIA_SOURCE_DATA, None)
+        hass.data.pop(DATA_EMBY_MEDIA_SOURCE, None)
         entry = MagicMock()
         entry.entry_id = ENTRY_A
         entry.runtime_data.session_coordinator = _coordinator()
@@ -247,7 +248,7 @@ class TestUnloadSafety:
     async def test_unload_returns_true_when_cleanup_raises(self, hass: HomeAssistant) -> None:
         """A cleanup EmbyError is logged; unload still returns True and unloads platforms."""
         source = _source(hass)
-        hass.data.setdefault(MEDIA_SOURCE_DATA, {})[DOMAIN] = source
+        hass.data[DATA_EMBY_MEDIA_SOURCE] = source
         source.async_cleanup_entry_sessions = AsyncMock(  # type: ignore[method-assign]
             side_effect=EmbyConnectionError("server unreachable")
         )
@@ -270,7 +271,7 @@ class TestUnloadSafety:
     async def test_unload_survives_stop_failure_of_any_type(self, hass: HomeAssistant) -> None:
         """A stop that raises a non-Emby error is isolated; unload still returns True."""
         source = _source(hass)
-        hass.data.setdefault(MEDIA_SOURCE_DATA, {})[DOMAIN] = source
+        hass.data[DATA_EMBY_MEDIA_SOURCE] = source
         coordinator = _coordinator()
         coordinator.client.async_stop_transcoding = AsyncMock(side_effect=RuntimeError("boom"))
         source.register_session(ENTRY_A, "a-1", "device-x")
@@ -293,7 +294,7 @@ class TestUnloadSafety:
     @pytest.mark.asyncio
     async def test_unload_works_without_media_source_key(self, hass: HomeAssistant) -> None:
         """With no media_source data in hass.data, unload succeeds without cleanup."""
-        hass.data.pop(MEDIA_SOURCE_DATA, None)
+        hass.data.pop(DATA_EMBY_MEDIA_SOURCE, None)
         entry = MagicMock()
         entry.entry_id = ENTRY_A
         entry.runtime_data.session_coordinator = _coordinator()
@@ -308,10 +309,60 @@ class TestUnloadSafety:
             assert await async_unload_entry(hass, entry) is True
 
     def test_module_does_not_import_private_media_source_symbol(self) -> None:
-        """The integration must not import HA's private MEDIA_SOURCE_DATA (removed in HA 2026.12)."""
+        """The integration must not import HA's private MEDIA_SOURCE_DATA (removed in HA 2026.10)."""
         import pathlib
 
         source = pathlib.Path("custom_components/embymedia/__init__.py").read_text()
         assert "import MEDIA_SOURCE_DATA" not in source
         assert "homeassistant.components.media_source.const" not in source
         assert "components.media_source import" not in source
+
+
+class TestMediaSourceInstanceIsDiscoverable:
+    """Issue #522: unload finds the media source HA created, on every HA version.
+
+    HA 2026.10 removed the shared ``hass.data["media_source"]`` map. The integration
+    keeps its own reference, set by the platform factory that HA calls.
+    """
+
+    @pytest.mark.asyncio
+    async def test_factory_registers_the_instance_it_returns(self, hass: HomeAssistant) -> None:
+        """The platform factory stores the instance under the integration's own key."""
+        source = await async_get_media_source(hass)
+
+        assert hass.data[DATA_EMBY_MEDIA_SOURCE] is source
+
+    @pytest.mark.asyncio
+    async def test_unload_stops_sessions_of_the_source_ha_created(
+        self, hass: HomeAssistant
+    ) -> None:
+        """End to end: HA creates the source through its public API; unload stops its sessions."""
+        from homeassistant.components import media_source
+        from homeassistant.setup import async_setup_component
+
+        hass.config.components.add(DOMAIN)
+        assert await async_setup_component(hass, "media_source", {})
+        await hass.async_block_till_done()
+
+        await media_source.async_browse_media(hass, f"media-source://{DOMAIN}")
+        source = hass.data[DATA_EMBY_MEDIA_SOURCE]
+        assert isinstance(source, EmbyMediaSource)
+        source.register_session(ENTRY_A, "a-1", "device-x")
+
+        entry = MagicMock()
+        entry.entry_id = ENTRY_A
+        entry.runtime_data.session_coordinator = _coordinator()
+
+        with (
+            patch.object(
+                hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)
+            ),
+            patch("custom_components.embymedia.async_unload_services", AsyncMock()),
+            patch.object(hass.config_entries, "async_entries", return_value=[]),
+        ):
+            assert await async_unload_entry(hass, entry) is True
+
+        entry.runtime_data.session_coordinator.client.async_stop_transcoding.assert_awaited_once_with(
+            device_id="device-x", play_session_id="a-1"
+        )
+        assert source.get_active_sessions(ENTRY_A) == {}

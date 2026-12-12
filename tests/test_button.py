@@ -8,6 +8,8 @@ import pytest
 from homeassistant.components.button import ButtonDeviceClass
 from homeassistant.core import HomeAssistant
 
+from .conftest import device_info_fields
+
 
 class TestEmbyRefreshLibraryButton:
     """Test EmbyRefreshLibraryButton class."""
@@ -100,7 +102,7 @@ class TestEmbyRefreshLibraryButton:
         mock_coordinator.async_add_listener = MagicMock(return_value=MagicMock())
 
         button = EmbyRefreshLibraryButton(mock_coordinator)
-        device_info = button.device_info
+        device_info = device_info_fields(button.device_info)
 
         assert device_info is not None
         assert (DOMAIN, "server-123") in device_info["identifiers"]
@@ -397,7 +399,7 @@ class TestEmbyRunLibraryScanButton:
         mock_coordinator.async_add_listener = MagicMock(return_value=MagicMock())
 
         button = EmbyRunLibraryScanButton(mock_coordinator)
-        device_info = button.device_info
+        device_info = device_info_fields(button.device_info)
 
         assert device_info is not None
         assert (DOMAIN, "server-123") in device_info["identifiers"]

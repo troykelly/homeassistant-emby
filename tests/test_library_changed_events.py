@@ -183,6 +183,11 @@ class TestLibraryChangedEventHandling:
         mock_client.clear_browse_cache.assert_not_called()
         from datetime import UTC, datetime
 
+        # Issue #522: cancel the armed loop timer before driving its callback, so the
+        # real timer cannot fire after the test.
+        armed_flush = coordinator._library_flush_unsub
+        assert armed_flush is not None
+        armed_flush()
         coordinator._fire_library_flush(datetime.now(UTC))
         mock_client.clear_browse_cache.assert_called_once()
 

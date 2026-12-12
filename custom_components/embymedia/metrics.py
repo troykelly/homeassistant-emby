@@ -284,10 +284,10 @@ class MetricsCollector:
         return self._api_metrics.get(normalize_route(endpoint))
 
     def record_websocket_message(self, message_type: str) -> None:
-        """Record a received WebSocket message.
+        """Record a received WebSocket message without retaining its type.
 
         Args:
-            message_type: The type of message received.
+            message_type: The type of message received. It is not retained.
         """
         self._websocket_stats.messages_received += 1
 

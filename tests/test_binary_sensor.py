@@ -53,6 +53,52 @@ def mock_server_data() -> dict[str, object]:
     }
 
 
+class TestEmbyTranscodingClassBinarySensor:
+    """Tests for session transcoding class binary sensors."""
+
+    def test_class_on_only_for_matching_session(self, mock_config_entry: MockConfigEntry) -> None:
+        """Allow distinct class sensors to be on at the same time."""
+        from custom_components.embymedia.binary_sensor import EmbyTranscodingClassBinarySensor
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        software = MagicMock()
+        software.transcoding_class = "software"
+        mixed = MagicMock()
+        mixed.transcoding_class = "mixed"
+        unknown = MagicMock()
+        unknown.transcoding_class = "unknown"
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {}
+        coordinator.transcoding_sessions = {"s1": software, "s2": mixed, "s3": unknown}
+        coordinator.last_update_success = True
+        coordinator.server_id = "server"
+        coordinator.server_name = "Server"
+        coordinator.config_entry = mock_config_entry
+
+        software_sensor = EmbyTranscodingClassBinarySensor(coordinator, "software")
+        mixed_sensor = EmbyTranscodingClassBinarySensor(coordinator, "mixed")
+        hardware_sensor = EmbyTranscodingClassBinarySensor(coordinator, "full_hardware")
+        assert software_sensor.is_on
+        assert mixed_sensor.is_on
+        assert not hardware_sensor.is_on
+
+    def test_unavailable_when_telemetry_failed(self, mock_config_entry: MockConfigEntry) -> None:
+        """Do not expose stale class state after coordinator failure."""
+        from custom_components.embymedia.binary_sensor import EmbyTranscodingClassBinarySensor
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+
+        coordinator = MagicMock(spec=EmbyDataUpdateCoordinator)
+        coordinator.data = {}
+        coordinator.transcoding_sessions = None
+        coordinator.last_update_success = False
+        coordinator.server_id = "server"
+        coordinator.server_name = "Server"
+        coordinator.config_entry = mock_config_entry
+        sensor = EmbyTranscodingClassBinarySensor(coordinator, "software")
+        assert not sensor.available
+        assert not sensor.is_on
+
+
 class TestEmbyServerConnectedBinarySensor:
     """Tests for server connected binary sensor."""
 
@@ -324,6 +370,7 @@ class TestAsyncSetupEntry:
         # Create a simple class to hold the coordinator
         class RuntimeData:
             server_coordinator = mock_coordinator
+            session_coordinator = MagicMock()
 
         # Store coordinator in runtime_data
         mock_config_entry.runtime_data = RuntimeData()
@@ -335,7 +382,7 @@ class TestAsyncSetupEntry:
 
         await async_setup_entry(hass, mock_config_entry, mock_add_entities)
 
-        assert len(entities_added) == 5  # 5 binary sensors (includes Live TV enabled)
+        assert len(entities_added) == 8  # 5 server sensors and 3 transcode classes
 
 
 class TestBinarySensorDataNone:

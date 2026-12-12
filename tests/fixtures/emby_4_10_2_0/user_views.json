@@ -1,0 +1,13 @@
+{
+  "Items": [
+    {
+      "Id": "9001",
+      "Name": "Fixture Movies",
+      "ServerId": "00000000000000000000000000000001",
+      "Type": "CollectionFolder",
+      "CollectionType": "movies",
+      "IsFolder": true
+    }
+  ],
+  "TotalRecordCount": 1
+}
