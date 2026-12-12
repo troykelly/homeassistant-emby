@@ -1,0 +1,39 @@
+name: Backlog Label Sync
+
+# Mirrors the project-board Backlog status to the "Backlog" label, which
+# actions/stale exempts (issue #442). Actions has no Projects v2 event trigger,
+# so this polls the board. Each run reconciles every open issue.
+
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Report label changes without making them"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: backlog-label-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync Backlog label
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Sync labels from project board
+        run: python3 scripts/sync_backlog_labels.py
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITHUB_TOKEN cannot read a user-owned project.
+          PROJECT_TOKEN: ${{ secrets.PROJECT_PAT }}
+          DRY_RUN: ${{ inputs.dry_run }}

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- An hourly workflow copies the project-board `Backlog` status to the `Backlog` label, so stale closure exempts these issues. Its first run backfills the open items (#442).
+
 ### Changed
 - Client devices link to their server by device registry ID on Home Assistant versions that support it (2026.8 and later), which replaces the deprecated `via_device` link. A client that two Emby servers report gets one device per server, each linked to its own server. Identifiers and entity unique IDs do not change (#352).
 
