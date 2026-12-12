@@ -505,7 +505,7 @@ class TestServerDeviceRegistration:
                 hass, mock_config_entry.entry_id, (DOMAIN, mock_server_info["Id"])
             )
 
-            assert server_device is not None
+            assert server_device.identifiers == {(DOMAIN, mock_server_info["Id"])}
             assert server_device.manufacturer == "Emby"
             assert server_device.model == "Emby Server"
             assert server_device.name == mock_server_info["ServerName"]
