@@ -351,9 +351,16 @@ class TestDiagnosticsIncludesMetrics:
         mock_client = MagicMock()
         mock_client.browse_cache.get_stats.return_value = {"hits": 10, "misses": 2, "entries": 5}
 
-        # Add metrics collector to client
+        # Add metrics collector and synthetic lifecycle events to client
         metrics_collector = MetricsCollector()
         metrics_collector.record_api_call("/Sessions", 100.0)
+        metrics_collector.record_websocket_connect()
+        metrics_collector.record_websocket_message(
+            'Sessions secret-user query=hidden payload="private"'
+        )
+        metrics_collector.record_websocket_disconnect()
+        metrics_collector.record_coordinator_update("sessions", 12.0, success=True)
+        metrics_collector.record_coordinator_update("sessions", 20.0, success=False)
         mock_client.metrics = metrics_collector
 
         mock_coordinator.client = mock_client
@@ -370,8 +377,13 @@ class TestDiagnosticsIncludesMetrics:
 
         assert "efficiency_metrics" in result
         assert "api_calls" in result["efficiency_metrics"]
-        assert "websocket" in result["efficiency_metrics"]
-        assert "coordinators" in result["efficiency_metrics"]
+        assert result["efficiency_metrics"]["websocket"]["messages_received"] == 1
+        assert result["efficiency_metrics"]["websocket"]["uptime_hours"] == 0
+        assert result["efficiency_metrics"]["coordinators"]["sessions"]["updates"] == 2
+        assert result["efficiency_metrics"]["coordinators"]["sessions"]["failures"] == 1
+        assert "secret-user" not in str(result["efficiency_metrics"])
+        assert "query=hidden" not in str(result["efficiency_metrics"])
+        assert "private" not in str(result["efficiency_metrics"])
 
 
 class TestApiClientInstrumentsMetrics:

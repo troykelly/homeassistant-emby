@@ -268,6 +268,7 @@ class TestOutageFlagClearedOnAnyContact:
     def _coordinator(ping: AsyncMock) -> EmbyDataUpdateCoordinator:
         coordinator = object.__new__(EmbyDataUpdateCoordinator)
         coordinator.client = MagicMock()
+        coordinator._metrics = coordinator.client.metrics
         coordinator.client.async_ping = ping
         coordinator.server_name = "Test Server"
         coordinator._outage_logged = False

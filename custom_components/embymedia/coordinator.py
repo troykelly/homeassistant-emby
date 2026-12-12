@@ -41,6 +41,7 @@ from .const import (
 )
 from .exceptions import EmbyConnectionError, EmbyError
 from .image_proxy import async_sign_image_path
+from .metrics import MetricsCollector
 from .models import EmbySession, parse_session
 from .stream_proxy import async_sign_stream_path
 from .websocket import EmbyWebSocket
@@ -184,6 +185,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self.server_name = server_name
         self.config_entry = config_entry
         self._user_id = user_id
+        self._metrics: MetricsCollector = client.metrics
         self._previous_sessions: set[str] = set()
         self._transcoding_sessions: dict[str, EmbySession] = {}
         self._published_transcoding_sessions: dict[str, EmbySession] = {}
@@ -903,14 +905,21 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Raises:
             UpdateFailed: If fetching data fails and no cached data available.
         """
+        started_at = time.perf_counter()
         progress_revision = getattr(self, "_progress_revision", {}).copy()
         try:
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
+            self._metrics.record_coordinator_update(
+                "sessions", (time.perf_counter() - started_at) * 1000, success=True
+            )
             # Success - reset failure counter
             self._consecutive_failures = 0
             # #375: any successful contact ends the outage (re-arms its one log).
             self._outage_logged = False
         except EmbyConnectionError as err:
+            self._metrics.record_coordinator_update(
+                "sessions", (time.perf_counter() - started_at) * 1000, success=False
+            )
             self._consecutive_failures += 1
             # Check if recovery is needed
             if self._consecutive_failures >= self._max_consecutive_failures:
@@ -925,6 +934,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 )
             raise UpdateFailed(f"Failed to connect to Emby server: {err}") from err
         except EmbyError as err:
+            self._metrics.record_coordinator_update(
+                "sessions", (time.perf_counter() - started_at) * 1000, success=False
+            )
             self._consecutive_failures += 1
             raise UpdateFailed(f"Error fetching sessions: {err}") from err
 
@@ -1123,6 +1135,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             ssl=self.client.ssl,
             device_id=f"ha-emby-{self.server_id}",
             session=session,
+            metrics=self.client.metrics,
         )
 
         # Set up callbacks
