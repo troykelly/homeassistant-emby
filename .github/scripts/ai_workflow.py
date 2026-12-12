@@ -205,6 +205,8 @@ def _text(value: object, default: str = "") -> str:
 
 def sanitize(text: str) -> str:
     """Stop model text from pinging people or linking issues and pull requests."""
+    # Drop control characters first so removing them cannot rebuild a link.
+    text = "".join(ch for ch in text if ch in "\n\t" or ch.isprintable() or ch == ZWJ)
     for pattern, replacement in _NEUTRALISE:
         text = pattern.sub(replacement, text)
     return text
@@ -214,14 +216,14 @@ def fragment(text: str, limit: int) -> str:
     """Render model text literally: sanitised, cut, inside one code block.
 
     GitHub renders no links, images, HTML or mentions inside a code block. The
-    fence is longer than any backtick run in the text, so the text cannot close
-    it, and the trusted suffix that follows always renders as Markdown.
+    fence is longer than any backtick run in the kept text, so the text cannot
+    close it, and the trusted suffix that follows always renders as Markdown.
     """
-    text = sanitize(text).replace("\r", "")
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    fence = "`" * max(3, longest + 1)
-    overhead = 2 * len(fence) + len("text\n\n")
-    text = text[: max(limit - overhead, 0)]
+    text = sanitize(text)
+    # Long backtick runs are capped so the fence always fits the limit.
+    text = re.sub(r"`{16,}", "`" * 15, text)
+    fence = "`" * 16
+    text = text[: max(limit - (2 * len(fence) + len("text\n\n")), 0)]
     return f"{fence}text\n{text}\n{fence}"
 
 

@@ -66,7 +66,7 @@ def test_triage_plan_keeps_only_allowed_labels_and_triggering_issue() -> None:
     assert plan.issue_number == 7
     assert plan.add_labels == ["bug", "priority: high", "ai-triaged"]
     assert plan.remove_labels == ["needs-triage"]
-    assert plan.comment == "```text\nPlease add debug logs.\n```"
+    assert plan.comment == "````````````````text\nPlease add debug logs.\n````````````````"
 
 
 def test_triage_plan_always_marks_ai_triaged_and_bounds_comment() -> None:
@@ -95,7 +95,7 @@ def test_triage_plan_rejects_malformed_output(raw: object) -> None:
 def test_review_plan_never_approves_or_requests_changes() -> None:
     plan = ai.review_plan({"summary": "Looks fine.", "verdict": "approve"}, pr_number=9)
     assert plan.pr_number == 9
-    assert plan.body.startswith("```text\nLooks fine.\n```")
+    assert plan.body.startswith("````````````````text\nLooks fine.\n````````````````")
     assert plan.verdict_note == "approve"
 
 
@@ -199,7 +199,7 @@ def test_candidates_come_from_json_numbers_and_titles_are_flattened() -> None:
 def test_duplicate_link_only_for_shown_candidate() -> None:
     base = {"add_labels": [], "remove_labels": [], "comment": "Looks familiar."}
     plan = ai.triage_plan({**base, "duplicate_of": 55}, ALLOWED, 4, known_issues={12})
-    assert plan.comment == "```text\nLooks familiar.\n```"
+    assert plan.comment == "````````````````text\nLooks familiar.\n````````````````"
     plan = ai.triage_plan({**base, "duplicate_of": 12, "comment": None}, ALLOWED, 4, {12})
     assert plan.comment == "Possible duplicate of #12."
 
@@ -287,3 +287,23 @@ def test_model_text_is_rendered_literally() -> None:
     )
     assert plan.comment is not None
     assert _outside_literal(plan.comment).strip() == "Possible duplicate of #12."
+
+
+def test_huge_backtick_runs_cannot_exceed_limits() -> None:
+    hostile = "`" * 50_000 + " tail"
+    review = ai.review_plan({"summary": hostile, "verdict": "comment"}, 1)
+    assert len(review.body) <= ai.MAX_REVIEW
+    assert _outside_literal(review.body).strip().endswith("(advisory only)._")
+    plan = ai.triage_plan(
+        {"add_labels": [], "remove_labels": [], "comment": hostile, "duplicate_of": 12},
+        ALLOWED,
+        4,
+        known_issues={12},
+    )
+    assert plan.comment is not None and len(plan.comment) <= ai.MAX_COMMENT
+    assert _outside_literal(plan.comment).strip() == "Possible duplicate of #12."
+
+
+def test_carriage_returns_cannot_rebuild_links() -> None:
+    assert LINKABLE.search(ai.sanitize("@\rname #\r12 https:\r//x").replace("\r", "")) is None
+    assert LINKABLE.search(ai.fragment("@\rname #\r12 https:\r//x", 1000)) is None
