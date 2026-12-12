@@ -183,12 +183,15 @@ def _sanitize_one_kind(kind: str, payload: object) -> object:
     if kind not in ALLOWED_FIELDS:
         raise KeyError(kind)
     if kind == "users":
-        if not isinstance(payload, list):
-            raise ValueError("users must be a list")
+        if (
+            not isinstance(payload, list)
+            or not payload
+            or not all(isinstance(user, dict) for user in payload)
+        ):
+            raise ValueError("users must be a non-empty list of objects")
         return [
             _one(user, ("Id", "Name", "ServerId", "HasPassword", "HasConfiguredPassword"), kind)
             for user in payload
-            if isinstance(user, dict)
         ]
     if not isinstance(payload, dict):
         raise ValueError(f"{kind} must be an object")
@@ -229,13 +232,9 @@ def _sanitize_one_kind(kind: str, payload: object) -> object:
 
 def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
     """Return all four canonical fixtures, rejecting invalid values."""
-    if not raw or not set(raw) <= set(KINDS):
-        raise KeyError("capture contains an unlisted response kind")
-    result: dict[str, object] = {}
     if set(raw) != set(KINDS):
-        for kind, payload in raw.items():
-            result[kind] = _sanitize_one_kind(kind, payload)
-        return result
+        raise ValueError("capture must contain exactly the supported response kinds")
+    result: dict[str, object] = {}
     info = raw["system_info"]
     if not isinstance(info, dict):
         raise ValueError("system_info must be an object")
@@ -256,12 +255,32 @@ def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
     )
     result["system_info"]["Id"] = SERVER_ID  # type: ignore[index]
     result["system_info"]["LocalAddress"] = SYNTHETIC_ADDRESS  # type: ignore[index]
+    required_system_fields = (
+        "Id",
+        "ServerName",
+        "OperatingSystem",
+        "HasPendingRestart",
+        "IsShuttingDown",
+        "HasUpdateAvailable",
+    )
+    if any(field not in info for field in required_system_fields):
+        raise ValueError("system_info is missing required fields")
+    if "LocalAddress" not in info:
+        raise ValueError("system_info.LocalAddress is required")
 
     users = raw["users"]
-    if not isinstance(users, list) or not users or not isinstance(users[0], dict):
+    if (
+        not isinstance(users, list)
+        or not users
+        or not all(isinstance(user, dict) for user in users)
+    ):
         raise ValueError("users must be a non-empty list of objects")
+    user_fields = ("Id", "Name", "ServerId", "HasPassword", "HasConfiguredPassword")
+    if any(any(field not in user for field in user_fields) for user in users):
+        raise ValueError("users contain an object with missing required fields")
     result["users"] = [
-        _one(users[0], ("Id", "Name", "ServerId", "HasPassword", "HasConfiguredPassword"), "users")
+        _one(user, ("Id", "Name", "ServerId", "HasPassword", "HasConfiguredPassword"), "users")
+        for user in users
     ]
 
     for kind in ("user_views", "items"):
@@ -270,8 +289,9 @@ def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
             not isinstance(payload, dict)
             or not isinstance(payload.get("Items"), list)
             or not payload["Items"]
+            or not all(isinstance(entry, dict) for entry in payload["Items"])
         ):
-            raise ValueError(f"{kind}.Items must be a non-empty list")
+            raise ValueError(f"{kind}.Items must be a non-empty list of objects")
         item = payload["Items"][0]
         if not isinstance(item, dict):
             raise ValueError(f"{kind}.Items[0] must be an object")

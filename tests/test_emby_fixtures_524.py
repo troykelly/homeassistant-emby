@@ -241,6 +241,56 @@ def test_sanitizer_drops_unlisted_fields_and_replaces_ids_and_names() -> None:
     assert _SYNTHETIC_NUMERIC_ID.match(result["items"]["Items"][0]["Id"])
 
 
+@pytest.mark.parametrize("present_kinds", [(), ("system_info",), KINDS[:-1]])
+def test_sanitizer_rejects_missing_kinds(present_kinds: tuple[str, ...]) -> None:
+    sanitizer = _load_sanitizer()
+    raw = {kind: _fixture(kind) for kind in present_kinds}
+    with pytest.raises(ValueError, match="exactly"):
+        sanitizer.sanitize_all(raw)
+
+
+def test_sanitizer_rejects_extra_kind() -> None:
+    sanitizer = _load_sanitizer()
+    raw = {kind: _fixture(kind) for kind in KINDS}
+    raw["extra"] = {}
+    with pytest.raises(ValueError, match="exactly"):
+        sanitizer.sanitize_all(raw)
+
+
+@pytest.mark.parametrize("users", [[], [None]])
+def test_sanitizer_rejects_empty_or_malformed_users(users: list[object]) -> None:
+    sanitizer = _load_sanitizer()
+    raw = {kind: _fixture(kind) for kind in KINDS}
+    raw["users"] = users
+    with pytest.raises(ValueError, match="users"):
+        sanitizer.sanitize_all(raw)
+
+
+@pytest.mark.parametrize("kind", ["user_views", "items"])
+@pytest.mark.parametrize("items", [[], [None]])
+def test_sanitizer_rejects_empty_or_malformed_items(kind: str, items: list[object]) -> None:
+    sanitizer = _load_sanitizer()
+    raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
+    raw[kind] = {"Items": items}
+    with pytest.raises(ValueError, match=f"{kind}.Items"):
+        sanitizer.sanitize_all(raw)
+
+
+def test_sanitizer_rejects_incomplete_system_info() -> None:
+    sanitizer = _load_sanitizer()
+    raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
+    del raw["system_info"]["OperatingSystem"]
+    with pytest.raises(ValueError, match="system_info is missing required fields"):
+        sanitizer.sanitize_all(raw)
+
+
+def test_sanitizer_does_not_drop_valid_users() -> None:
+    sanitizer = _load_sanitizer()
+    raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
+    raw["users"].append(dict(raw["users"][0], Id="another-user"))
+    assert len(sanitizer.sanitize_all(raw)["users"]) == 2
+
+
 @pytest.mark.parametrize(
     "version", ["9.9.9.9", "https://private.example/?key=secret", "private-host"]
 )
@@ -248,8 +298,10 @@ def test_sanitizer_rejects_wrong_or_secret_like_version(version: str) -> None:
     sanitizer = _load_sanitizer()
     raw = _fixture("system_info")
     raw["Version"] = version
+    raw_all = {kind: _fixture(kind) for kind in KINDS}
+    raw_all["system_info"] = raw
     with pytest.raises(ValueError, match=r"system_info\.Version"):
-        sanitizer.sanitize_all({"system_info": raw})
+        sanitizer.sanitize_all(raw_all)
 
 
 def test_sanitizer_rejects_unexpected_enum_value() -> None:
@@ -257,8 +309,10 @@ def test_sanitizer_rejects_unexpected_enum_value() -> None:
     raw = _fixture("items")
     assert isinstance(raw, dict)
     raw["Items"][0]["Type"] = "Something Private"
+    raw_all = {kind: _fixture(kind) for kind in KINDS}
+    raw_all["items"] = raw
     with pytest.raises(ValueError, match="Items\\[\\]\\.Type"):
-        sanitizer.sanitize_all({"items": raw})
+        sanitizer.sanitize_all(raw_all)
 
 
 @pytest.mark.parametrize(
@@ -288,9 +342,12 @@ def test_sanitizer_rejects_non_scalar_in_copied_field() -> None:
         sanitizer.sanitize_all(
             {
                 "system_info": {
-                    "Version": SOURCE_VERSION,
+                    **_fixture("system_info"),
                     "HasPendingRestart": "private text",
-                }
+                },
+                "users": _fixture("users"),
+                "user_views": _fixture("user_views"),
+                "items": _fixture("items"),
             }
         )
 
