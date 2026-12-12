@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -13,6 +14,7 @@ from custom_components.embymedia.coordinator_discovery import (
     EmbyDiscoveryData,
     EmbyUserCounts,
 )
+from custom_components.embymedia.image_proxy import async_sign_image_path
 from custom_components.embymedia.sensor_discovery import (
     EmbyContinueWatchingSensor,
     EmbyNextUpSensor,
@@ -27,7 +29,7 @@ from custom_components.embymedia.sensor_discovery import (
 from .conftest import device_info_fields
 
 if TYPE_CHECKING:
-    pass
+    from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
@@ -37,15 +39,38 @@ def mock_client() -> MagicMock:
     return client
 
 
-def _fake_image_url(
+def _mock_image_url(
     item_id: str,
     image_type: str = "Primary",
     max_width: int | None = None,
     max_height: int | None = None,
     tag: str | None = None,
 ) -> str:
-    """Stand-in for the coordinator's signed image URL helper."""
+    """Return a predictable URL for legacy mock-coordinator tests."""
     return f"https://emby.local/Items/{item_id}/Images/{image_type}"
+
+
+@pytest.fixture
+def real_discovery_coordinator(
+    hass: HomeAssistant, mock_client: MagicMock
+) -> EmbyDiscoveryCoordinator:
+    """Create the production discovery coordinator with a test client."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass=hass,
+        client=mock_client,
+        server_id="server123",
+        config_entry=MagicMock(),
+        user_id="user456",
+        user_name="testuser",
+    )
+    hass.data["http.auth"] = "content-refresh-token-id"
+    coordinator.data = EmbyDiscoveryData(
+        next_up=[],
+        continue_watching=[],
+        recently_added=[],
+        suggestions=[],
+    )
+    return coordinator
 
 
 @pytest.fixture
@@ -58,7 +83,6 @@ def mock_coordinator(mock_client: MagicMock) -> MagicMock:
     coordinator.user_name = "testuser"
     coordinator.last_update_success = True
     coordinator.client = mock_client
-    coordinator.get_image_url = MagicMock(side_effect=_fake_image_url)
     coordinator.data = EmbyDiscoveryData(
         next_up=[],
         continue_watching=[],
@@ -78,7 +102,7 @@ def mock_coordinator_with_data(mock_client: MagicMock) -> MagicMock:
     coordinator.user_name = "testuser"
     coordinator.last_update_success = True
     coordinator.client = mock_client
-    coordinator.get_image_url = MagicMock(side_effect=_fake_image_url)
+    coordinator.get_image_url = MagicMock(side_effect=_mock_image_url)
     coordinator.data = EmbyDiscoveryData(
         next_up=[
             {
@@ -150,6 +174,73 @@ def mock_coordinator_with_data(mock_client: MagicMock) -> MagicMock:
         ],
     )
     return coordinator
+
+
+class TestDiscoverySensorImageUrls:
+    """Test all image-bearing discovery sensors with the real coordinator."""
+
+    @pytest.mark.parametrize(
+        ("sensor_type", "category", "image_id"),
+        [
+            (EmbyNextUpSensor, "next_up", "series1"),
+            (EmbyContinueWatchingSensor, "continue_watching", "episode1"),
+            (EmbyRecentlyAddedSensor, "recently_added", "movie1"),
+            (EmbySuggestionsSensor, "suggestions", "movie1"),
+        ],
+    )
+    def test_sensor_builds_signed_proxy_urls(
+        self,
+        hass: HomeAssistant,
+        real_discovery_coordinator: EmbyDiscoveryCoordinator,
+        sensor_type: type[EmbyNextUpSensor],
+        category: str,
+        image_id: str,
+    ) -> None:
+        """Each sensor returns HA-signed URLs without exposing the server key."""
+        item_id = "episode1" if category in ("next_up", "continue_watching") else image_id
+        item: dict[str, object] = {
+            "Id": item_id,
+            "Name": "Test item",
+            "Type": "Episode" if category in ("next_up", "continue_watching") else "Movie",
+            "ImageTags": {"Primary": "tag-primary", "Backdrop": "tag-backdrop"},
+        }
+        if category == "next_up":
+            item["SeriesId"] = image_id
+            item["SeriesPrimaryImageTag"] = "series-tag"
+        if category == "continue_watching":
+            item["UserData"] = {"PlayedPercentage": 25.0}
+        if category == "suggestions":
+            item["CommunityRating"] = 8.0
+        real_discovery_coordinator.data[category] = [item]  # type: ignore[literal-required]
+
+        with patch(
+            "custom_components.embymedia.coordinator_discovery.async_sign_image_path",
+            wraps=async_sign_image_path,
+        ) as sign_path:
+            attributes = sensor_type(
+                real_discovery_coordinator, "Emby Server"
+            ).extra_state_attributes
+
+        assert attributes is not None
+        assert sign_path.call_count == 2
+        assert all(call.args[0] is hass for call in sign_path.call_args_list)
+        assert all(call.args[1] == "server123" for call in sign_path.call_args_list)
+        assert len(attributes["items"]) == 1
+        projected = attributes["items"][0]
+        for field, expected_id in (("image_url", image_id), ("backdrop_url", item_id)):
+            parsed = urlsplit(projected[field])
+            assert parsed.path == f"/api/embymedia/image/server123/{expected_id}/" + (
+                "Backdrop" if field == "backdrop_url" else "Primary"
+            )
+            query = parse_qs(parsed.query)
+            assert "authSig" in query
+            assert query.get("tag") == (
+                ["tag-backdrop"]
+                if field == "backdrop_url"
+                else ["series-tag" if category == "next_up" else "tag-primary"]
+            )
+            assert "test-api-key-12345" not in projected[field]
+            assert "api_key" not in projected[field]
 
 
 class TestEmbyNextUpSensor:
@@ -540,6 +631,11 @@ class TestImageUrlEdgeCases:
             recently_added=[],
             suggestions=[],
         )
+        mock_coordinator.get_image_url = MagicMock(
+            side_effect=lambda item_id, image_type="Primary", **kwargs: (
+                f"https://emby.local/Items/{item_id}/Images/{image_type}"
+            )
+        )
         sensor = EmbyContinueWatchingSensor(mock_coordinator, "Emby Server")
         attrs = sensor.extra_state_attributes
         assert attrs is not None
@@ -566,6 +662,11 @@ class TestImageUrlEdgeCases:
                 },
             ],
         )
+        mock_coordinator.get_image_url = MagicMock(
+            side_effect=lambda item_id, image_type="Primary", **kwargs: (
+                f"https://emby.local/Items/{item_id}/Images/{image_type}"
+            )
+        )
         sensor = EmbySuggestionsSensor(mock_coordinator, "Emby Server")
         attrs = sensor.extra_state_attributes
         assert attrs is not None
@@ -591,6 +692,11 @@ class TestImageUrlEdgeCases:
                     "SeriesPrimaryImageTag": "seriestag",
                 },
             ],
+        )
+        mock_coordinator.get_image_url = MagicMock(
+            side_effect=lambda item_id, image_type="Primary", **kwargs: (
+                f"https://emby.local/Items/{item_id}/Images/{image_type}"
+            )
         )
         sensor = EmbySuggestionsSensor(mock_coordinator, "Emby Server")
         attrs = sensor.extra_state_attributes
