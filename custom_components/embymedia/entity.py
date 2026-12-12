@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -16,6 +16,22 @@ from .const import (
 if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
     from .models import EmbySession
+
+
+class _ClientDeviceFields(TypedDict, total=False):
+    """Device info fields of an Emby client.
+
+    Declares ``via_device_id``, which the DeviceInfo type of older supported
+    Home Assistant versions does not have.
+    """
+
+    identifiers: set[tuple[str, str]]
+    name: str
+    manufacturer: str
+    model: str
+    sw_version: str | None
+    via_device: tuple[str, str]
+    via_device_id: str
 
 
 class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
@@ -82,26 +98,26 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         Returns:
             DeviceInfo for device registry.
         """
-        session = self.session
-        device_name = self._get_device_name(self._prefix_key, self._prefix_default)
+        fields: _ClientDeviceFields = {
+            "identifiers": {(DOMAIN, self._device_id)},
+            "name": self._get_device_name(self._prefix_key, self._prefix_default),
+            "manufacturer": "Emby",
+        }
 
-        if session is None:
-            # Fallback device info when session not available
-            return DeviceInfo(
-                identifiers={(DOMAIN, self._device_id)},
-                name=device_name,
-                manufacturer="Emby",
-                via_device=(DOMAIN, self.coordinator.server_id),
-            )
+        if (session := self.session) is not None:
+            fields["model"] = session.client_name
+            fields["sw_version"] = session.app_version
 
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._device_id)},
-            name=device_name,
-            manufacturer="Emby",
-            model=session.client_name,
-            sw_version=session.app_version,
-            via_device=(DOMAIN, self.coordinator.server_id),
-        )
+        # Link to this entry's own server device. Home Assistant rejects a device
+        # info that sets both via_device_id and the deprecated via_device (#352).
+        server_device_id = self.coordinator.config_entry.runtime_data.server_device_id
+        if server_device_id is not None:
+            fields["via_device_id"] = server_device_id
+        else:
+            fields["via_device"] = (DOMAIN, self.coordinator.server_id)
+
+        # The pinned stubs (HA 2026.2.3) predate via_device_id.
+        return DeviceInfo(**fields)  # type: ignore[typeddict-unknown-key,typeddict-item]
 
     @property
     def unique_id(self) -> str:

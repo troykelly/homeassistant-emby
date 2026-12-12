@@ -427,25 +427,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     for coordinator in discovery_coordinators.values():
         await coordinator.async_config_entry_first_refresh()
 
-    # Store runtime data with all coordinators
-    entry.runtime_data = EmbyRuntimeData(
-        session_coordinator=session_coordinator,
-        server_coordinator=server_coordinator,
-        library_coordinator=library_coordinator,
-        discovery_coordinators=discovery_coordinators if discovery_coordinators else None,
-    )
-
-    # Register server device BEFORE forwarding to platforms
-    # This prevents the via_device warning where entities reference
-    # a server device that doesn't exist yet
+    # Register server device BEFORE forwarding to platforms: client devices
+    # link to it, so it must already exist
     device_registry = dr.async_get(hass)
-    device_registry.async_get_or_create(
+    server_device = device_registry.async_get_or_create(
         config_entry_id=entry.entry_id,
         identifiers={(DOMAIN, server_id)},
         manufacturer="Emby",
         model="Emby Server",
         name=server_name,
         sw_version=str(server_info.get("Version", "Unknown")),
+    )
+
+    # Store runtime data with all coordinators. The lookup helper marks the HA
+    # releases that accept via_device_id in DeviceInfo; older ones reject it (#352).
+    entry.runtime_data = EmbyRuntimeData(
+        session_coordinator=session_coordinator,
+        server_coordinator=server_coordinator,
+        library_coordinator=library_coordinator,
+        discovery_coordinators=discovery_coordinators if discovery_coordinators else None,
+        server_device_id=(
+            server_device.id if hasattr(dr, "async_get_device_id_by_identifier") else None
+        ),
     )
 
     # Register image proxy view (only once, for first config entry)
