@@ -178,58 +178,6 @@ def _one(raw: dict[str, object], fields: tuple[str, ...], kind: str) -> dict[str
     return result
 
 
-def _sanitize_one_kind(kind: str, payload: object) -> object:
-    """Sanitize one response for focused validation tests."""
-    if kind not in ALLOWED_FIELDS:
-        raise KeyError(kind)
-    if kind == "users":
-        if (
-            not isinstance(payload, list)
-            or not payload
-            or not all(isinstance(user, dict) for user in payload)
-        ):
-            raise ValueError("users must be a non-empty list of objects")
-        return [
-            _one(user, ("Id", "Name", "ServerId", "HasPassword", "HasConfiguredPassword"), kind)
-            for user in payload
-        ]
-    if not isinstance(payload, dict):
-        raise ValueError(f"{kind} must be an object")
-    if kind == "system_info":
-        if payload.get("Version") != SOURCE_VERSION:
-            raise ValueError("system_info.Version does not match expected source version")
-        system_fields = (
-            "Id",
-            "ServerName",
-            "Version",
-            "OperatingSystem",
-            "HasPendingRestart",
-            "IsShuttingDown",
-            "HasUpdateAvailable",
-            "LocalAddress",
-        )
-        sanitized = _one(payload, system_fields, kind)
-        if "Id" in sanitized:
-            sanitized["Id"] = SERVER_ID
-        if "LocalAddress" in payload:
-            sanitized["LocalAddress"] = SYNTHETIC_ADDRESS
-        return sanitized
-    entries = payload.get("Items", [])
-    if not isinstance(entries, list):
-        raise ValueError(f"{kind}.Items must be a list")
-    fields: tuple[str, ...] = (
-        ("Id", "Name", "ServerId", "Type", "CollectionType", "IsFolder")
-        if kind == "user_views"
-        else ("Id", "Name", "ServerId", "Type", "IsFolder", "MediaType", "RunTimeTicks", "UserData")
-    )
-    safe_items: list[dict[str, object]] = []
-    for item in entries:
-        if not isinstance(item, dict):
-            raise ValueError(f"{kind}.Items must contain objects")
-        safe_items.append(_one(item, fields, kind))
-    return {"Items": safe_items, "TotalRecordCount": len(safe_items)}
-
-
 def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
     """Return all four canonical fixtures, rejecting invalid values."""
     if set(raw) != set(KINDS):
@@ -267,6 +215,9 @@ def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
         raise ValueError("system_info is missing required fields")
     if "LocalAddress" not in info:
         raise ValueError("system_info.LocalAddress is required")
+    local_address = _require_scalar(info["LocalAddress"], "system_info.LocalAddress", str)
+    if not local_address:
+        raise ValueError("system_info.LocalAddress must be a non-empty string")
 
     users = raw["users"]
     if (

@@ -276,6 +276,15 @@ def test_sanitizer_rejects_empty_or_malformed_items(kind: str, items: list[objec
         sanitizer.sanitize_all(raw)
 
 
+@pytest.mark.parametrize("local_address", [None, {}, [], ""])
+def test_sanitizer_rejects_non_string_local_address(local_address: object) -> None:
+    sanitizer = _load_sanitizer()
+    raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
+    raw["system_info"]["LocalAddress"] = local_address
+    with pytest.raises(ValueError, match=r"system_info.LocalAddress"):
+        sanitizer.sanitize_all(raw)
+
+
 def test_sanitizer_rejects_incomplete_system_info() -> None:
     sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
