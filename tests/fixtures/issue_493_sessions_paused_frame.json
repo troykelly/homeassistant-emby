@@ -1,0 +1,33 @@
+{
+  "MessageType": "Sessions",
+  "Data": [
+    {
+      "PlayState": {
+        "PositionTicks": 1200000000,
+        "CanSeek": true,
+        "IsPaused": true
+      },
+      "Id": "synthetic-session-493",
+      "UserId": "synthetic-user-493",
+      "UserName": "synthetic-user-493",
+      "Client": "synthetic-client-493",
+      "DeviceName": "synthetic-device-493",
+      "DeviceId": "synthetic-device-493",
+      "SupportedCommands": [],
+      "SupportsRemoteControl": true,
+      "NowPlayingItem": {
+        "Name": "synthetic-item-493",
+        "Id": "synthetic-item-493",
+        "Type": "Movie"
+      }
+    }
+  ],
+  "_capture": {
+    "captured_at": "2026-12-14T03:23:46Z",
+    "server_version": "4.10.2.0",
+    "method": "Authenticated Emby WebSocket SessionsStart subscription; authentic observed Sessions frame reduced to one session",
+    "retained": "One session only; retained parser/test-used fields and original JSON types, including paused state and position. Identifiers, names and position are synthetic; no other frame values are represented as authentic.",
+    "removed": ["other sessions", "activity timestamp", "network/protocol details", "playlist and stream settings", "server/device/application metadata", "media metadata including dates, ratings, year, dimensions, size and bitrate", "paths and identifiers not needed by the test"],
+    "time_handling": "Capture timestamp records when the authentic observation was taken; session activity timestamps and playback position were not retained as authentic values."
+  }
+}
