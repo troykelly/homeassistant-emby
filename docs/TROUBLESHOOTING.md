@@ -433,6 +433,15 @@ This generates a JSON file containing:
 - Cache statistics
 - Efficiency metrics (API call counts, response times, errors)
 
+### Artwork Proxy: Collect Live Evidence
+
+Use this checklist for [the artwork timeout and profile isolation check (#494)](https://github.com/troykelly/homeassistant-emby/issues/494).
+
+1. Send one authenticated `GET /api/` to the configured Home Assistant instance with a short timeout and redirects disabled. Report the HTTP status or connection error, not the URL or token. A connection refusal means the endpoint was not reachable; it does not test the token or the artwork proxy. In a harness that removes secrets from the shell environment, check the authorized credential source without printing values before reporting a credential as absent.
+2. Confirm that the integration is loaded and that two separately authenticated Home Assistant identities have an explicit, approved mapping to two real Emby profiles. Use an approved test item that one profile may access and the other may not access. Stop if any prerequisite is missing. Do not use an administrative API key as a substitute for either profile.
+3. Use the Home Assistant artwork proxy for the same item and variant in both contexts. Use each context's own signed URL if the integration issues one. Fetch from the allowed context twice to exercise cache reuse. Then verify that the restricted context cannot obtain artwork bytes. Record separately whether the integration denied the signed URL or the image response. If an authorized test environment has a cold cache, repeat in reverse order to check that a denial does not affect the allowed context. Timing or byte equality from two allowed profiles does not show whether the cache crossed an authorization boundary. Direct requests to Emby do not test the Home Assistant proxy.
+4. For the concurrent load check, record the configured artwork timeout, request count, concurrency, elapsed time through the last byte per request, and counts by result. Report whether requests completed within the timeout. Keep raw images, signed URLs, tokens, and profile and item identifiers out of the report.
+
 ### Check Logs
 
 1. Go to **Settings** → **System** → **Logs**
