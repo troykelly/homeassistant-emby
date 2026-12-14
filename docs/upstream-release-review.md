@@ -23,8 +23,25 @@ The [v0.9.15 release](https://github.com/troykelly/homeassistant-emby/releases/t
 | --- | --- | --- |
 | High-priority backlog disposition | [Issue comment](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7535104345) records the seven high-priority outcomes and residual risks. | Complete as triage, not live verification. |
 | Minimum Home Assistant Core | HA 2025.11.3: 2,784 tests passed, 100% coverage on `99eae39c96ce8bc0758d6eba96c2dc109315dd6f` ([evidence](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7534761709)). | Passed on the named main commit. |
-| Current Home Assistant Core | HA 2026.10.4 fails on that main commit. A 2,786-test, 100%-coverage pass exists only on the unmerged #522 branch ([evidence](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7541996491)). | Open: #522 must reach the relevant main/release commit and pass there. Do not apply branch-only results to main. |
-| Stable Emby acceptance matrix | No authorized playback target. Sanitized read-only fixtures and contract tests remain #524; read-only checks cannot prove playback. | Open: #524 plus explicitly authorized playback targets and representative stable-server playback, queue, browse, and disconnect checks. Do not write to a live server without a target. |
-| Supported versions and known issues | The published v0.9.15 release addendum identifies tested versions and limits, including preview-only claims. | Complete as a disclosure, not a substitute for the two open gates. |
+| Current Home Assistant Core | The #522 fix merged in [PR #530](https://github.com/troykelly/homeassistant-emby/pull/530) and [shipped with an HA 2026.10.4 test result](https://github.com/troykelly/homeassistant-emby/issues/522#issuecomment-7652503369). On 2026-12-14 the current stable Core was [2026.12.2](https://github.com/home-assistant/core/releases/tag/2026.12.2), but the [latest published test plugin](https://pypi.org/project/pytest-homeassistant-custom-component/0.13.375/) required Core 2026.10.4. | Open: no 2026.12.2 suite result. Do not label 2026.10.4 or the pinned CI lane as current stable. |
+| Stable Emby acceptance matrix | The #524 read-only fixtures and #493 replay test are on main. On 2026-12-14, authenticated `GET /System/Info` returned 200 on stable 4.10.2.0. A read-only `GET /Sessions` returned 200 and showed an existing session with `NowPlayingItem`. | Open: a reported session is not an authorized target or evidence of an integration playback transition. No playback, queue, disconnect, or other control action ran. |
+| Supported versions and known issues | The published v0.9.15 addendum and v0.9.18 notes identify tested versions and preview limits. | Complete as a disclosure, not a substitute for the open gates. |
 
-No authorized playback target was supplied for the stable Emby matrix. Do not close #362 until the current-Core result applies to the relevant main/release code and the sanitized stable Emby matrix has authorized playback results. The production point remains a published GitHub release with its version tag and `embymedia.zip`, not a pushed branch or an unmerged result.
+### Stable Emby matrix handoff
+
+Record the integration tag, Core and Emby versions, client family/version, and expected and observed results for each row. Report `pass`, `fail`, or `not run` for each case. Attach only sanitized fixtures or state changes; omit endpoint addresses, credentials, session/device/user IDs, and item names.
+
+| Live case | What qualifies as evidence | Current coverage |
+| --- | --- | --- |
+| User-scoped browse | Browse the approved library from Home Assistant and verify the expected item types and profile visibility. | #524 checks replay sanitized read-only Emby API responses, not live Home Assistant browse. |
+| Playback and state | Start approved test media from Home Assistant; check playing, pause, resume, seek, and stop against the target client and the Home Assistant entity. | #493 replays an observed paused snapshot and derived idle snapshot. It does not show a live pause/resume sequence or paused progress frame. |
+| Album queue | Play or enqueue an approved test album and verify track order and advancement in the target client (#349). | No authorized live queue result. |
+| Disconnect and recovery | Disconnect only the approved test client; verify the integration clears stale playback and detects the client on reconnect. | No authorized live disconnect result. Do not restart a shared server for this check. |
+
+No authorized playback target appeared in #362 during this check. The issue must explicitly authorize the stable Emby playback target and the permitted operations before any control action. A valid API key, an existing session, or a sanitized fixture does not give that authorization.
+
+### Release asset receipt (2026-12-14)
+
+The published, non-draft [v0.9.18 release](https://github.com/troykelly/homeassistant-emby/releases/tag/v0.9.18) points to `45dd73d78bc39a971f527679a73981c0e82fec5e`; the [release workflow](https://github.com/troykelly/homeassistant-emby/actions/runs/49224920073) passed. The downloaded `embymedia.zip` is 221,595 bytes, passed ZIP integrity validation and contains the `embymedia` 0.9.18 manifest. Its SHA-256 is `73e840b29bf1b5baa3589f6d6959673c6bc5037b4aff1989fbb2ab130125b998`. Main at `9b778690f2bd9e819e940887ca6a9f618f96a96e` differs from that release only in troubleshooting documentation.
+
+A published tag and its asset are the production point. They confirm publication, not live compatibility: keep #362 open until the current Core lane and authorized stable Emby playback matrix have results.
