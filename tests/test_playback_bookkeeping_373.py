@@ -10,6 +10,8 @@ Acceptance:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -106,6 +108,39 @@ def coord(
     )
     coordinator._monotonic = clock
     return coordinator
+
+
+class TestIssue493CapturedPausedSessions:
+    """A captured server Sessions frame retains and retires paused playback."""
+
+    async def test_captured_pause_frame_keeps_then_idle_snapshot_removes_bookkeeping(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """A real paused wire frame must retain one record until playback ends."""
+        fixture_path = Path(__file__).parent / "fixtures/issue_493_sessions_paused_frame.json"
+        envelope = json.loads(fixture_path.read_text(encoding="utf-8"))
+        assert isinstance(envelope, dict)
+        assert envelope["MessageType"] == "Sessions"
+        sessions = envelope["Data"]
+        assert isinstance(sessions, list)
+        assert len(sessions) == 1
+        frame = sessions[0]
+        assert isinstance(frame, dict)
+        assert frame["PlayState"]["IsPaused"] is True
+
+        coord._handle_websocket_message(envelope["MessageType"], sessions)
+
+        assert len(coord._playback_sessions) == 1
+        assert len(coord._device_index) == 1
+        assert coord.daily_watch_time == 0
+
+        idle_frame = dict(frame)
+        idle_frame.pop("NowPlayingItem")
+        idle_frame.pop("PlayState")
+        coord._handle_websocket_message("Sessions", [idle_frame])
+
+        assert coord._playback_sessions == {}
+        assert coord._device_index == {}
 
 
 class TestReplayReturnsToBaseline:
