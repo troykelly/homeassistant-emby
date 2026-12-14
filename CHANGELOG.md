@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.18]
+
+### Supported versions
+- Home Assistant Core 2025.11.3 is the declared minimum. The test suite passed on [earlier main](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7534761709); this version was not tested on the v0.9.18 baseline.
+- Home Assistant Core 2026.2.3 is the pinned version tested on [the v0.9.18 main baseline](https://github.com/troykelly/homeassistant-emby/actions/runs/49212124230).
+- Home Assistant Core 2026.10.4 was tested on [v0.9.17](https://github.com/troykelly/homeassistant-emby/issues/522#issuecomment-7652503369), not on the v0.9.18 baseline.
+- Emby Server 4.9.1.90 is the documented minimum; that version was not tested for this release.
+- Emby Server 4.10.2.0: tested with sanitized read-only API fixtures (#524) and a sanitized paused-session WebSocket capture (#493). The earlier [years probe measurement](docs/YEARS_FALLBACK.md) also used this version. There is no full live playback or control acceptance matrix (#362).
+- Emby Server 4.11 previews: not tested for this release (beta-only; not supported).
+
+### Known issues
+- Before Home Assistant 2026.8, a client reported by two Emby servers appears as one shared device linked to the server set up last (#352). See [Known Issues](docs/KNOWN_ISSUES.md).
+- Live artwork isolation for the same item across two profiles remains unverified (#494). A separate report of blank image previews remains open and has not been reproduced (#509).
+- No new live-server verification was recorded for diagnostics metrics (#523) or signed discovery image URLs (#529), both introduced in v0.9.17.
+- The paused-session regression uses an observed paused snapshot and a derived idle snapshot. The live capture did not observe a pause/resume transition or a paused `PlaybackProgress` frame (#493).
+
+### Documentation and tests
+- Recommend Home Assistant Marketplace via **Add from link** on 2026.11 and later. Document HACS migration, legacy HACS, manual ZIP installation, setup, and updates (#527, PR #528). Live installation through Marketplace was not tested for this release.
+- Add regression tests for the GitHub AI workflows' LLAP credential wiring, failure when either credential is missing, and no fallback to direct vendor credentials. The workflows themselves did not change (#532, PR #544).
+- Add a sanitized Emby `Sessions` WebSocket fixture and regression test. Paused snapshots retain the indexed playback record without adding watch time, and a later idle snapshot removes it (#493, PR #546).
+
+The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/compare/v0.9.17...c64ba8e822ae692b4ae88b686382992b1f307f40) are documentation and tests only. The release workflow packages only the integration directory in `embymedia.zip`: the asset has the new manifest version, not the repository documentation, tests, or fixtures. Integration runtime behavior is unchanged.
+
 ## [0.9.17] - 2026-12-12
 
 ### Supported versions
