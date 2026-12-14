@@ -111,7 +111,7 @@ def coord(
 
 
 class TestIssue493CapturedPausedSessions:
-    """A captured server Sessions frame retains and retires paused playback."""
+    """A reduced paused frame updates bookkeeping; an idle frame clears it."""
 
     async def test_captured_pause_frame_keeps_then_idle_snapshot_removes_bookkeeping(
         self, coord: EmbyDataUpdateCoordinator
@@ -127,9 +127,10 @@ class TestIssue493CapturedPausedSessions:
         frame = sessions[0]
         assert isinstance(frame, dict)
         assert frame["PlayState"]["IsPaused"] is True
+        assert frame["PlayState"]["PositionTicks"] == 1_200_000_000
 
-        # Seed a record below the captured frame's synthetic position so this
-        # checks the paused guard rather than a no-op/equal-position update.
+        # Seed only 10 seconds below the synthetic paused position: that delta
+        # is below MAX_PLAYBACK_DELTA_SECONDS, so an absent paused guard counts it.
         device_id = frame["DeviceId"]
         user_id = frame["UserId"]
         play_session_id = "synthetic-play-493"
@@ -139,8 +140,8 @@ class TestIssue493CapturedPausedSessions:
                 "PlaySessionId": play_session_id,
                 "DeviceId": device_id,
                 "ItemId": frame["NowPlayingItem"]["Id"],
-                "PositionTicks": 0,
-                "PlayState": {"PositionTicks": 0, "IsPaused": False},
+                "PositionTicks": 1_100_000_000,
+                "PlayState": {"PositionTicks": 1_100_000_000, "IsPaused": False},
             }
         )
         before_watch_time = coord.daily_watch_time
