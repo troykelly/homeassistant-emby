@@ -10,6 +10,8 @@ Acceptance:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -106,6 +108,75 @@ def coord(
     )
     coordinator._monotonic = clock
     return coordinator
+
+
+class TestIssue493CapturedPausedSessions:
+    """A reduced paused frame updates bookkeeping; an idle frame clears it."""
+
+    async def test_captured_pause_frame_keeps_then_idle_snapshot_removes_bookkeeping(
+        self, coord: EmbyDataUpdateCoordinator
+    ) -> None:
+        """An authentic paused-frame shape retains one record until playback ends."""
+        fixture_path = Path(__file__).parent / "fixtures/issue_493_sessions_paused_frame.json"
+        envelope = json.loads(fixture_path.read_text(encoding="utf-8"))
+        assert isinstance(envelope, dict)
+        assert envelope["MessageType"] == "Sessions"
+        sessions = envelope["Data"]
+        assert isinstance(sessions, list)
+        assert len(sessions) == 1
+        frame = sessions[0]
+        assert isinstance(frame, dict)
+        assert frame["PlayState"]["IsPaused"] is True
+        assert frame["PlayState"]["PositionTicks"] == 1_200_000_000
+
+        # Seed only 10 seconds below the synthetic paused position: that delta
+        # is below MAX_PLAYBACK_DELTA_SECONDS, so an absent paused guard counts it.
+        device_id = frame["DeviceId"]
+        user_id = frame["UserId"]
+        play_session_id = "synthetic-play-493"
+        coord._track_playback_progress(
+            {
+                "UserId": user_id,
+                "PlaySessionId": play_session_id,
+                "DeviceId": device_id,
+                "ItemId": frame["NowPlayingItem"]["Id"],
+                "PositionTicks": 1_100_000_000,
+                "PlayState": {"PositionTicks": 1_100_000_000, "IsPaused": False},
+            }
+        )
+        before_watch_time = coord.daily_watch_time
+
+        coord._handle_websocket_message(envelope["MessageType"], sessions)
+
+        expected_key = f"{user_id}:{play_session_id}"
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
+        assert (
+            coord._playback_sessions[expected_key]["position_ticks"]
+            == frame["PlayState"]["PositionTicks"]
+        )
+        assert coord.daily_watch_time == before_watch_time
+
+        coord._handle_websocket_message(envelope["MessageType"], sessions)
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
+        assert coord.daily_watch_time == before_watch_time
+
+        from custom_components.embymedia.coordinator import DEFAULT_STALE_SESSION_MAX_AGE
+
+        coord._monotonic.now += 2 * DEFAULT_STALE_SESSION_MAX_AGE
+        coord._process_sessions_data(sessions)
+        coord._cleanup_stale_sessions()
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
+
+        idle_frame = dict(frame)
+        idle_frame.pop("NowPlayingItem")
+        idle_frame.pop("PlayState")
+        coord._handle_websocket_message("Sessions", [idle_frame])
+
+        assert coord._playback_sessions == {}
+        assert coord._device_index == {}
 
 
 class TestReplayReturnsToBaseline:
