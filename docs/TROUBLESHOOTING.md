@@ -458,6 +458,26 @@ This generates a JSON file containing:
 - Cache statistics
 - Efficiency metrics (API call counts, response times, errors)
 
+### Artwork Proxy: Collect Live Evidence
+
+Use this checklist for [the artwork timeout and profile isolation check (#494)](https://github.com/troykelly/homeassistant-emby/issues/494).
+
+#### Live load and timeout check (one authorization context)
+
+1. Send one authenticated `GET /api/` to the configured Home Assistant instance with a five-second timeout and redirects disabled. Report the HTTP status or connection error, not the URL or token. A connection refusal means the endpoint was not reachable; it does not test the token or the artwork proxy.
+2. Confirm that the integration is loaded. In one authorized Home Assistant context, use artwork URLs issued by the integration for approved test items on a live Emby server. For example, send 50 requests with up to 10 in flight at once through the Home Assistant artwork proxy, not directly to Emby. Use a client that sends every request rather than serving it from its own cache. Include distinct items and variants as well as repeated requests. Use cold and warm proxy-cache runs where you can establish those states safely. Report unverified cache state as unknown.
+3. The integration uses a fixed 10-second timeout (`IMAGE_FETCH_TIMEOUT`) for each upstream artwork request. For each run, record this timeout, total requests, concurrency, counts of distinct items and variants, variants tested (such as image type and size), and initial proxy cache state. Record each HTTP status and elapsed time from request start through the last byte. If a response does not complete, record the time to failure and the error or timeout, with no status code if none was received. The end-to-end load check passes only if every request returns HTTP 200 with a complete image body within 10 seconds. Errors, non-image responses, incomplete bodies, and slow responses count as failures. Report the counts by outcome and the maximum and p95 elapsed times for completed responses.
+
+[Prior signed-proxy load evidence for #494](https://github.com/troykelly/homeassistant-emby/issues/494#issuecomment-7689160171) reports 300 HTTP 200 responses at concurrency 60 (maximum 2.327 seconds, p95 2.214 seconds). This is historical load evidence only; it does not establish profile isolation.
+
+#### Emby profile isolation (blocked)
+
+Signed artwork URLs use Home Assistant's shared Content user. The proxy fetches artwork from Emby with the integration's server-wide API key. The artwork path does not map Home Assistant users to Emby profiles or enforce profile-specific access. Two signed URLs do not represent two Emby profiles. Separate Home Assistant cache scopes for bearer-token requests also do not enforce Emby profile access.
+
+Do not mark isolation as passed until an approved authorization policy defines the Home Assistant user-to-Emby profile mapping and the integration enforces profile access for upstream fetches and cached responses. Then test the same approved item and variant through the integration with two real profiles: one with access and one without. Verify that the allowed profile receives the artwork and that the restricted profile receives no artwork bytes, including after the allowed request warms the proxy cache. Record the allow and deny outcomes separately. Status or timing alone, byte comparisons between allowed responses, and direct Emby requests do not establish proxy isolation.
+
+Report only redacted evidence for either check. Do not include raw images, signed URLs, tokens, API keys, server addresses, or user, profile, and item identifiers.
+
 ### Check Logs
 
 1. Go to **Settings** → **System** → **Logs**
