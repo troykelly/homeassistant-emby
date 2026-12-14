@@ -237,6 +237,31 @@ This guide helps you resolve common issues with the Emby Media integration.
    - Set to 5 seconds for more frequent updates
    - Note: increases server load
 
+### Now-Playing Artwork Is Blank or Incomplete
+
+Capture the request from the affected Home Assistant page. An Emby web
+interface screenshot or a successful `/Sessions` response does not show what
+happened to that image request.
+
+1. Enable [debug logging](#getting-debug-logs) for Emby Media.
+2. Open the browser's developer tools on the affected Home Assistant page.
+3. In **Network**, turn on **Preserve log** and reproduce the blank preview.
+   Look for a request to `/api/media_player_proxy/` or `/api/embymedia/image/`.
+   Record which route the browser used, or note that no matching request appeared.
+4. Record the request time with its time zone, the HTTP status (or browser error),
+   and the response `Content-Type` if present. For a non-image response, include
+   a short, redacted error message or note that the body was empty. A `200`
+   response alone does not establish that the browser received a complete image.
+5. Include the integration, Home Assistant, and Emby Server versions. Include
+   any Home Assistant log lines for that request time, such as
+   `Error retrieving proxied image` or `custom_components.embymedia.image_proxy`
+   messages. Note if neither appears.
+
+Share only the relative path shape and query parameter names. Remove private
+hosts, entity and item identifiers, query values, cookies, and credentials
+(including `token`, `authSig`, and API keys) from all excerpts. Do not post
+full request URLs, raw HAR files, or image bodies.
+
 ---
 
 ## WebSocket Issues
@@ -439,7 +464,7 @@ Use this checklist for [the artwork timeout and profile isolation check (#494)](
 
 #### Live load and timeout check (one authorization context)
 
-1. Send one authenticated `GET /api/` to the configured Home Assistant instance with a five-second timeout and redirects disabled. Report the HTTP status or connection error, not the URL or token. A connection refusal means the endpoint was not reachable; it does not test the token or the artwork proxy. If the shell hides secrets, check the authorized credential source without printing values before reporting a credential as absent.
+1. Send one authenticated `GET /api/` to the configured Home Assistant instance with a five-second timeout and redirects disabled. Report the HTTP status or connection error, not the URL or token. A connection refusal means the endpoint was not reachable; it does not test the token or the artwork proxy.
 2. Confirm that the integration is loaded. In one authorized Home Assistant context, use artwork URLs issued by the integration for approved test items on a live Emby server. For example, send 50 requests with up to 10 in flight at once through the Home Assistant artwork proxy, not directly to Emby. Use a client that sends every request rather than serving it from its own cache. Include distinct items and variants as well as repeated requests. Use cold and warm proxy-cache runs where you can establish those states safely. Report unverified cache state as unknown.
 3. The proxy uses a fixed, non-configurable 10-second timeout (`IMAGE_FETCH_TIMEOUT`) for each upstream Emby artwork fetch. For an image identified as larger than 2 MiB, the initial fetch can be followed by a separate streaming fetch, each with its own timeout. A timeout during the initial fetch returns HTTP 504; a timeout while reading the streamed body can truncate a response that already started with HTTP 200.
 4. For each run, record the total requests, concurrency, counts of distinct items and variants, variants tested (such as image type and size), and initial proxy cache state. Measure client-side end-to-end time separately, from request start through the last byte. A complete, successful response can take more than 10 seconds; the upstream timeout is not a client-side deadline. Record each HTTP status (if received), whether the image body was complete, and the elapsed time or time to failure. Report counts by outcome, including HTTP 504, incomplete HTTP 200 responses and client timeouts, and the maximum and p95 elapsed times for completed responses. If you use an end-to-end latency target, state and justify it separately.
