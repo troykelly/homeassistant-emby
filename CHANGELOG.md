@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.19]
+
+### Supported versions
+- Home Assistant Core 2025.11.3 is the declared minimum; it was tested on earlier main, not on the v0.9.19 release candidate.
+- Home Assistant Core 2026.2.3 is the pinned test version; no test result on the v0.9.19 release candidate is recorded here.
+- Emby Server 4.9.1.90 is the documented minimum; it was not tested for this release.
+- Emby Server 4.10.2.0 was tested with read-only API fixtures (#524) and a sanitized paused-session WebSocket replay (#493). No live playback or control acceptance matrix passed (#362).
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Issue #362 remains open: current Home Assistant stable compatibility and authorized live Emby playback/control acceptance are not established.
+- Artwork timeout and cross-profile isolation remain unverified (#494). The documented isolation model does not enforce Emby profile access.
+- A blank artwork preview remains unreproduced (#509); the troubleshooting guide now specifies evidence to collect.
+- On Home Assistant versions before 2026.8, a client reported by two Emby servers appears as one shared device linked to the server set up last (#352).
+
+### Documentation and tests
+- Documented evidence collection for blank or incomplete now-playing artwork and clarified the artwork timeout and profile-isolation limits (#549, #550, #551).
+- Refreshed the stable playback matrix evidence and explicitly retained its blocked live criteria (#552, #362).
+
+The included changes since v0.9.18 are documentation and release-review evidence only. No live playback, control, current-Core or profile-isolation acceptance is claimed. The release workflow packages only the integration directory; its ZIP contains the integration and versioned manifest, not these repository notes or docs.
+
 ## [0.9.18]
 
 ### Supported versions
