@@ -116,7 +116,7 @@ class TestIssue493CapturedPausedSessions:
     async def test_captured_pause_frame_keeps_then_idle_snapshot_removes_bookkeeping(
         self, coord: EmbyDataUpdateCoordinator
     ) -> None:
-        """A real paused wire frame must retain one record until playback ends."""
+        """An authentic paused-frame shape retains one record until playback ends."""
         fixture_path = Path(__file__).parent / "fixtures/issue_493_sessions_paused_frame.json"
         envelope = json.loads(fixture_path.read_text(encoding="utf-8"))
         assert isinstance(envelope, dict)
@@ -128,11 +128,46 @@ class TestIssue493CapturedPausedSessions:
         assert isinstance(frame, dict)
         assert frame["PlayState"]["IsPaused"] is True
 
+        # Seed a record below the captured frame's synthetic position so this
+        # checks the paused guard rather than a no-op/equal-position update.
+        device_id = frame["DeviceId"]
+        user_id = frame["UserId"]
+        play_session_id = "synthetic-play-493"
+        coord._track_playback_progress(
+            {
+                "UserId": user_id,
+                "PlaySessionId": play_session_id,
+                "DeviceId": device_id,
+                "ItemId": frame["NowPlayingItem"]["Id"],
+                "PositionTicks": 0,
+                "PlayState": {"PositionTicks": 0, "IsPaused": False},
+            }
+        )
+        before_watch_time = coord.daily_watch_time
+
         coord._handle_websocket_message(envelope["MessageType"], sessions)
 
-        assert len(coord._playback_sessions) == 1
-        assert len(coord._device_index) == 1
-        assert coord.daily_watch_time == 0
+        expected_key = f"{user_id}:{play_session_id}"
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
+        assert (
+            coord._playback_sessions[expected_key]["position_ticks"]
+            == frame["PlayState"]["PositionTicks"]
+        )
+        assert coord.daily_watch_time == before_watch_time
+
+        coord._handle_websocket_message(envelope["MessageType"], sessions)
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
+        assert coord.daily_watch_time == before_watch_time
+
+        from custom_components.embymedia.coordinator import DEFAULT_STALE_SESSION_MAX_AGE
+
+        coord._monotonic.now += 2 * DEFAULT_STALE_SESSION_MAX_AGE
+        coord._process_sessions_data(sessions)
+        coord._cleanup_stale_sessions()
+        assert list(coord._playback_sessions) == [expected_key]
+        assert coord._device_index == {device_id: {expected_key}}
 
         idle_frame = dict(frame)
         idle_frame.pop("NowPlayingItem")
