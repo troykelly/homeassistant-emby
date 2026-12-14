@@ -237,6 +237,31 @@ This guide helps you resolve common issues with the Emby Media integration.
    - Set to 5 seconds for more frequent updates
    - Note: increases server load
 
+### Now-Playing Artwork Is Blank or Incomplete
+
+Capture the request from the affected Home Assistant page. An Emby web
+interface screenshot or a successful `/Sessions` response does not show what
+happened to that image request.
+
+1. Enable [debug logging](#getting-debug-logs) for Emby Media.
+2. Open the browser's developer tools on the affected Home Assistant page.
+3. In **Network**, turn on **Preserve log** and reproduce the blank preview.
+   Look for a request to `/api/media_player_proxy/` or `/api/embymedia/image/`.
+   Record which route the browser used, or note that no matching request appeared.
+4. Record the request time with its time zone, the HTTP status (or browser error),
+   and the response `Content-Type` if present. For a non-image response, include
+   a short, redacted error message or note that the body was empty. A `200`
+   response alone does not establish that the browser received a complete image.
+5. Include the integration, Home Assistant, and Emby Server versions. Include
+   any Home Assistant log lines for that request time, such as
+   `Error retrieving proxied image` or `custom_components.embymedia.image_proxy`
+   messages. Note if neither appears.
+
+Share only the relative path shape and query parameter names. Remove private
+hosts, entity and item identifiers, query values, cookies, and credentials
+(including `token`, `authSig`, and API keys) from all excerpts. Do not post
+full request URLs, raw HAR files, or image bodies.
+
 ---
 
 ## WebSocket Issues
