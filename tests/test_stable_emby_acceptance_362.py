@@ -25,6 +25,7 @@ from __future__ import annotations
 import importlib.util
 import inspect
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -296,3 +297,89 @@ def test_sanitizer_rejects_unknown_fixture_in_matrix() -> None:
     sanitizer.FIXTURE_FILES["system_info"] = "sessions.json"
     with pytest.raises(ValueError, match="fixture"):
         sanitizer.acceptance_matrix({kind: _fixture(kind) for kind in KINDS})
+
+
+# ---------------------------------------------------------------------------
+# Oracle provenance: what each acceptance value is checked against
+# ---------------------------------------------------------------------------
+#
+# The sanitizer derives every expectation from the committed captures, so a
+# replay row can only prove that the integration accepts the captured shape:
+# it cannot, by itself, prove the captured values are correct. Only one
+# expectation has an independent oracle in scope - Emby 4.10.2.0 is a publicly
+# released stable version, so the server version reported by the capture is
+# checked against that documented release. Every other value (user names and
+# ids, library counts, ticks) comes from the capture itself and has no
+# independent source in this repository; an oracle for them would need an
+# owner-approved reference capture or Emby REST API documentation for those
+# fields. Until one exists, those legs are recorded on issue #362 as open
+# acceptance evidence rather than claimed as independently verified.
+
+DOCUMENTED_ORACLE = "documented-release"
+DERIVED_ORACLE = "fixture-derived"
+# Emby stable releases are four-part, e.g. 4.10.2.0.
+RELEASED_VERSION = re.compile(r"^\d+\.\d+\.\d+\.\d+$")
+
+# (matrix row id, expectation key) -> provenance. Any new acceptance value must
+# be added here, declaring where its expected value comes from.
+ORACLE_SOURCES: dict[tuple[str, str], str] = {
+    ("system_info", "server_version"): DOCUMENTED_ORACLE,
+    ("system_info", "server_name"): DERIVED_ORACLE,
+    ("system_info", "server_id"): DERIVED_ORACLE,
+    ("system_info", "operating_system"): DERIVED_ORACLE,
+    ("system_info", "pending_restart"): DERIVED_ORACLE,
+    ("system_info", "update_available"): DERIVED_ORACLE,
+    ("users", "user_count"): DERIVED_ORACLE,
+    ("users", "user_ids"): DERIVED_ORACLE,
+    ("users", "user_names"): DERIVED_ORACLE,
+    ("users", "server_ids"): DERIVED_ORACLE,
+    ("user_views", "view_count"): DERIVED_ORACLE,
+    ("user_views", "view_ids"): DERIVED_ORACLE,
+    ("user_views", "view_names"): DERIVED_ORACLE,
+    ("user_views", "collection_types"): DERIVED_ORACLE,
+    ("items", "item_count"): DERIVED_ORACLE,
+    ("items", "item_ids"): DERIVED_ORACLE,
+    ("items", "item_names"): DERIVED_ORACLE,
+    ("items", "item_types"): DERIVED_ORACLE,
+    ("items", "media_types"): DERIVED_ORACLE,
+    ("items", "runtime_ticks"): DERIVED_ORACLE,
+    ("items", "playback_position_ticks"): DERIVED_ORACLE,
+    ("items", "play_counts"): DERIVED_ORACLE,
+}
+
+
+def _expectation_keys() -> set[tuple[str, str]]:
+    keys: set[tuple[str, str]] = set()
+    for row in _matrix():
+        kind = str(row["id"])
+        expectations = cast(dict[str, object], row["expectations"])
+        keys.update((kind, key) for key in expectations)
+    return keys
+
+
+def test_every_expectation_declares_its_oracle_source() -> None:
+    """A new acceptance value may not silently claim an oracle it does not have."""
+    undeclared = _expectation_keys() - set(ORACLE_SOURCES)
+    assert not undeclared, (
+        f"acceptance expectations without a declared oracle source: "
+        f"{sorted(undeclared)}; record each as a documented release value or as "
+        "fixture-derived"
+    )
+
+
+def test_only_the_released_version_claims_an_independent_oracle() -> None:
+    documented = {key for key, source in ORACLE_SOURCES.items() if source == DOCUMENTED_ORACLE}
+    assert documented == {("system_info", "server_version")}, (
+        "only the released Emby server version is independently documented; no "
+        "other expectation may claim an independent oracle"
+    )
+
+
+def test_documented_oracle_is_a_released_version_pattern() -> None:
+    assert RELEASED_VERSION.match(SOURCE_VERSION), SOURCE_VERSION
+
+
+def test_documented_oracle_matches_the_capture() -> None:
+    """The documented release is the oracle for the capture's server version."""
+    expectations = cast(dict[str, object], _row("system_info")["expectations"])
+    assert expectations["server_version"] == SOURCE_VERSION

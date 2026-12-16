@@ -9,6 +9,8 @@ and assert that:
   declares as its floor in ``hacs.json``;
 - every lane runs the same full test gate as the pinned lane, against the
   Home Assistant test plugin version pinned for that lane;
+- every lane's extra requirement specifiers reach pip as separate, quote-free
+  arguments, so the lane installs the versions it declares;
 - the workflow records why a current-stable Core lane is not a passing gate yet
   (the test plugin pins an older SQLAlchemy than current Core requires), so the
   tracked blocker stays visible next to the lanes that do run.
@@ -16,11 +18,18 @@ and assert that:
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import stat
+import subprocess
+import tempfile
 from pathlib import Path
 from typing import cast
 
+import pytest
 import yaml
+from packaging.requirements import InvalidRequirement, Requirement
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "test.yml"
@@ -32,6 +41,78 @@ PYTEST_GATE = (
     "pytest tests/ --cov=custom_components.embymedia --cov-report=xml --cov-fail-under=100"
 )
 HA_VERSION = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
+# The lane environment the test install-script run provides, mirroring the
+# `env:` block of the core-lanes job.
+LANE_ENV = {"HA_VERSION": "2025.11.3", "PLUGIN_VERSION": "0.13.297"}
+
+
+def _extra_deps(lane: dict[str, object]) -> str:
+    """The lane's extra pip specifiers, exactly as the workflow stores them."""
+    extra = lane.get("extra-deps", "")
+    assert isinstance(extra, str), f"lane {lane.get('name')!r} must declare extra-deps as a string"
+    return extra
+
+
+def _install_scripts() -> list[str]:
+    """Every ``run`` script of the core-lanes job that installs packages."""
+    outs: list[str] = []
+    for step in _steps(_job(LANE_JOB)):
+        run = step.get("run")
+        if isinstance(run, str) and "pip install" in run:
+            outs.append(run)
+    return outs
+
+
+def _shim(directory: Path, name: str, log: Path) -> Path:
+    """A ``python``/``pip`` stand-in that records its arguments and succeeds."""
+    path = directory / name
+    path.write_text(
+        '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>' + f' "{log}"' + "\nexit 0\n",
+        encoding="utf-8",
+    )
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+def _run_install_script(script: str, extra_deps: str) -> list[list[str]]:
+    """Run one lane install script against pip/python shims.
+
+    Returns the argument lists of every ``pip install`` invocation the script
+    made, so tests can assert exactly what pip would have been asked to
+    install.
+    """
+    bash = shutil.which("bash")
+    if bash is None:  # pragma: no cover - bash exists on every CI runner
+        pytest.skip("bash is required to run the workflow install script")
+
+    with tempfile.TemporaryDirectory(prefix="embymedia-lane-") as tmp:
+        root = Path(tmp)
+        log = root / "pip-args.log"
+        _shim(root, "python", log)
+        _shim(root, "pip", log)
+
+        env = dict(os.environ)
+        env["PATH"] = f"{root}{os.pathsep}{env['PATH']}"
+        env.update(LANE_ENV)
+        env["EXTRA_DEPS"] = extra_deps
+
+        completed = subprocess.run(
+            [bash, "-e", "-c", script],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert completed.returncode == 0, (
+            f"lane install script failed:\n{completed.stdout}\n{completed.stderr}"
+        )
+
+        invocations = [
+            line.split() for line in log.read_text(encoding="utf-8").splitlines() if line.strip()
+        ]
+        # The shims record "$*": the arguments only, without the program name.
+        return [args for args in invocations if args and args[0] == "install"]
 
 
 def _load() -> dict[str, object]:
@@ -214,3 +295,152 @@ def test_workflow_records_the_current_stable_core_blocker() -> None:
     text = " ".join(comments).lower()
     for needle in ("current", "sqlalchemy", "pytest-homeassistant-custom-component"):
         assert needle in text, f"workflow comments must record the blocker ({needle!r})"
+
+
+# ---------------------------------------------------------------------------
+# The lane install and version-print steps really run, and are not suppressed
+# ---------------------------------------------------------------------------
+
+VERSION_TOOLS = ("python", "homeassistant", "pytest-homeassistant-custom-component")
+SUPPRESSION_MARKERS = ("|| true", "|| :", "|| exit 0", "||exit 0")
+
+
+def _version_print_steps() -> list[dict[str, object]]:
+    """Lane steps that print the resolved Python, HA and plugin versions."""
+    return [
+        step
+        for step in _steps(_job(LANE_JOB))
+        if all(tool in str(step.get("run", "")).lower() for tool in VERSION_TOOLS)
+    ]
+
+
+def _unsuppressible_steps() -> list[dict[str, object]]:
+    """The lane's install and version-print steps: they must always run."""
+    installs = [
+        step for step in _steps(_job(LANE_JOB)) if "pip install" in str(step.get("run", ""))
+    ]
+    return installs + _version_print_steps()
+
+
+def test_lane_job_prints_resolved_versions() -> None:
+    """The lane evidence must show which versions were actually installed."""
+    version_steps = _version_print_steps()
+    assert version_steps, (
+        "no core-lanes step prints Python, Home Assistant and "
+        "pytest-homeassistant-custom-component versions"
+    )
+
+
+def test_lane_install_and_version_steps_are_not_suppressed() -> None:
+    """A lane install or version-print step may not swallow its own failure.
+
+    The lane pins are release-acceptance evidence: if the pinned versions are
+    not installed, or the installed versions are not printed, the lane went red
+    for nothing and the evidence is empty.
+    """
+    steps = _unsuppressible_steps()
+    assert steps, "the lane must install its dependencies and print their versions"
+    for step in steps:
+        name = str(step.get("name", "<unnamed>"))
+        assert not step.get("continue-on-error"), f"{name} is continue-on-error"
+        script = str(step.get("run", ""))
+        for marker in SUPPRESSION_MARKERS:
+            assert marker not in script, f"{name} suppresses failures with {marker!r}"
+        condition = str(step.get("if", ""))
+        assert condition in ("", "always()"), (
+            f"{name} must run unconditionally (if: always() at most), got if={condition!r}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Lane extra-deps reach pip as usable specifiers
+# ---------------------------------------------------------------------------
+
+
+def test_lane_extra_deps_are_pip_parseable_specifiers() -> None:
+    """Regression: ``extra-deps: '"pycares<5"'`` made the literal quotes part of
+    the environment value, so ``pip install ... ${EXTRA_DEPS}`` failed with
+    ``ERROR: Invalid requirement: '"pycares<5"'`` and the minimum lane install
+    step (and so the whole minimum lane) went red, although its tests passed."""
+    lanes = _lanes()
+    assert len(lanes) >= 2, "both declared lanes must be exercised"
+    for lane in lanes:
+        extra = _extra_deps(lane)
+        for specifier in extra.split():
+            assert '"' not in specifier and "'" not in specifier, (
+                f"lane {lane.get('name')!r} extra-deps {specifier!r} embeds quote "
+                "characters; the workflow must store the bare specifier"
+            )
+            try:
+                Requirement(specifier)
+            except InvalidRequirement as err:  # pragma: no cover - message only
+                raise AssertionError(
+                    f"lane {lane.get('name')!r} extra-deps {specifier!r} is not a "
+                    f"valid pip requirement: {err}"
+                ) from err
+
+
+def test_lane_extra_deps_cover_the_minimum_lane() -> None:
+    """The minimum lane must still declare the pycares constraint it was added for."""
+    assert _extra_deps(_lane(MINIMUM_LANE)) == "pycares<5", (
+        "the minimum lane must keep its pycares<5 constraint as a bare specifier"
+    )
+
+
+def test_install_script_passes_every_declared_specifier_to_pip() -> None:
+    """Each declared extra specifier must reach pip as its own, valid argument.
+
+    Regression evidence: with ``extra-deps: '"pycares<5"'`` the install step
+    handed pip the single argument ``"pycares<5"`` (quote characters included),
+    which pip rejects with ``Invalid requirement``.
+    """
+    scripts = _install_scripts()
+    assert scripts, "the core-lanes job must install its lane dependencies"
+
+    pins = [
+        f"homeassistant=={LANE_ENV['HA_VERSION']}",
+        f"pytest-homeassistant-custom-component=={LANE_ENV['PLUGIN_VERSION']}",
+    ]
+    for lane in _lanes():
+        declared = _extra_deps(lane).split()
+        for script in scripts:
+            invocations = _run_install_script(script, _extra_deps(lane))
+            lane_installs = [args for args in invocations if pins[0] in args]
+            assert lane_installs, (
+                f"lane {lane.get('name')!r} install script never installed its "
+                f"pinned Core and plugin; pip was called with {invocations!r}"
+            )
+            for args in lane_installs:
+                for pin in pins:
+                    assert pin in args, f"pip was called without {pin!r}: {args!r}"
+                extra_args = args[args.index(pins[1]) + 1 :]
+                assert len(extra_args) == len(declared), (
+                    f"lane {lane.get('name')!r} declared {declared!r} but pip "
+                    f"received {extra_args!r} as extra arguments"
+                )
+                for specifier in extra_args:
+                    try:
+                        Requirement(specifier)
+                    except InvalidRequirement as err:
+                        raise AssertionError(
+                            f"lane {lane.get('name')!r} passed {specifier!r} to pip, "
+                            f"which is not a valid requirement: {err}"
+                        ) from err
+
+
+def test_install_script_does_not_quote_extra_deps_into_one_argument() -> None:
+    """``"${EXTRA_DEPS}"`` would hand pip a single (possibly empty) argument."""
+    for script in _install_scripts():
+        assert '"${EXTRA_DEPS}"' not in script and "'${EXTRA_DEPS}'" not in script, (
+            "the lane extra specifiers must be expanded as separate words, not as "
+            "one quoted argument"
+        )
+
+
+def test_install_script_leaves_lane_pins_readable() -> None:
+    """The lane pins stay matrix-driven even when the script uses continuations."""
+    for script in _install_scripts():
+        joined = "".join(script.splitlines())
+        assert "${HA_VERSION}" in joined and "${PLUGIN_VERSION}" in joined, (
+            "lane pins must come from the matrix values"
+        )
