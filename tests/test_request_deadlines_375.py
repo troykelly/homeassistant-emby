@@ -384,7 +384,7 @@ class TestStreamingAndArtworkKeepOwnDeadline:
         # Its own documented artwork limit; the value is pinned separately so a
         # change to DEFAULT_TIMEOUT cannot silently alter artwork behaviour.
         assert IMAGE_FETCH_TIMEOUT == 10
-        assert DEFAULT_TIMEOUT == 10  # coincidental equality documented, not coupled
+        assert DEFAULT_TIMEOUT == 30  # independent of the artwork timeout
 
     @pytest.mark.asyncio
     async def test_image_discovery_fetch_passes_explicit_artwork_deadline(self) -> None:

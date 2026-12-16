@@ -13,7 +13,7 @@ from custom_components.embymedia.api import (
     seconds_to_ticks,
     ticks_to_seconds,
 )
-from custom_components.embymedia.const import EMBY_TICKS_PER_SECOND
+from custom_components.embymedia.const import DEFAULT_TIMEOUT, EMBY_TICKS_PER_SECOND
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
@@ -52,6 +52,8 @@ class TestEmbyClientInitialization:
         )
         assert client._ssl is False
         assert client._verify_ssl is True
+        assert client._timeout.total == 30
+        assert DEFAULT_TIMEOUT == 30
 
     def test_client_properties(self) -> None:
         """Test client exposes properties correctly."""
