@@ -109,12 +109,15 @@ jobs:
               );
 
               if (bad.length > 0) {
-                // A leg failed, was skipped, or is ambiguous: fail now.
+                // A leg failed, was skipped, or is ambiguous: fail now, and
+                // fail this job too - a decision alone leaves the check run
+                // green, which is how a red lane once passed the merge gate.
                 console.log('Some CI checks failed:');
                 for (const problem of bad) {
                   console.log(`  ✗ ${problem}`);
                 }
                 core.setOutput('passed', 'false');
+                core.setFailed(`CI gate failed: ${bad.join('; ')}`);
                 return;
               }
 
@@ -140,6 +143,7 @@ jobs:
 
             console.log('Timeout waiting for CI checks');
             core.setOutput('passed', 'false');
+            core.setFailed('Timeout waiting for CI checks: a required leg never reported or finished');
 
   review:
     name: AI Code Review

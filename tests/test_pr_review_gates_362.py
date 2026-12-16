@@ -21,7 +21,11 @@ These tests therefore parse the wait-for-ci script and assert that:
 - the *executed* script decides every scenario that way - the behavioural tests
   run the real check-run wait logic against simulated GitHub check runs
   (both lanes green, absent minimum, skipped minimum, red minimum, missing test
-  check, duplicate test check, and a lane still running past the deadline).
+  check, duplicate test check, and a lane still running past the deadline);
+- a rejected head fails the job itself (``core.setFailed``), so the check run is
+  red exactly when the gate rejected the head - a decision that only sets the
+  output leaves the check run green on a red head, which is how a failed lane
+  once passed the merge gate.
 """
 
 from __future__ import annotations
@@ -71,7 +75,10 @@ const fs = require('fs');
 const runs = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const outputs = {};
 global.github = { rest: { checks: { listForRef: async () => ({ data: { check_runs: runs } }) } } };
-global.core = { setOutput: (k, v) => { outputs[k] = v; } };
+global.core = {
+  setOutput: (k, v) => { outputs[k] = v; },
+  setFailed: (message) => { outputs.failed = message; process.exitCode = 1; },
+};
 global.context = { payload: { pull_request: { number: 559, head: { sha: 'test' } } }, repo: { owner: 'troykelly', repo: 'homeassistant-emby' } };
 (async () => {
 __SCRIPT__
@@ -123,7 +130,12 @@ def _declared_lanes() -> list[str]:
 
 
 def _run_gate(runs: list[dict[str, object]]) -> dict[str, str]:
-    """Execute the real wait-for-ci script against simulated check runs."""
+    """Execute the real wait-for-ci script against simulated check runs.
+
+    Returns the outputs the script set. ``core.setFailed`` records the failure
+    message and exits the process with code 1, so the return code is the job
+    outcome: the check run is red only when the gate itself rejected the head.
+    """
     node = shutil.which("node")
     if node is None:  # pragma: no cover - node exists on every CI runner
         pytest.skip("node is required to execute the wait-for-ci script")
@@ -148,10 +160,14 @@ def _run_gate(runs: list[dict[str, object]]) -> dict[str, str]:
             timeout=120,
             check=False,
         )
-    assert completed.returncode == 0, f"gate script failed:\n{completed.stderr}"
+    assert completed.returncode in (0, 1), f"gate script crashed:\n{completed.stderr}"
     line = [ln for ln in completed.stdout.splitlines() if ln.startswith("gate-output=")]
     assert line, f"the gate printed no decision:\n{completed.stdout}"
-    return cast(dict[str, str], json.loads(line[-1].split("=", 1)[1]))
+    outputs = cast(dict[str, str], json.loads(line[-1].split("=", 1)[1]))
+    assert (completed.returncode == 1) == ("failed" in outputs), (
+        f"exit code {completed.returncode} disagrees with setFailed: {outputs}"
+    )
+    return outputs
 
 
 def _green(mutate: object = None) -> list[dict[str, object]]:
@@ -237,42 +253,55 @@ def test_gate_keeps_polling_for_a_missing_leg() -> None:
     assert "setOutput('passed', 'false')" in script, "the gate must be able to fail"
 
 
+def test_gate_fails_its_own_job_when_it_rejects_the_head() -> None:
+    """Regression: a decision alone left the check run green on a red head."""
+    script = _wait_script()
+    assert script.count("core.setFailed(") >= 2, (
+        "both rejection paths - a bad leg and the 10-minute deadline - must "
+        "fail the Wait for CI job itself, not only set the output"
+    )
+
+
 # ---------------------------------------------------------------------------
 # Behavioural: the executed gate decides every scenario
 # ---------------------------------------------------------------------------
 
 
+def _assert_rejected(runs: list[dict[str, object]]) -> None:
+    """The gate must reject the head AND fail its own job: a green check run on
+    a rejected head is what let a red lane through in the first place."""
+    outputs = _run_gate(runs)
+    assert outputs["passed"] == "false", outputs
+    assert outputs.get("failed"), f"the Wait for CI job must fail itself: {outputs}"
+
+
 def test_gate_passes_when_both_lanes_are_green() -> None:
-    assert _run_gate(_green())["passed"] == "true"
+    outputs = _run_gate(_green())
+    assert outputs["passed"] == "true"
+    assert "failed" not in outputs, "a green head must not fail the job"
 
 
 def test_gate_fails_when_the_minimum_lane_is_absent() -> None:
     """Reviewer regression: one reported core-lanes leg (the green latest one)
     used to pass the gate while the minimum lane never ran."""
-    runs = _green(lambda r: r.pop(1))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r.pop(1)))
 
 
 def test_gate_fails_when_the_minimum_lane_is_skipped() -> None:
-    runs = _green(lambda r: r[1].update({"conclusion": "skipped"}))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r[1].update({"conclusion": "skipped"})))
 
 
 def test_gate_fails_when_the_minimum_lane_is_red() -> None:
-    runs = _green(lambda r: r[1].update({"conclusion": "failure"}))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r[1].update({"conclusion": "failure"})))
 
 
 def test_gate_fails_when_the_test_check_is_missing() -> None:
-    runs = _green(lambda r: r.pop(0))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r.pop(0)))
 
 
 def test_gate_fails_when_a_check_is_duplicated() -> None:
-    runs = _green(lambda r: r.append(dict(r[0])))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r.append(dict(r[0]))))
 
 
 def test_gate_fails_when_a_lane_has_not_finished_by_the_deadline() -> None:
-    runs = _green(lambda r: r[1].update({"status": "in_progress", "conclusion": None}))
-    assert _run_gate(runs)["passed"] == "false"
+    _assert_rejected(_green(lambda r: r[1].update({"status": "in_progress", "conclusion": None})))
