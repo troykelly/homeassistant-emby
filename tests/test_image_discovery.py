@@ -21,6 +21,8 @@ from custom_components.embymedia.image_discovery import (
     EmbySuggestionsImage,
 )
 
+from .conftest import device_info_fields
+
 if TYPE_CHECKING:
     pass
 
@@ -64,9 +66,11 @@ def mock_coordinator_with_data() -> MagicMock:
     coordinator.last_update_success = True
     coordinator.client = MagicMock()
     coordinator.client.get_image_url = MagicMock(
-        side_effect=lambda item_id, image_type="Primary", max_width=None, max_height=None, tag=None: (
-            f"https://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
-        )
+        side_effect=lambda item_id,
+        image_type="Primary",
+        max_width=None,
+        max_height=None,
+        tag=None: (f"https://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}")
     )
     coordinator.data = EmbyDiscoveryData(
         next_up=[
@@ -176,8 +180,7 @@ class TestEmbyNextUpImage:
     ) -> None:
         """Test device_info links to server."""
         image = EmbyNextUpImage(mock_hass, mock_coordinator, "Emby Server")
-        device_info = image.device_info
-        assert device_info is not None
+        device_info = device_info_fields(image.device_info)
         assert device_info["identifiers"] == {(DOMAIN, "server123")}
         assert device_info["name"] == "Emby Server"
 
