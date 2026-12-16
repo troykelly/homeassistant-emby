@@ -351,7 +351,7 @@ class TestOutageFlagClearedOnAnyContact:
 class TestStreamingAndArtworkKeepOwnDeadline:
     """Streaming and artwork keep their own limits, never the 10 s integration total (#375).
 
-    The integration's ordinary request deadline (DEFAULT_TIMEOUT, 10 s) must not
+    The integration's ordinary request deadline (DEFAULT_TIMEOUT, 30 s) must not
     cap a long stream or be inherited by artwork fetches.
     """
 
