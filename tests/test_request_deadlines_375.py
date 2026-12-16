@@ -351,22 +351,21 @@ class TestOutageFlagClearedOnAnyContact:
 class TestStreamingAndArtworkKeepOwnDeadline:
     """Streaming and artwork keep their own limits, never the 10 s integration total (#375).
 
-    The integration's ordinary request deadline (DEFAULT_TIMEOUT, 10 s) must not
+    The integration's ordinary request deadline (DEFAULT_TIMEOUT, 30 s) must not
     cap a long stream or be inherited by artwork fetches.
     """
 
     def test_stream_limits_are_idle_based_not_integration_total(self) -> None:
         """Streams use an idle read limit and no total cap, so long streams survive."""
-        from custom_components.embymedia.const import DEFAULT_TIMEOUT
         from custom_components.embymedia.stream_proxy import (
             STREAM_CONNECT_TIMEOUT,
             STREAM_READ_IDLE_TIMEOUT,
         )
 
-        # The idle read limit must exceed the integration total so an open stream
-        # is never cut at 10 s; the connect limit is its own constant.
-        assert STREAM_READ_IDLE_TIMEOUT > DEFAULT_TIMEOUT
-        assert STREAM_CONNECT_TIMEOUT == DEFAULT_TIMEOUT  # same value, independent constant
+        # Pin stream-specific semantics independently: changing the integration
+        # request deadline must not silently change stream connect/read limits.
+        assert STREAM_READ_IDLE_TIMEOUT == 30
+        assert STREAM_CONNECT_TIMEOUT == 10
         # The stream timeout built in the proxy sets total=None (no total cap).
         stream_timeout = aiohttp.ClientTimeout(
             total=None,
@@ -384,7 +383,7 @@ class TestStreamingAndArtworkKeepOwnDeadline:
         # Its own documented artwork limit; the value is pinned separately so a
         # change to DEFAULT_TIMEOUT cannot silently alter artwork behaviour.
         assert IMAGE_FETCH_TIMEOUT == 10
-        assert DEFAULT_TIMEOUT == 10  # coincidental equality documented, not coupled
+        assert DEFAULT_TIMEOUT == 30  # independent of the artwork timeout
 
     @pytest.mark.asyncio
     async def test_image_discovery_fetch_passes_explicit_artwork_deadline(self) -> None:
