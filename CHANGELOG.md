@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.20]
+
+### Supported versions
+- Home Assistant Core 2025.11.3 is the declared minimum; it was tested on earlier main, not on the v0.9.20 release candidate.
+- Home Assistant Core 2026.2.3 is the pinned test version; no test result on the v0.9.20 release candidate is recorded here.
+- Emby Server 4.9.1.90 is the documented minimum; it was not tested for this release.
+- Emby Server 4.10.2.0 was tested with read-only API fixtures (#524) and a sanitized paused-session WebSocket replay (#493). No live playback or control acceptance matrix passed (#362).
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Issue #554 is partially addressed by PR #555: the global default timeout is now 30 seconds (up from 10 seconds), giving slow library and discovery requests more time. This changes the default for ordinary API requests broadly, not only discovery endpoints; it does not add per-endpoint/configurable timeouts or decouple discovery failures from setup, and is not evidence that the issue is fully resolved.
+- Issue #362 remains open: current Home Assistant stable compatibility and authorized live Emby playback/control acceptance are not established.
+- Artwork timeout and cross-profile isolation remain unverified (#494). The documented isolation model does not enforce Emby profile access.
+- A blank artwork preview remains unreproduced (#509); the troubleshooting guide now specifies evidence to collect.
+- On Home Assistant versions before 2026.8, a client reported by two Emby servers appears as one shared device linked to the server set up last (#352).
+
+### Changed
+- Raise the default timeout for ordinary Emby API requests from 10 to 30 seconds, addressing the longer library/discovery request duration reported in #554 (PR #555). The increase applies broadly to requests using the global default; stream and artwork timeouts remain independently defined. This is a partial mitigation, not a claim that all of #554 is resolved.
+
+This release contains the timeout change above. No live playback, control, current-Core or profile-isolation acceptance is claimed. The release workflow packages only the integration directory; its ZIP contains the integration and versioned manifest, not these repository notes or docs.
+
 ## [0.9.19]
 
 ### Supported versions
