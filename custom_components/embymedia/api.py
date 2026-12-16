@@ -129,7 +129,7 @@ class EmbyClient:
             api_key: API key for authentication.
             ssl: Whether to use HTTPS. Defaults to False.
             verify_ssl: Whether to verify SSL certificates. Defaults to True.
-            timeout: Request timeout in seconds. Defaults to 10.
+            timeout: Request timeout in seconds. Defaults to DEFAULT_TIMEOUT.
             session: Optional aiohttp session to reuse. If not provided,
                      a new session will be created.
         """

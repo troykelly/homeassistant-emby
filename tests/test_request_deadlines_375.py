@@ -357,16 +357,15 @@ class TestStreamingAndArtworkKeepOwnDeadline:
 
     def test_stream_limits_are_idle_based_not_integration_total(self) -> None:
         """Streams use an idle read limit and no total cap, so long streams survive."""
-        from custom_components.embymedia.const import DEFAULT_TIMEOUT
         from custom_components.embymedia.stream_proxy import (
             STREAM_CONNECT_TIMEOUT,
             STREAM_READ_IDLE_TIMEOUT,
         )
 
-        # The idle read limit must exceed the integration total so an open stream
-        # is never cut at 10 s; the connect limit is its own constant.
-        assert STREAM_READ_IDLE_TIMEOUT > DEFAULT_TIMEOUT
-        assert STREAM_CONNECT_TIMEOUT == DEFAULT_TIMEOUT  # same value, independent constant
+        # Pin stream-specific semantics independently: changing the integration
+        # request deadline must not silently change stream connect/read limits.
+        assert STREAM_READ_IDLE_TIMEOUT == 30
+        assert STREAM_CONNECT_TIMEOUT == 10
         # The stream timeout built in the proxy sets total=None (no total cap).
         stream_timeout = aiohttp.ClientTimeout(
             total=None,
