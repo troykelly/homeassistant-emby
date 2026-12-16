@@ -12,6 +12,7 @@ import aiohttp
 from .cache import BrowseCache
 from .coalescer import RequestCoalescer
 from .const import (
+    DEFAULT_DISCOVERY_TIMEOUT,
     DEFAULT_TIMEOUT,
     DEFAULT_VERIFY_SSL,
     EMBY_TICKS_PER_SECOND,
@@ -295,6 +296,7 @@ class EmbyClient:
         method: str,
         endpoint: str,
         include_auth: bool = True,
+        timeout: int | None = None,
     ) -> dict[str, object]:
         """Make an HTTP request to the Emby API.
 
@@ -302,6 +304,7 @@ class EmbyClient:
             method: HTTP method (GET, POST, etc.).
             endpoint: API endpoint path.
             include_auth: Whether to include authentication.
+            timeout: Optional per-request timeout in seconds.
 
         Returns:
             Parsed JSON response as dictionary.
@@ -336,7 +339,9 @@ class EmbyClient:
                 url,
                 headers=headers,
                 ssl=ssl_context,
-                timeout=self._timeout,
+                timeout=(
+                    aiohttp.ClientTimeout(total=timeout) if timeout is not None else self._timeout
+                ),
             ) as response:
                 _LOGGER.debug(
                     "Emby API response: %s %s for %s %s",
@@ -2474,7 +2479,7 @@ class EmbyClient:
 
         query_string = "&".join(params)
         endpoint = f"/Shows/NextUp?{query_string}"
-        response = await self._request(HTTP_GET, endpoint)
+        response = await self._request(HTTP_GET, endpoint, timeout=DEFAULT_DISCOVERY_TIMEOUT)
         items: list[NextUpItem] = response.get("Items", [])  # type: ignore[assignment]
         return items
 
@@ -2512,7 +2517,7 @@ class EmbyClient:
 
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
-        response = await self._request(HTTP_GET, endpoint)
+        response = await self._request(HTTP_GET, endpoint, timeout=DEFAULT_DISCOVERY_TIMEOUT)
         items: list[ResumableItem] = response.get("Items", [])  # type: ignore[assignment]
         return items
 
@@ -2549,7 +2554,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items/Latest?{query_string}"
         # /Items/Latest returns array directly, not wrapped in Items property
-        response = await self._request(HTTP_GET, endpoint)
+        response = await self._request(HTTP_GET, endpoint, timeout=DEFAULT_DISCOVERY_TIMEOUT)
         return response  # type: ignore[return-value]
 
     async def async_get_suggestions(
@@ -2580,7 +2585,7 @@ class EmbyClient:
 
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Suggestions?{query_string}"
-        response = await self._request(HTTP_GET, endpoint)
+        response = await self._request(HTTP_GET, endpoint, timeout=DEFAULT_DISCOVERY_TIMEOUT)
         items: list[SuggestionItem] = response.get("Items", [])  # type: ignore[assignment]
         return items
 

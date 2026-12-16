@@ -101,6 +101,7 @@ DEFAULT_SSL: Final = False
 DEFAULT_VERIFY_SSL: Final = True
 DEFAULT_SCAN_INTERVAL: Final = 10  # seconds
 DEFAULT_TIMEOUT: Final = 30  # seconds; allow slow library/discovery queries to complete
+DEFAULT_DISCOVERY_TIMEOUT: Final = 60  # seconds; discovery scans can be expensive
 DEFAULT_DIRECT_PLAY: Final = True
 DEFAULT_VIDEO_CONTAINER: Final = "mp4"
 DEFAULT_ENABLE_WEBSOCKET: Final = True

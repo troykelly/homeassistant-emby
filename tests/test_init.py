@@ -37,6 +37,29 @@ class TestSetupEntry:
     """Test integration setup."""
 
     @pytest.mark.asyncio
+    async def test_optional_discovery_refresh_failure_does_not_abort_other_users(self) -> None:
+        """A failed user's optional discovery refresh does not stop others."""
+        from homeassistant.exceptions import ConfigEntryNotReady
+
+        from custom_components.embymedia import _async_refresh_discovery_coordinators
+
+        failed = MagicMock()
+        failed.user_id = "slow-user"
+        failed.async_config_entry_first_refresh = AsyncMock(
+            side_effect=ConfigEntryNotReady("discovery timeout")
+        )
+        recovered = MagicMock()
+        recovered.user_id = "healthy-user"
+        recovered.async_config_entry_first_refresh = AsyncMock(return_value=None)
+
+        await _async_refresh_discovery_coordinators(
+            {"slow-user": failed, "healthy-user": recovered}, "Emby"
+        )
+
+        failed.async_config_entry_first_refresh.assert_awaited_once()
+        recovered.async_config_entry_first_refresh.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_setup_entry_success(
         self,
         hass: HomeAssistant,

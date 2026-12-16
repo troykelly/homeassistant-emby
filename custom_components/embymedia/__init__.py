@@ -273,6 +273,23 @@ def _async_listen_for_consumer_disable(
     return unsubscribe
 
 
+async def _async_refresh_discovery_coordinators(
+    coordinators: dict[str, EmbyDiscoveryCoordinator], server_name: str
+) -> None:
+    """Initialize optional discovery coordinators without blocking entry setup."""
+    for coordinator in coordinators.values():
+        try:
+            await coordinator.async_config_entry_first_refresh()
+        except ConfigEntryNotReady as err:
+            _LOGGER.warning(
+                "Initial discovery refresh failed for user %s on %s; "
+                "discovery sensors will retry in the background: %s",
+                coordinator.user_id,
+                server_name,
+                err,
+            )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
     """Set up Emby from a config entry.
 
@@ -424,8 +441,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     finally:
         server_coordinator.release_server_info()
     await library_coordinator.async_config_entry_first_refresh()
-    for coordinator in discovery_coordinators.values():
-        await coordinator.async_config_entry_first_refresh()
+    await _async_refresh_discovery_coordinators(discovery_coordinators, server_name)
 
     # Register server device BEFORE forwarding to platforms: client devices
     # link to it, so it must already exist
