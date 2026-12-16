@@ -3,6 +3,10 @@
 Raw captures are intentionally kept outside the repository. This module copies
 only the response fields required by the offline API contract tests and replaces
 all identifiers and names with synthetic values before writing anything.
+
+It also records the executable stable Emby acceptance matrix required by issue
+#362: one row per sanitized capture, naming the read-only request that produced
+it, the integration surface that consumes it, and the accepted result.
 """
 
 from __future__ import annotations
@@ -10,13 +14,30 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 KINDS: Final = ("system_info", "users", "user_views", "items")
 SOURCE_VERSION: Final = "4.10.2.0"
 SYNTHETIC_ADDRESS: Final = "http://emby.invalid:8096"
 SERVER_ID: Final = "00000000000000000000000000000001"
 USER_ID: Final = "00000000000000000000000000000002"
+
+# Read-only integration surfaces the stable acceptance matrix may name.
+CLIENT_SURFACES: Final[frozenset[str]] = frozenset(
+    {
+        "async_get_server_info",
+        "async_get_users",
+        "async_get_user_views",
+        "async_get_items",
+    }
+)
+SURFACES: Final[dict[str, str]] = {
+    "system_info": "EmbyClient.async_get_server_info",
+    "users": "EmbyClient.async_get_users",
+    "user_views": "EmbyClient.async_get_user_views",
+    "items": "EmbyClient.async_get_items",
+}
+FIXTURE_FILES: Final[dict[str, str]] = {kind: f"{kind}.json" for kind in KINDS}
 
 ALLOWED_FIELDS: Final[dict[str, frozenset[str]]] = {
     "system_info": frozenset(
@@ -272,19 +293,102 @@ def sanitize_all(raw: dict[str, object]) -> dict[str, object]:
     return result
 
 
-def manifest() -> dict[str, object]:
-    """Return the stable source and read-only request record."""
+def _expectations(kind: str, payload: object) -> dict[str, object]:
+    """Return the accepted result for one sanitized capture (#362)."""
+    if kind == "system_info":
+        info = cast(dict[str, object], payload)
+        return {
+            "server_version": info["Version"],
+            "server_name": info["ServerName"],
+            "server_id": info["Id"],
+            "operating_system": info["OperatingSystem"],
+            "pending_restart": info["HasPendingRestart"],
+            "update_available": info["HasUpdateAvailable"],
+        }
+    if kind == "users":
+        users = cast(list[dict[str, object]], payload)
+        return {
+            "user_count": len(users),
+            "user_ids": [user["Id"] for user in users],
+            "user_names": [user["Name"] for user in users],
+            "server_ids": sorted({str(user["ServerId"]) for user in users}),
+        }
+    data = cast(dict[str, object], payload)
+    entries = cast(list[dict[str, object]], data["Items"])
+    row: dict[str, object] = {
+        "view_count" if kind == "user_views" else "item_count": data["TotalRecordCount"],
+        "view_ids" if kind == "user_views" else "item_ids": [entry["Id"] for entry in entries],
+        "view_names" if kind == "user_views" else "item_names": [
+            entry["Name"] for entry in entries
+        ],
+    }
+    if kind == "user_views":
+        row["collection_types"] = [entry.get("CollectionType") for entry in entries]
+    else:
+        row["item_types"] = [entry["Type"] for entry in entries]
+        row["media_types"] = [entry["MediaType"] for entry in entries]
+        row["runtime_ticks"] = [entry["RunTimeTicks"] for entry in entries]
+        row["playback_position_ticks"] = [
+            cast(dict[str, object], entry["UserData"])["PlaybackPositionTicks"] for entry in entries
+        ]
+        row["play_counts"] = [
+            cast(dict[str, object], entry["UserData"])["PlayCount"] for entry in entries
+        ]
+    return row
+
+
+READ_ONLY_REQUESTS: Final[dict[str, str]] = {
+    "system_info": "GET /System/Info",
+    "users": "GET /Users",
+    "user_views": "GET /Users/{UserId}/Views",
+    "items": (
+        "GET /Users/{UserId}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1"
+        "&StartIndex=0&ParentId={ViewId}&IncludeItemTypes=Movie&Recursive=true"
+    ),
+}
+
+
+def acceptance_matrix(sanitized: dict[str, object]) -> list[dict[str, object]]:
+    """Return the executable stable Emby acceptance matrix rows (#362).
+
+    Each row records the read-only request that produced a sanitized capture, the
+    integration surface that consumes it, the committed fixture that replays it,
+    and the result the integration must accept. The matrix is derived from the
+    sanitized fixtures, so it cannot drift from them.
+    """
+    if set(sanitized) != set(KINDS):
+        raise ValueError("acceptance matrix requires exactly the supported kinds")
+    rows: list[dict[str, object]] = []
+    for kind in KINDS:
+        method = SURFACES[kind].removeprefix("EmbyClient.")
+        if method not in CLIENT_SURFACES:
+            raise ValueError(
+                f"acceptance matrix surface for {kind} must be a supported EmbyClient "
+                f"read surface, got {SURFACES[kind]!r}"
+            )
+        if Path(FIXTURE_FILES[kind]).stem not in KINDS:
+            raise ValueError(
+                f"acceptance matrix fixture for {kind} must be a sanitized fixture, "
+                f"got {FIXTURE_FILES[kind]!r}"
+            )
+        rows.append(
+            {
+                "id": kind,
+                "surface": SURFACES[kind],
+                "request": READ_ONLY_REQUESTS[kind],
+                "fixture": kind,
+                "expectations": _expectations(kind, sanitized[kind]),
+            }
+        )
+    return rows
+
+
+def manifest(sanitized: dict[str, object]) -> dict[str, object]:
+    """Return the stable source, read-only requests and acceptance matrix."""
     return {
         "emby_server_version": SOURCE_VERSION,
-        "read_only_requests": {
-            "system_info": "GET /System/Info",
-            "users": "GET /Users",
-            "user_views": "GET /Users/{UserId}/Views",
-            "items": (
-                "GET /Users/{UserId}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1"
-                "&StartIndex=0&ParentId={ViewId}&IncludeItemTypes=Movie&Recursive=true"
-            ),
-        },
+        "read_only_requests": dict(READ_ONLY_REQUESTS),
+        "acceptance_matrix": acceptance_matrix(sanitized),
     }
 
 
@@ -307,7 +411,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(value, indent=2) + "\n", encoding="utf-8"
         )
     (output_dir / "manifest.json").write_text(
-        json.dumps(manifest(), indent=2) + "\n", encoding="utf-8"
+        json.dumps(manifest(sanitized), indent=2) + "\n", encoding="utf-8"
     )
     print(f"Sanitized Emby fixtures from {SOURCE_VERSION}")
     return 0

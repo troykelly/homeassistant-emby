@@ -5,5 +5,87 @@
     "users": "GET /Users",
     "user_views": "GET /Users/{UserId}/Views",
     "items": "GET /Users/{UserId}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1&StartIndex=0&ParentId={ViewId}&IncludeItemTypes=Movie&Recursive=true"
-  }
+  },
+  "acceptance_matrix": [
+    {
+      "id": "system_info",
+      "surface": "EmbyClient.async_get_server_info",
+      "request": "GET /System/Info",
+      "fixture": "system_info",
+      "expectations": {
+        "server_version": "4.10.2.0",
+        "server_name": "Fixture Server",
+        "server_id": "00000000000000000000000000000001",
+        "operating_system": "Linux",
+        "pending_restart": true,
+        "update_available": true
+      }
+    },
+    {
+      "id": "users",
+      "surface": "EmbyClient.async_get_users",
+      "request": "GET /Users",
+      "fixture": "users",
+      "expectations": {
+        "user_count": 1,
+        "user_ids": [
+          "00000000000000000000000000000002"
+        ],
+        "user_names": [
+          "Fixture User"
+        ],
+        "server_ids": [
+          "00000000000000000000000000000001"
+        ]
+      }
+    },
+    {
+      "id": "user_views",
+      "surface": "EmbyClient.async_get_user_views",
+      "request": "GET /Users/{UserId}/Views",
+      "fixture": "user_views",
+      "expectations": {
+        "view_count": 1,
+        "view_ids": [
+          "9001"
+        ],
+        "view_names": [
+          "Fixture Movies"
+        ],
+        "collection_types": [
+          "movies"
+        ]
+      }
+    },
+    {
+      "id": "items",
+      "surface": "EmbyClient.async_get_items",
+      "request": "GET /Users/{UserId}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1&StartIndex=0&ParentId={ViewId}&IncludeItemTypes=Movie&Recursive=true",
+      "fixture": "items",
+      "expectations": {
+        "item_count": 1,
+        "item_ids": [
+          "9002"
+        ],
+        "item_names": [
+          "Fixture Film"
+        ],
+        "item_types": [
+          "Movie"
+        ],
+        "media_types": [
+          "Video"
+        ],
+        "runtime_ticks": [
+          50000000
+        ],
+        "playback_position_ticks": [
+          0
+        ],
+        "play_counts": [
+          0
+        ]
+      }
+    }
+  ]
 }
