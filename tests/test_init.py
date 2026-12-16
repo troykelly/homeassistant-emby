@@ -890,6 +890,13 @@ class TestAdminContextDiscoverySetup:
                 "custom_components.embymedia.EmbyDiscoveryCoordinator",
             ) as mock_discovery_coordinator_class,
         ):
+            discovery = mock_discovery_coordinator_class.return_value
+            discovery.server_id = mock_server_info["Id"]
+            discovery.user_id = "user1"
+            discovery.user_name = "User One"
+            discovery.data = {}
+            discovery.async_refresh = MagicMock()
+            discovery.add_listener = MagicMock(return_value=lambda: None)
             client = mock_client_class.return_value
             client.async_validate_connection = AsyncMock(return_value=True)
             client.async_get_server_info = AsyncMock(return_value=mock_server_info)
@@ -954,6 +961,13 @@ class TestAdminContextDiscoverySetup:
                 "custom_components.embymedia.EmbyDiscoveryCoordinator",
             ) as mock_discovery_coordinator_class,
         ):
+            discovery = mock_discovery_coordinator_class.return_value
+            discovery.server_id = mock_server_info["Id"]
+            discovery.user_id = "test-user-123"
+            discovery.user_name = "Test User"
+            discovery.data = {}
+            discovery.async_refresh = MagicMock()
+            discovery.add_listener = MagicMock(return_value=lambda: None)
             client = mock_client_class.return_value
             client.async_validate_connection = AsyncMock(return_value=True)
             client.async_get_server_info = AsyncMock(return_value=mock_server_info)
