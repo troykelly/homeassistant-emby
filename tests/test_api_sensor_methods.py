@@ -10,6 +10,7 @@ import pytest
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
+    DEFAULT_DISCOVERY_TIMEOUT,
     EmbyItemCounts,
     EmbyScheduledTask,
     EmbyVirtualFolder,
@@ -317,6 +318,7 @@ class TestAsyncGetUserItemCount:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user-789/Items?Filters=IsResumable&Limit=0&Recursive=true",
+                timeout=DEFAULT_DISCOVERY_TIMEOUT,
             )
             assert result == 8
 

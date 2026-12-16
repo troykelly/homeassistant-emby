@@ -330,6 +330,7 @@ class EmbyClient:
         )
 
         session = await self._get_session()
+        effective_timeout = timeout if timeout is not None else self._timeout.total
         start_time = time.perf_counter()
         is_error = False
 
@@ -396,7 +397,7 @@ class EmbyClient:
                 method,
                 endpoint,
             )
-            raise EmbyTimeoutError(f"Request timed out after {self._timeout.total}s") from err
+            raise EmbyTimeoutError(f"Request timed out after {effective_timeout}s") from err
 
         except aiohttp.ClientConnectorError as err:
             is_error = True
@@ -1998,7 +1999,10 @@ class EmbyClient:
 
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
-        response = await self._request(HTTP_GET, endpoint)
+        if filters == "IsResumable":
+            response = await self._request(HTTP_GET, endpoint, timeout=DEFAULT_DISCOVERY_TIMEOUT)
+        else:
+            response = await self._request(HTTP_GET, endpoint)
         total_count = response.get("TotalRecordCount", 0)
         return int(total_count) if isinstance(total_count, int | float | str) else 0
 

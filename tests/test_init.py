@@ -39,25 +39,82 @@ class TestSetupEntry:
     @pytest.mark.asyncio
     async def test_optional_discovery_refresh_failure_does_not_abort_other_users(self) -> None:
         """A failed user's optional discovery refresh does not stop others."""
-        from homeassistant.exceptions import ConfigEntryNotReady
-
         from custom_components.embymedia import _async_refresh_discovery_coordinators
 
         failed = MagicMock()
         failed.user_id = "slow-user"
-        failed.async_config_entry_first_refresh = AsyncMock(
-            side_effect=ConfigEntryNotReady("discovery timeout")
-        )
+        failed.async_refresh = MagicMock()
         recovered = MagicMock()
         recovered.user_id = "healthy-user"
-        recovered.async_config_entry_first_refresh = AsyncMock(return_value=None)
+        recovered.async_refresh = MagicMock()
 
         await _async_refresh_discovery_coordinators(
             {"slow-user": failed, "healthy-user": recovered}, "Emby"
         )
 
-        failed.async_config_entry_first_refresh.assert_awaited_once()
-        recovered.async_config_entry_first_refresh.assert_awaited_once()
+        failed.async_refresh.assert_called_once()
+        recovered.async_refresh.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_optional_discovery_refresh_is_scheduled_without_waiting(self) -> None:
+        """Optional discovery refresh must not block setup on slow users."""
+        from custom_components.embymedia import _async_refresh_discovery_coordinators
+
+        slow = MagicMock()
+        slow.async_refresh = MagicMock()
+        await _async_refresh_discovery_coordinators({"slow-user": slow}, "Emby")
+        slow.async_refresh.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_setup_entry_schedules_discovery_and_forwards_players_first(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_server_info: dict[str, Any],
+    ) -> None:
+        """Slow optional discovery cannot delay successful player setup."""
+        mock_config_entry.add_to_hass(hass)
+        session_coordinator = create_mock_session_coordinator()
+        server_coordinator = create_mock_server_coordinator()
+        library_coordinator = create_mock_library_coordinator()
+        discovery = MagicMock()
+        discovery.user_id = "configured-user"
+        discovery.server_id = mock_server_info["Id"]
+        discovery.user_name = "Configured User"
+        discovery.data = {}
+        discovery.async_refresh = MagicMock()
+        discovery.add_listener = MagicMock(return_value=lambda: None)
+        with (
+            patch("custom_components.embymedia.EmbyClient", autospec=True) as client_class,
+            patch(
+                "custom_components.embymedia.EmbyDataUpdateCoordinator",
+                return_value=session_coordinator,
+            ),
+            patch(
+                "custom_components.embymedia.EmbyServerCoordinator", return_value=server_coordinator
+            ),
+            patch(
+                "custom_components.embymedia.EmbyLibraryCoordinator",
+                return_value=library_coordinator,
+            ),
+            patch("custom_components.embymedia.EmbyDiscoveryCoordinator", return_value=discovery),
+            patch(
+                "custom_components.embymedia.get_configured_user_id", return_value="configured-user"
+            ),
+        ):
+            client = client_class.return_value
+            client.async_validate_connection = AsyncMock(return_value=True)
+            client.async_get_server_info = AsyncMock(return_value=mock_server_info)
+            client.async_get_user_item_count = AsyncMock(return_value=4)
+            client.async_get_sessions = AsyncMock(return_value=[])
+
+            assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+
+            session_coordinator.async_config_entry_first_refresh.assert_called_once()
+            server_coordinator.async_config_entry_first_refresh.assert_called_once()
+            library_coordinator.async_config_entry_first_refresh.assert_called_once()
+            discovery.async_refresh.assert_called()
+            assert mock_config_entry.state is ConfigEntryState.LOADED
 
     @pytest.mark.asyncio
     async def test_setup_entry_success(

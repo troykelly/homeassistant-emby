@@ -122,6 +122,22 @@ class TestSharedSessionDeadlineOverride:
         assert timeout.total == INTEGRATION_TIMEOUT
 
     @pytest.mark.asyncio
+    async def test_explicit_timeout_is_reported_in_timeout_error(self) -> None:
+        """A per-call deadline is the deadline named in its error."""
+        shared = _shared()
+        client = _client(shared)
+        explicit_timeout = 60
+
+        shared.request = MagicMock(side_effect=TimeoutError())
+        with pytest.raises(EmbyTimeoutError, match=f"{explicit_timeout}s"):
+            await client._request("GET", "/slow", timeout=explicit_timeout)
+
+        shared.request.assert_called_once()
+        request_timeout = shared.request.call_args.kwargs["timeout"]
+        assert isinstance(request_timeout, aiohttp.ClientTimeout)
+        assert request_timeout.total == explicit_timeout
+
+    @pytest.mark.asyncio
     async def test_delayed_command_terminates_at_integration_limit(self) -> None:
         """A delayed command POST ends at the integration limit and releases capacity."""
         shared = _shared()
