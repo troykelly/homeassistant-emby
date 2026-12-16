@@ -20,10 +20,29 @@ jobs:
           script: |
             const prNumber = context.payload.pull_request.number;
             const headSha = context.payload.pull_request.head.sha;
-            // 'core-lanes' is the release-acceptance job of test.yml (issue #362):
-            // its matrix produces one check run per declared Home Assistant Core
-            // lane, and every lane must gate the merge.
             const requiredChecks = ['test', 'core-lanes', 'HACS Action', 'Hassfest'];
+            // The exact matrix legs each required check must produce on this
+            // head. GitHub renders a matrix job's check runs as
+            // "<job> (<first matrix value>, ...)": for core-lanes the first
+            // value is the lane's `name:` declared in test.yml. Every leg must
+            // appear exactly once and must conclude success - a missing,
+            // duplicated, failed or skipped leg fails the gate, so no
+            // release-acceptance lane (issue #362) can be bypassed.
+            const expectedLegs = {
+              'test': ['test'],
+              'core-lanes': ['minimum', 'latest-plugin-support'],
+              'HACS Action': ['HACS Action'],
+              'Hassfest': ['Hassfest'],
+            };
+
+            function legOf(checkName, required) {
+              // 'core-lanes (minimum, 2025.11.3, ...)' -> 'minimum'
+              if (required === 'core-lanes') {
+                const match = checkName.match(/ \(([^,]+),/);
+                return match ? match[1] : null;
+              }
+              return required;
+            }
 
             console.log(`PR #${prNumber}, SHA: ${headSha}`);
             console.log(`Waiting for checks: ${requiredChecks.join(', ')}`);
@@ -36,65 +55,83 @@ jobs:
                 ref: headSha,
               });
 
-              // Collect EVERY check run each required check resolves to. A
-              // matrix job (core-lanes) produces one run per lane, so keeping
-              // only the last match would let a red lane merge behind a green
-              // one. Every collected run must complete and pass.
+              // Collect every check run that belongs to an expected leg,
+              // keyed by "<required check>/<leg>".
               const found = {};
               for (const check of checkRuns.check_runs) {
                 // Skip our own check
                 if (check.name === 'Wait for CI' || check.name === 'AI Code Review') continue;
 
                 for (const required of requiredChecks) {
-                  // Check runs are named "<job name>" or "<job name> (<matrix
-                  // values>)". Match the job name exactly or as the matrix
-                  // prefix only: a loose substring match lets the lane name
-                  // "latest-plugin-support" (which contains "test") stand in
-                  // for the test job, so the gate could pass without it.
                   if (check.name === required || check.name.startsWith(`${required} (`)) {
-                    if (!found[required]) found[required] = [];
-                    found[required].push(check);
+                    const leg = legOf(check.name, required);
+                    if (leg && (expectedLegs[required] || []).includes(leg)) {
+                      const key = `${required}/${leg}`;
+                      if (!found[key]) found[key] = [];
+                      found[key].push(check);
+                    }
                   }
                 }
               }
 
-              const foundCount = Object.keys(found).length;
-              const allRuns = Object.values(found).flat();
-              const completedChecks = allRuns.filter(c => c.status === 'completed');
+              const expectedKeys = requiredChecks.flatMap(
+                required => (expectedLegs[required] || []).map(leg => `${required}/${leg}`)
+              );
 
-              console.log(`Attempt ${attempt + 1}: Found ${foundCount}/${requiredChecks.length} checks, ${completedChecks.length}/${allRuns.length} check runs completed`);
-
-              if (foundCount >= requiredChecks.length) {
-                const allCompleted = completedChecks.length === allRuns.length;
-
-                if (allCompleted) {
-                  const allPassed = allRuns.every(
-                    c => c.conclusion === 'success' || c.conclusion === 'skipped'
-                  );
-
-                  if (allPassed) {
-                    console.log('All CI checks passed!');
-                    for (const [name, runs] of Object.entries(found)) {
-                      for (const check of runs) {
-                        console.log(`  ✓ ${name} (${check.name}): ${check.conclusion}`);
-                      }
-                    }
-                    core.setOutput('passed', 'true');
-                    return;
-                  } else {
-                    const failed = Object.entries(found).flatMap(([name, runs]) =>
-                      runs
-                        .filter(c => c.conclusion !== 'success' && c.conclusion !== 'skipped')
-                        .map(c => [name, c])
-                    );
-                    console.log('Some CI checks failed:');
-                    for (const [name, check] of failed) {
-                      console.log(`  ✗ ${name} (${check.name}): ${check.conclusion}`);
-                    }
-                    core.setOutput('passed', 'false');
-                    return;
-                  }
+              const missing = [];
+              const running = [];
+              const bad = [];
+              for (const key of expectedKeys) {
+                const runs = found[key] || [];
+                if (runs.length === 0) {
+                  missing.push(key);
+                  continue;
                 }
+                if (runs.length > 1) {
+                  bad.push(
+                    `${key}: ${runs.length} check runs (expected exactly 1): ` +
+                      runs.map(run => `${run.name}=${run.conclusion}`).join(', ')
+                  );
+                  continue;
+                }
+                const run = runs[0];
+                if (run.status !== 'completed') {
+                  running.push(key);
+                  continue;
+                }
+                if (run.conclusion !== 'success') {
+                  bad.push(`${key} (${run.name}): ${run.conclusion}`);
+                }
+              }
+
+              console.log(
+                `Attempt ${attempt + 1}: ${expectedKeys.length - missing.length}/${expectedKeys.length} legs reported, ${running.length} running`
+              );
+
+              if (bad.length > 0) {
+                // A leg failed, was skipped, or is ambiguous: fail now.
+                console.log('Some CI checks failed:');
+                for (const problem of bad) {
+                  console.log(`  ✗ ${problem}`);
+                }
+                core.setOutput('passed', 'false');
+                return;
+              }
+
+              if (missing.length === 0 && running.length === 0) {
+                for (const key of expectedKeys) {
+                  const run = found[key][0];
+                  console.log(`  ✓ ${key} (${run.name}): ${run.conclusion}`);
+                }
+                console.log('All CI checks passed!');
+                core.setOutput('passed', 'true');
+                return;
+              }
+
+              if (missing.length > 0) {
+                // A leg has not been reported at all: keep polling until the
+                // 10-minute deadline, then fail.
+                console.log(`Still waiting for: ${missing.join(', ')}`);
               }
 
               // Wait 10 seconds before next check
