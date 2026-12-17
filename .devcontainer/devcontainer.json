@@ -10,6 +10,9 @@
     "PYTHONASYNCIODEBUG": "1",
     "UV_LINK_MODE": "copy"
   },
+  "remoteEnv": {
+    "HA_DEV_WORKSPACE": "${containerWorkspaceFolder}"
+  },
   "forwardPorts": [8123],
   "portsAttributes": {
     "8123": {
@@ -60,7 +63,7 @@
         "files.trimTrailingWhitespace": true,
         "python.analysis.typeCheckingMode": "basic",
         "python.analysis.autoImportCompletions": true,
-        "python.defaultInterpreterPath": "/home/vscode/.local/ha-venv/bin/python",
+        "python.defaultInterpreterPath": "/home/vscode/.local/ha-dev-venv/bin/python",
         "python.terminal.activateEnvInCurrentTerminal": true,
         "python.testing.pytestEnabled": true,
         "python.testing.pytestArgs": [

@@ -1,41 +1,156 @@
 #!/usr/bin/env bash
-# Start Home Assistant in development mode
-# Reference: https://developers.home-assistant.io/docs/development_environment/
+# Start the configured development instance; never initialize a new one.
+set -euo pipefail
 
-set -e
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+runtime="${HA_RUNTIME_VENV:-$HOME/.local/ha-runtime-venv}"
+core_floor=2026.12.2
+mode="${1:-foreground}"
 
-# Determine script directory
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+fail() {
+    printf 'Home Assistant: %s\n' "$1" >&2
+    exit 1
+}
 
-# Configuration directory
-CONFIG_DIR="${REPO_ROOT}/config"
+onboarded() {
+    [[ -f "$1/configuration.yaml" && -s "$1/.storage/core.config_entries" ]] &&
+        jq -e '.data.done as $done | ["user", "core_config", "integration", "analytics"] - $done | length == 0' \
+            "$1/.storage/onboarding" >/dev/null 2>&1
+}
 
-# Activate virtual environment if available
-if [ -d "/home/vscode/.local/ha-venv" ]; then
-    export PATH="/home/vscode/.local/ha-venv/bin:$PATH"
+# Inspect TCP listeners directly; any service on this port (including HTTPS
+# or IPv6-only) owns it. Fail closed if the listener check itself fails.
+listening() {
+    local sockets
+    sockets="$(ss -H -ltn 'sport = :8123')" || fail 'cannot check TCP port 8123.'
+    [[ -n "$sockets" ]]
+}
+
+version_at_least() {
+    [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$2" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+        [[ "$(printf '%s\n' "$2" "$1" | sort -V | tail -n 1)" == "$1" ]]
+}
+
+case "$mode" in
+    foreground|--background|--logs) ;;
+    *) fail 'usage: scripts/develop [--background|--logs]' ;;
+esac
+command -v jq >/dev/null || fail 'jq is required to check onboarding.'
+
+if [[ "$mode" != --logs ]] && listening; then
+    echo 'Home Assistant: port 8123 already has a listener; no start needed.'
+    exit 0
 fi
 
-# Ensure config directory exists
-mkdir -p "${CONFIG_DIR}/custom_components"
-
-# Link custom components
-if [ -d "${REPO_ROOT}/custom_components" ]; then
-    echo "Linking custom_components..."
-    for component in "${REPO_ROOT}/custom_components"/*; do
-        if [ -d "$component" ]; then
-            component_name=$(basename "$component")
-            ln -sf "$component" "${CONFIG_DIR}/custom_components/${component_name}"
-            echo "  Linked: ${component_name}"
-        fi
-    done
+config="${HA_CONFIG_DIR:-$repo_root/config}"
+if ! onboarded "$config"; then
+    if [[ -n "${HA_CONFIG_DIR:-}" ]] || ! onboarded "${HA_FALLBACK_CONFIG_DIR:-/workspaces/config}"; then
+        echo 'Home Assistant: no onboarded development configuration; skipped startup.'
+        exit 0
+    fi
+    config="${HA_FALLBACK_CONFIG_DIR:-/workspaces/config}"
+fi
+config="$(cd -- "$config" && pwd -P)"
+if [[ "$mode" == --logs ]]; then
+    exec tail -f -- "$config/home-assistant.log"
 fi
 
-# Start Home Assistant
-echo ""
-echo "Starting Home Assistant..."
-echo "Access at: http://localhost:8123"
-echo "Press Ctrl+C to stop"
-echo ""
+# Serialize starts across checkouts and keep the lock in the launcher, not
+# in HA. A slow process still owns the lock after the hook's readiness timeout.
+state="$HOME/.cache/homeassistant-emby"
+mkdir -p -- "$state"
+exec 9>"$state/start.lock"
+if ! flock -n 9; then
+    echo 'Home Assistant: the development launcher already has an active start.'
+    exit 0
+fi
+if listening; then
+    echo 'Home Assistant: port 8123 already has a listener; no start needed.'
+    exit 0
+fi
 
-hass -c "${CONFIG_DIR}" --debug
+components="$config/custom_components"
+component="$components/embymedia"
+source="$repo_root/custom_components/embymedia"
+[[ ! -L "$components" ]] || fail 'will not follow a custom_components directory symlink.'
+[[ ! -e "$component" || -L "$component" ]] || fail 'will not replace an existing embymedia file or directory.'
+[[ -d "$source" ]] || fail 'the checkout has no embymedia component.'
+
+unset PYTHONHOME PYTHONPATH UV_PYTHON UV_SYSTEM_PYTHON VIRTUAL_ENV
+if [[ ! -e "$runtime" && ! -L "$runtime" ]]; then
+    uv venv --no-project --python '>=3.14.2,<3.15' "$runtime" >/dev/null 2>&1 ||
+        fail 'could not create the dedicated runtime with Python 3.14.2 or later in the 3.14 series.'
+fi
+[[ -f "$runtime/pyvenv.cfg" && -x "$runtime/bin/python" ]] ||
+    fail 'the dedicated runtime path is not a usable virtual environment.'
+python_version="$("$runtime/bin/python" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))' 2>/dev/null)" ||
+    fail 'could not check the dedicated runtime Python version.'
+version_at_least "$python_version" 3.14.2 || fail 'the dedicated runtime needs Python 3.14.2 or later.'
+
+installed_core() {
+    "$runtime/bin/python" -c 'from importlib.metadata import version; print(version("homeassistant"))' 2>/dev/null
+}
+
+core="$(installed_core || true)"
+if [[ -n "$core" ]] && ! version_at_least "$core" 0.0.0; then
+    fail 'cannot safely compare the installed Core version.'
+fi
+target_core="$core"
+if ! version_at_least "$core" "$core_floor"; then
+    target_core="$core_floor"
+fi
+if [[ -e "$config/.HA_VERSION" ]]; then
+    config_core="$(<"$config/.HA_VERSION")"
+    version_at_least "$target_core" "$config_core" ||
+        fail 'would downgrade the configuration or cannot compare its Core version.'
+fi
+if [[ "$core" != "$target_core" ]]; then
+    uv pip install --python "$runtime/bin/python" "homeassistant==$target_core" >/dev/null 2>&1 ||
+        fail 'could not install the required Core release in the dedicated runtime.'
+    [[ "$(installed_core)" == "$target_core" ]] || fail 'the installed Core version did not match the requested release.'
+fi
+[[ -x "$runtime/bin/hass" ]] || fail 'the dedicated runtime has no hass launcher.'
+
+# Another service could have started while uv was preparing the runtime.
+if listening; then
+    echo 'Home Assistant: port 8123 already has a listener; no start needed.'
+    exit 0
+fi
+
+mkdir -p -- "$components"
+if [[ -L "$component" ]]; then
+    if [[ "$(readlink -- "$component")" != "$source" ]]; then
+        ln -sfnT -- "$source" "$component"
+    fi
+else
+    ln -sT -- "$source" "$component"
+fi
+
+export VIRTUAL_ENV="$runtime"
+export PATH="$runtime/bin:$PATH"
+
+if [[ "$mode" == foreground ]]; then
+    "$runtime/bin/hass" -c "$config" 9>&-
+    exit
+fi
+
+wait_seconds="${HA_START_TIMEOUT:-60}"
+[[ "$wait_seconds" =~ ^[1-9][0-9]*$ ]] || fail 'HA_START_TIMEOUT must be a positive number of seconds.'
+
+# The detached shell retains the lock until HA exits, but closes the lock
+# descriptor in HA itself. Suppress console output from the lifecycle hook;
+# HA still writes its normal log inside its existing configuration directory.
+nohup bash -c '"$@" 9>&-; exit $?' bash "$runtime/bin/hass" -c "$config" </dev/null >/dev/null 2>&1 &
+launcher=$!
+deadline=$((SECONDS + wait_seconds))
+while (( SECONDS < deadline )); do
+    if ! kill -0 "$launcher" 2>/dev/null; then
+        fail 'Core exited before it became ready. Check the development instance log.'
+    fi
+    if listening; then
+        echo 'Home Assistant: the development instance is listening on port 8123.'
+        exit 0
+    fi
+    sleep 0.25
+done
+fail 'Core has not started listening on port 8123. Check the development instance log.'
