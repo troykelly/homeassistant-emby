@@ -20,6 +20,7 @@ YAML Configuration Example:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
@@ -279,11 +280,17 @@ def _async_schedule_discovery_refreshes(
     entry: EmbyConfigEntry,
     coordinators: dict[str, EmbyDiscoveryCoordinator],
 ) -> None:
-    """Start optional discovery refreshes that Home Assistant cancels on unload."""
+    """Refresh at most two users per entry at setup; cancel all work on unload."""
+    slots = asyncio.Semaphore(2)
+
+    async def refresh(coordinator: EmbyDiscoveryCoordinator) -> None:
+        async with slots:
+            await coordinator.async_refresh()
+
     for coordinator in coordinators.values():
         entry.async_create_background_task(
             hass,
-            coordinator.async_refresh(),
+            refresh(coordinator),
             f"embymedia discovery refresh for {coordinator.user_id}",
         )
 

@@ -75,6 +75,11 @@ class TestSetupEntry:
         count_cancelled = asyncio.Event()
         count_finished = asyncio.Event()
         count_updated = asyncio.Event()
+        two_counts_started = asyncio.Event()
+        started_users: set[str] = set()
+        cancelled_users: set[str] = set()
+        requested_next_up: set[str] = set()
+        initial_users = {"slow-user", "second-user"}
         discovery_started_after_forwarding: list[bool] = []
         forward = hass.config_entries.async_forward_entry_setups
 
@@ -84,19 +89,24 @@ class TestSetupEntry:
 
         async def fetch_next_up(user_id: str) -> list[NextUpItem]:
             discovery_started_after_forwarding.append(forwarding_done.is_set())
+            requested_next_up.add(user_id)
             if user_id == "failed-user":
                 raise EmbyConnectionError("test discovery failure")
             return []
 
         async def fetch_count(user_id: str, filters: str) -> int:
-            if user_id != "slow-user" or filters != "IsResumable":
+            if filters != "IsResumable" or (user_id != "slow-user" and not cancel_on_unload):
                 return 0
             discovery_started_after_forwarding.append(forwarding_done.is_set())
+            started_users.add(user_id)
+            if len(started_users) >= 2:
+                two_counts_started.set()
             count_started.set()
             try:
                 await release_count.wait()
             except asyncio.CancelledError:
                 count_cancelled.set()
+                cancelled_users.add(user_id)
                 raise
             finally:
                 count_finished.set()
@@ -126,12 +136,16 @@ class TestSetupEntry:
                     }
                 ]
             )
-            client.async_get_users = AsyncMock(
-                return_value=[
-                    {"Id": "failed-user", "Name": "Failed"},
-                    {"Id": "slow-user", "Name": "Slow"},
-                ]
-            )
+            users = [{"Id": "slow-user", "Name": "Slow"}]
+            if cancel_on_unload:
+                users.extend(
+                    [
+                        {"Id": "second-user", "Name": "Second"},
+                        {"Id": "queued-user", "Name": "Queued"},
+                    ]
+                )
+            users.append({"Id": "failed-user", "Name": "Failed"})
+            client.async_get_users = AsyncMock(return_value=users)
             client.async_get_playlist_count = AsyncMock(return_value=0)
             client.async_get_next_up = AsyncMock(side_effect=fetch_next_up)
             client.async_get_user_item_count = AsyncMock(side_effect=fetch_count)
@@ -162,8 +176,13 @@ class TestSetupEntry:
                 coordinators = entry.runtime_data.discovery_coordinators
                 assert coordinators is not None
                 if cancel_on_unload:
+                    assert len(coordinators) == 4
+                    await asyncio.wait_for(two_counts_started.wait(), 5)
+                    assert started_users == requested_next_up == initial_users
+                    assert not count_finished.is_set()
                     assert await hass.config_entries.async_unload(entry.entry_id)
                     assert count_cancelled.is_set() and count_finished.is_set()
+                    assert started_users == requested_next_up == cancelled_users == initial_users
                     assert coordinators["slow-user"].data is None
                 else:
                     await asyncio.wait_for(hass.async_block_till_done(), 5)
