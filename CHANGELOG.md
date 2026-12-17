@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
 
 ### Known issues
+- The discovery changes for #554 were not verified live against the reporter's library. There is no user-configurable request timeout, and setup still waits for the required coordinator refreshes.
 - On Home Assistant versions before 2026.8, a client reported by two Emby servers appears as one shared device linked to the server set up last (#352).
 - No live Emby playback or control acceptance was performed for this release (#362).
 - The artwork proxy does not map Home Assistant users to Emby profiles or enforce profile access. Artwork timeout and cross-profile isolation remain unverified for v0.9.21; the earlier signed-proxy load test is historical evidence only and did not establish isolation (#494).
@@ -26,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Media players no longer wait for the first optional discovery refresh. The initial queue runs in the background after platform setup, with at most two users refreshing at a time per config entry; unload cancels that work. The two-user limit does not apply to ordinary polling (#554, #557).
-- Discovery lists and the in-progress count have a 60-second request timeout. Ordinary API requests keep the 30-second default, and setup still waits for the required coordinator refreshes (#554, #557).
+- The Next Up, Continue Watching, Recently Added, and Suggestions lists and the `IsResumable` in-progress count have a 60-second request timeout. Ordinary API requests retain the 30-second default, including the Favorites, played, and playlist counts (#554, #557).
 
 ### Tests and CI
 - Adapt discovery image tests to the `DeviceInfo` dataclass and support the official Home Assistant pytest plugin (#558, #564).
