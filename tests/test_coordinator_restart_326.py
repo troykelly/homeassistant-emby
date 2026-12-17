@@ -14,10 +14,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.util import dt as dt_util
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_fire_time_changed,
-)
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator import (
@@ -25,6 +21,10 @@ from custom_components.embymedia.coordinator import (
     EmbyDataUpdateCoordinator,
 )
 from custom_components.embymedia.exceptions import EmbyConnectionError
+from tests.ha_test_support import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

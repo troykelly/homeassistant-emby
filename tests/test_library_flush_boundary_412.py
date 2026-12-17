@@ -45,15 +45,15 @@ async def test_library_flush_fires_once_at_max_latency_boundary(hass: HomeAssist
     Advance further with nothing dirty: still exactly one clear.
     """
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import (
-        MockConfigEntry,
-        async_fire_time_changed_exact,
-    )
 
     from custom_components.embymedia.const import DOMAIN
     from custom_components.embymedia.coordinator import (
         LIBRARY_FLUSH_MAX_LATENCY_SECONDS,
         EmbyDataUpdateCoordinator,
+    )
+    from tests.ha_test_support import (
+        MockConfigEntry,
+        async_fire_time_changed_exact,
     )
 
     assert LIBRARY_FLUSH_MAX_LATENCY_SECONDS == 5.0

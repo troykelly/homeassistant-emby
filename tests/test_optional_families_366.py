@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator_discovery import EmbyDiscoveryCoordinator
@@ -28,6 +27,7 @@ from custom_components.embymedia.families import (
     enabled_discovery_families,
     enabled_server_families,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import (
     create_mock_library_coordinator,

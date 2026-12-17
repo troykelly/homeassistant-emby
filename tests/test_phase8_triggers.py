@@ -8,13 +8,13 @@ import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.device_trigger import (
     TRIGGER_TYPES,
     async_get_triggers,
 )
+from tests.ha_test_support import MockConfigEntry
 
 
 @pytest.fixture

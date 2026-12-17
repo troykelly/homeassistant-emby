@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.components.media_player import BrowseMedia
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
+from tests.ha_test_support import MockConfigEntry
 
 
 @pytest.fixture
