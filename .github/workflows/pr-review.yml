@@ -115,7 +115,29 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: python3 .github/scripts/ai_workflow.py review-prompt "$RUNNER_TEMP/prompt.md"
 
+      - name: Check Sonnet capacity and use the LLAP fallback only if exhausted
+        id: review_route
+        timeout-minutes: 4
+        shell: bash
+        env:
+          LLAP_API_URL: ${{ vars.LLAP_API_URL }}
+          LLAP_API_TOKEN: ${{ secrets.LLAP_API_TOKEN }}
+        run: |
+          jail="$(mktemp -d)"
+          trap 'rm -rf -- "$jail"' EXIT
+          mkdir "$jail/home" "$jail/work" "$jail/tmp"
+          script="$GITHUB_WORKSPACE/.github/scripts/llap_review.py"
+          cd "$jail/work"
+          model="$(env -i \
+            PATH="$PATH" HOME="$jail/home" TMPDIR="$jail/tmp" LANG=C.UTF-8 \
+            LLAP_API_URL="$LLAP_API_URL" LLAP_API_TOKEN="$LLAP_API_TOKEN" \
+            python3 -I "$script" "$RUNNER_TEMP/prompt.md" \
+              "$RUNNER_TEMP/prompt.md.schema.json" "$RUNNER_TEMP/result.json")"
+          printf 'LLAP review route: %s\n' "$model"
+          printf 'model=%s\n' "$model" >> "$GITHUB_OUTPUT"
+
       - name: Review with Claude (via LLAP, no tools)
+        if: steps.review_route.outputs.model == 'claude-sonnet-5-5'
         uses: ./.github/actions/llap-claude
         timeout-minutes: 10
         with:
@@ -130,4 +152,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: python3 .github/scripts/ai_workflow.py review-apply "$RUNNER_TEMP/result.json"
+          REVIEW_ROUTE: ${{ steps.review_route.outputs.model }}
+        run: python3 .github/scripts/ai_workflow.py review-apply "$RUNNER_TEMP/result.json" "$REVIEW_ROUTE"

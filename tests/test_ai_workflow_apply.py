@@ -126,6 +126,55 @@ def test_review_prompt_contains_diff_as_data_and_truncates() -> None:
     assert len(prompt) < 400_000
 
 
+@pytest.mark.parametrize("route", ["claude-sonnet-5-5", "gpt-6.2-sol"])
+def test_both_routes_post_one_validated_advisory_review_on_exact_head(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    event = tmp_path / "event.json"
+    head = "1" * 40
+    event.write_text(json.dumps({"pull_request": {"number": 9, "head": {"sha": head}}}))
+    (tmp_path / "review-truncated.json").write_text("false")
+    result = tmp_path / "result.json"
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("RUNNER_TEMP", str(tmp_path))
+    monkeypatch.setenv("GH_REPO", "owner/repo")
+    calls: list[dict[str, object]] = []
+
+    def post(*args: str, stdin: str) -> str:
+        assert args == (
+            "api",
+            "--method",
+            "POST",
+            "repos/owner/repo/pulls/9/reviews",
+            "--input",
+            "-",
+        )
+        calls.append(json.loads(stdin))
+        return ""
+
+    monkeypatch.setattr(ai, "_gh", post)
+    command = [str(SCRIPT), "review-apply", str(result), route]
+    for invalid in ({"summary": "ok"}, {"summary": "\u200b", "verdict": "approve"}):
+        result.write_text(json.dumps({"is_error": False, "structured_output": invalid}))
+        with pytest.raises(ai.InvalidModelOutput):
+            ai.main(command)
+        assert not calls
+
+    review = {"summary": "Fix this", "verdict": "request_changes"}
+    result.write_text(json.dumps({"is_error": False, "structured_output": review}))
+    with pytest.raises(ai.InvalidModelOutput):
+        ai.main([*command[:3], "unknown-model"])
+    assert not calls
+    assert ai.main(command) == 0
+    [posted] = calls
+    assert posted["commit_id"] == head
+    assert posted["event"] == "COMMENT"
+    footer = _outside_literal(str(posted["body"]))
+    assert route in footer
+    assert ("fallback" in footer) == route.startswith("gpt-")
+    assert "**request_changes** (advisory only)" in footer
+
+
 def test_structured_output_is_taken_from_cli_result() -> None:
     result = {"is_error": False, "structured_output": {"summary": "ok", "verdict": "comment"}}
     assert ai.structured_output(result) == {"summary": "ok", "verdict": "comment"}
