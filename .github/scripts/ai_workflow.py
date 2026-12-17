@@ -11,7 +11,7 @@ Commands:
   triage-prompt <out>            write the triage prompt
   triage-apply <cli-result.json> apply validated labels and comment
   review-prompt <out>            write the review prompt (fetches the diff)
-  review-apply <cli-result.json> post the review as a COMMENT
+  review-apply <result.json> <route>  post the review as a COMMENT
 """
 
 from __future__ import annotations
@@ -32,6 +32,10 @@ MAX_DIFF = 300_000
 MAX_COMMENT = 4_000
 MAX_REVIEW = 30_000
 REVIEW_VERDICTS = ("approve", "comment", "request_changes")
+REVIEW_ROUTES = {
+    "claude-sonnet-5-5": "LLAP route: `claude-sonnet-5-5` (Claude Code)",
+    "gpt-6.2-sol": "LLAP route: `gpt-6.2-sol` (fallback after Sonnet capacity exhaustion)",
+}
 ALWAYS_ADD = "ai-triaged"
 ALWAYS_REMOVE = "needs-triage"
 GH_TIMEOUT = 120
@@ -408,8 +412,12 @@ def diff_truncated(diff: str) -> bool:
     return len(diff) > MAX_DIFF
 
 
-def review_plan(raw: object, pr_number: int, diff_truncated: bool = False) -> ReviewPlan:
+def review_plan(
+    raw: object, pr_number: int, diff_truncated: bool = False, *, route: str = "claude-sonnet-5-5"
+) -> ReviewPlan:
     """Validate model output. The review is always posted as a COMMENT."""
+    if route not in REVIEW_ROUTES:
+        raise InvalidModelOutput("unknown LLAP review route")
     data = _obj(raw, "output")
     _exact_keys(data, REVIEW_SCHEMA)
     summary = data.get("summary")
@@ -422,7 +430,8 @@ def review_plan(raw: object, pr_number: int, diff_truncated: bool = False) -> Re
         verdict = "comment"
     partial = " The model saw only part of the diff." if diff_truncated else ""
     footer = (
-        f"\n\n---\n_AI review via LLAP.{partial} Recommendation: **{verdict}** (advisory only)._"
+        f"\n\n---\n_AI review ({REVIEW_ROUTES[route]}).{partial} "
+        f"Recommendation: **{verdict}** (advisory only)._"
     )
     block = fragment(summary.strip(), MAX_REVIEW - len(footer))
     if not _has_content(_literal_body(block)):
@@ -549,7 +558,9 @@ def main(argv: list[str]) -> int:
     elif command == "review-apply":
         number = cast(int, _obj(event.get("pull_request"), "pull_request")["number"])
         truncated = json.loads(Path(os.environ["RUNNER_TEMP"], "review-truncated.json").read_text())
-        review = review_plan(_read_result(arg), number, diff_truncated=truncated is True)
+        review = review_plan(
+            _read_result(arg), number, diff_truncated=truncated is True, route=argv[3]
+        )
         payload = json.dumps(
             {"commit_id": _head_sha(event), "event": "COMMENT", "body": review.body}
         )
