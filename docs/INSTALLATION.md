@@ -6,7 +6,7 @@ Get Emby Media for Home Assistant up and running in minutes.
 
 | Requirement | Minimum Version |
 |-------------|----------------|
-| **Home Assistant** | 2025.11.3+ |
+| **Home Assistant** | 2026.8.0+ |
 | **Emby Server** | 4.9.1.90+ |
 | **Network** | HA must reach Emby server |
 
@@ -15,7 +15,7 @@ Get Emby Media for Home Assistant up and running in minutes.
 | Your Home Assistant version | Recommended method |
 |-----------------------------|--------------------|
 | 2026.11 or later | [Home Assistant Marketplace](#home-assistant-marketplace) |
-| 2025.11.3 through 2026.10.x | [HACS](#hacs-legacy) |
+| 2026.8.0 through 2026.10.x | [HACS](#hacs-legacy) |
 | Any supported version without Marketplace or HACS | [Manual installation](#manual-installation) |
 
 Already installed with HACS? Follow [Upgrade from HACS to Marketplace](#upgrade-from-hacs-to-marketplace). Use only one installation method for Emby Media.
@@ -53,6 +53,8 @@ Use HACS on supported releases older than Home Assistant 2026.11. If you do not 
 6. Restart Home Assistant and follow [Set up Emby Media](#set-up-emby-media).
 
 ### Manual installation
+
+Home Assistant 2026.8.0 is the minimum supported Core version. HACS checks the declared floor; manually extracting the ZIP bypasses that check. Check your Core version before choosing the release.
 
 1. Open [GitHub Releases](https://github.com/troykelly/homeassistant-emby/releases) and select a compatible stable release.
 2. Download **`embymedia.zip`** under **Assets**, not the source code archive.
@@ -93,6 +95,15 @@ config/
 
 For all methods, keep your existing Emby Media entry in **Devices & services**. An update does not require you to configure it again.
 
+### Upgrade from Home Assistant before 2026.8.0
+
+1. [Create a Home Assistant backup](https://www.home-assistant.io/common-tasks/general/#backups).
+2. Update Home Assistant Core to 2026.8.0 or later before you update Emby Media. If you cannot update Core, keep [Emby Media v0.9.21](https://github.com/troykelly/homeassistant-emby/releases/tag/v0.9.21).
+3. Let Home Assistant start and migrate the device registry. Keep your Emby Media entries; do not remove and re-add the integration.
+4. Update Emby Media and restart Home Assistant. In **Settings** → **Devices & services**, check each client's **Connected via** link.
+
+If two Emby servers reported the same client, Home Assistant splits the shared device into one device per server and moves the existing entities to the correct devices. Emby Media keeps its identifiers, and your entity IDs do not change. Review automations and scripts that target the old shared **device** ID. Select the client under the correct server if necessary.
+
 ---
 
 ## Troubleshooting Installation
@@ -125,9 +136,8 @@ chmod -R 755 custom_components/embymedia
 
 | Home Assistant | Emby Media | Emby Server |
 |---------------|------------|-------------|
-| 2025.11.3+ | 0.1.0+ | 4.9.1.90+ |
-
-Older Home Assistant versions may not be supported.
+| 2026.8.0+ | Current release | 4.9.1.90+ |
+| 2025.11.3 through 2026.7.x | v0.9.21 (legacy) | 4.9.1.90+ |
 
 ---
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -10,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.embymedia.const import DOMAIN
 from tests.ha_test_support import MockConfigEntry
 
-from .conftest import add_coordinator_mocks
+from .conftest import setup_mock_emby_client
 
 
 @pytest.fixture
@@ -38,6 +39,30 @@ def mock_config_entry() -> MockConfigEntry:
     )
 
 
+@pytest.fixture
+async def setup_emby(
+    hass: HomeAssistant, mock_config_entry: MockConfigEntry
+) -> AsyncIterator[None]:
+    """Load and unload an Emby entry without an HTTP or WebSocket connection."""
+    mock_config_entry.add_to_hass(hass)
+    with (
+        patch("custom_components.embymedia.EmbyClient", autospec=True) as client_class,
+        patch(
+            "custom_components.embymedia.coordinator.EmbyDataUpdateCoordinator.async_setup_websocket",
+            new_callable=AsyncMock,
+        ),
+    ):
+        setup_mock_emby_client(
+            client_class.return_value, {"Id": "server-123", "ServerName": "Test"}
+        )
+        assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
+        try:
+            await hass.async_block_till_done()
+            yield
+        finally:
+            assert await hass.config_entries.async_unload(mock_config_entry.entry_id)
+
+
 class TestSendMessageService:
     """Test send_message service."""
 
@@ -45,30 +70,10 @@ class TestSendMessageService:
     async def test_service_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test send_message service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "send_message")
+        assert hass.services.has_service(DOMAIN, "send_message")
 
 
 class TestMarkPlayedService:
@@ -78,30 +83,10 @@ class TestMarkPlayedService:
     async def test_service_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test mark_played service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "mark_played")
+        assert hass.services.has_service(DOMAIN, "mark_played")
 
 
 class TestMarkUnplayedService:
@@ -111,30 +96,10 @@ class TestMarkUnplayedService:
     async def test_service_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test mark_unplayed service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "mark_unplayed")
+        assert hass.services.has_service(DOMAIN, "mark_unplayed")
 
 
 class TestFavoriteServices:
@@ -144,59 +109,19 @@ class TestFavoriteServices:
     async def test_add_favorite_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test add_favorite service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "add_favorite")
+        assert hass.services.has_service(DOMAIN, "add_favorite")
 
     @pytest.mark.asyncio
     async def test_remove_favorite_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test remove_favorite service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "remove_favorite")
+        assert hass.services.has_service(DOMAIN, "remove_favorite")
 
 
 class TestLibraryServices:
@@ -206,59 +131,19 @@ class TestLibraryServices:
     async def test_refresh_library_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test refresh_library service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "refresh_library")
+        assert hass.services.has_service(DOMAIN, "refresh_library")
 
     @pytest.mark.asyncio
     async def test_send_command_registered(
         self,
         hass: HomeAssistant,
-        mock_config_entry: MockConfigEntry,
+        setup_emby: None,
     ) -> None:
         """Test send_command service is registered."""
-        mock_config_entry.add_to_hass(hass)
-
-        with patch(
-            "custom_components.embymedia.EmbyClient",
-            autospec=True,
-        ) as mock_client_class:
-            mock_client = AsyncMock()
-            mock_client_class.return_value = mock_client
-            mock_client.async_get_server_info = AsyncMock(
-                return_value={"Id": "server-123", "ServerName": "Test"}
-            )
-            mock_client.async_get_sessions = AsyncMock(return_value=[])
-            mock_client.browse_cache = MagicMock()
-            mock_client.browse_cache.get_stats = MagicMock(return_value={})
-            add_coordinator_mocks(mock_client)
-
-            await hass.config_entries.async_setup(mock_config_entry.entry_id)
-            await hass.async_block_till_done()
-
-            # Check service is registered
-            assert hass.services.has_service(DOMAIN, "send_command")
+        assert hass.services.has_service(DOMAIN, "send_command")
 
 
 class TestAPIClientMethods:

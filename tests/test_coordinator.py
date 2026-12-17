@@ -1817,40 +1817,43 @@ class TestCoordinatorTranscodingTelemetry:
             config_entry=mock_config_entry,
         )
 
-        await coordinator.async_refresh()
-        entities = coordinator.data
+        try:
+            await coordinator.async_refresh()
+            entities = coordinator.data
 
-        assert entities == {}
-        assert coordinator.transcoding_sessions is not None
-        assert (
-            next(iter(coordinator.transcoding_sessions.values())).transcoding_class
-            == "full_hardware"
-        )
+            assert entities == {}
+            assert coordinator.transcoding_sessions is not None
+            assert (
+                next(iter(coordinator.transcoding_sessions.values())).transcoding_class
+                == "full_hardware"
+            )
 
-        # A telemetry-only change for an ignored session still publishes so
-        # server-level sensors receive coordinator listener callbacks.
-        listener = MagicMock()
-        coordinator.async_add_listener(listener)
-        mock_emby_client.async_get_sessions.return_value = [
-            {
-                "Id": "session-filtered",
-                "Client": "Emby Theater",
-                "DeviceId": "device-filtered",
-                "DeviceName": "Filtered Device",
-                "SupportsRemoteControl": False,
-                "TranscodingInfo": {
-                    "IsVideoDirect": False,
-                    "VideoCodec": "h264",
-                    "VideoDecoderIsHardware": False,
-                    "VideoEncoderIsHardware": True,
-                },
-            }
-        ]
-        await coordinator.async_refresh()
-        assert listener.call_count == 1
+            # A telemetry-only change for an ignored session still publishes so
+            # server-level sensors receive coordinator listener callbacks.
+            listener = MagicMock()
+            coordinator.async_add_listener(listener)
+            mock_emby_client.async_get_sessions.return_value = [
+                {
+                    "Id": "session-filtered",
+                    "Client": "Emby Theater",
+                    "DeviceId": "device-filtered",
+                    "DeviceName": "Filtered Device",
+                    "SupportsRemoteControl": False,
+                    "TranscodingInfo": {
+                        "IsVideoDirect": False,
+                        "VideoCodec": "h264",
+                        "VideoDecoderIsHardware": False,
+                        "VideoEncoderIsHardware": True,
+                    },
+                }
+            ]
+            await coordinator.async_refresh()
+            assert listener.call_count == 1
 
-        coordinator.last_update_success = False
-        assert coordinator.transcoding_sessions is None
+            coordinator.last_update_success = False
+            assert coordinator.transcoding_sessions is None
+        finally:
+            await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_same_device_distinct_sessions_keep_transcoding_telemetry(
@@ -1884,53 +1887,60 @@ class TestCoordinatorTranscodingTelemetry:
             server_name="Test Server",
             config_entry=mock_config_entry,
         )
-        software = frame("session-software", False)
-        hardware = frame("session-hardware", True)
+        try:
+            software = frame("session-software", False)
+            hardware = frame("session-hardware", True)
 
-        mock_emby_client.async_get_sessions = AsyncMock(return_value=[software, hardware])
-        await coordinator.async_refresh()
-        assert coordinator.transcoding_sessions is not None
-        assert {item.session_id for item in coordinator.transcoding_sessions.values()} == {
-            "session-software",
-            "session-hardware",
-        }
-        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+            mock_emby_client.async_get_sessions = AsyncMock(return_value=[software, hardware])
+            await coordinator.async_refresh()
+            assert coordinator.transcoding_sessions is not None
+            assert {item.session_id for item in coordinator.transcoding_sessions.values()} == {
+                "session-software",
+                "session-hardware",
+            }
+            assert (
+                sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+            )
 
-        # REST order changes must not drop either independent session.
-        mock_emby_client.async_get_sessions.return_value = [hardware, software]
-        await coordinator.async_refresh()
-        assert coordinator.transcoding_sessions is not None
-        assert {s.transcoding_class for s in coordinator.transcoding_sessions.values()} == {
-            "software",
-            "full_hardware",
-        }
-        assert sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+            # REST order changes must not drop either independent session.
+            mock_emby_client.async_get_sessions.return_value = [hardware, software]
+            await coordinator.async_refresh()
+            assert coordinator.transcoding_sessions is not None
+            assert {s.transcoding_class for s in coordinator.transcoding_sessions.values()} == {
+                "software",
+                "full_hardware",
+            }
+            assert (
+                sum(s.has_transcoding_info for s in coordinator.transcoding_sessions.values()) == 2
+            )
 
-        # WebSocket path preserves session IDs too, in either order.
-        coordinator._process_sessions_data([software, hardware])
-        first = coordinator.transcoding_sessions
-        coordinator._process_sessions_data([hardware, software])
-        second = coordinator.transcoding_sessions
-        assert first is not None and second is not None
-        assert first == second
-        assert {item.session_id: item.transcoding_class for item in second.values()} == {
-            "session-software": "software",
-            "session-hardware": "full_hardware",
-        }
+            # WebSocket path preserves session IDs too, in either order.
+            coordinator._process_sessions_data([software, hardware])
+            first = coordinator.transcoding_sessions
+            coordinator._process_sessions_data([hardware, software])
+            second = coordinator.transcoding_sessions
+            assert first is not None and second is not None
+            assert first == second
+            assert {item.session_id: item.transcoding_class for item in second.values()} == {
+                "session-software": "software",
+                "session-hardware": "full_hardware",
+            }
 
-        changed_software = frame("session-software", True)
-        changed_hardware = frame("session-hardware", False)
-        listener = MagicMock()
-        coordinator.async_add_listener(listener)
-        coordinator._process_sessions_data([changed_software, changed_hardware])
-        assert listener.call_count == 1
-        assert {
-            item.session_id: item.transcoding_class
-            for item in coordinator.transcoding_sessions.values()
-        } == {
-            "session-software": "full_hardware",
-            "session-hardware": "software",
-        }
+            changed_software = frame("session-software", True)
+            changed_hardware = frame("session-hardware", False)
+            listener = MagicMock()
+            coordinator.async_add_listener(listener)
+            coordinator._process_sessions_data([changed_software, changed_hardware])
+            assert listener.call_count == 1
+            assert {
+                item.session_id: item.transcoding_class
+                for item in coordinator.transcoding_sessions.values()
+            } == {
+                "session-software": "full_hardware",
+                "session-hardware": "software",
+            }
+        finally:
+            await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_websocket_telemetry_only_change_notifies_global_only(
@@ -1949,46 +1959,49 @@ class TestCoordinatorTranscodingTelemetry:
             server_name="Test Server",
             config_entry=mock_config_entry,
         )
-        frame = {
-            "Id": "session-1",
-            "Client": "Emby Theater",
-            "DeviceId": "device-1",
-            "DeviceName": "Living Room",
-            "SupportsRemoteControl": True,
-            "TranscodingInfo": {
-                "IsVideoDirect": False,
-                "VideoCodec": "h264",
-                "VideoDecoderIsHardware": True,
-                "VideoEncoderIsHardware": True,
-            },
-        }
-        coordinator._process_sessions_data([frame])
-        global_listener = MagicMock()
-        device_listener = MagicMock()
-        coordinator.async_add_listener(global_listener)
-        coordinator.async_add_listener(device_listener, context=frozenset({"device-1"}))
+        try:
+            frame = {
+                "Id": "session-1",
+                "Client": "Emby Theater",
+                "DeviceId": "device-1",
+                "DeviceName": "Living Room",
+                "SupportsRemoteControl": True,
+                "TranscodingInfo": {
+                    "IsVideoDirect": False,
+                    "VideoCodec": "h264",
+                    "VideoDecoderIsHardware": True,
+                    "VideoEncoderIsHardware": True,
+                },
+            }
+            coordinator._process_sessions_data([frame])
+            global_listener = MagicMock()
+            device_listener = MagicMock()
+            coordinator.async_add_listener(global_listener)
+            coordinator.async_add_listener(device_listener, context=frozenset({"device-1"}))
 
-        changed = {
-            **frame,
-            "TranscodingInfo": {**frame["TranscodingInfo"], "VideoEncoderIsHardware": False},
-        }
-        coordinator._process_sessions_data([changed])
+            changed = {
+                **frame,
+                "TranscodingInfo": {**frame["TranscodingInfo"], "VideoEncoderIsHardware": False},
+            }
+            coordinator._process_sessions_data([changed])
 
-        assert coordinator.data["device-1"].transcoding_class == "mixed"
-        global_listener.assert_called_once()
-        device_listener.assert_not_called()
-        assert coordinator.data["device-1"].transcoding_class == "mixed"
+            assert coordinator.data["device-1"].transcoding_class == "mixed"
+            global_listener.assert_called_once()
+            device_listener.assert_not_called()
+            assert coordinator.data["device-1"].transcoding_class == "mixed"
 
-        # An identical snapshot after the telemetry update is not publishable.
-        assert not coordinator._has_publishable_change(coordinator.data, coordinator.data)
-        assert (
-            next(
-                session
-                for session in coordinator.transcoding_sessions.values()
-                if session.session_id == "session-1"
-            ).transcoding_class
-            == "mixed"
-        )
+            # An identical snapshot after the telemetry update is not publishable.
+            assert not coordinator._has_publishable_change(coordinator.data, coordinator.data)
+            assert (
+                next(
+                    session
+                    for session in coordinator.transcoding_sessions.values()
+                    if session.session_id == "session-1"
+                ).transcoding_class
+                == "mixed"
+            )
+        finally:
+            await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_poll_telemetry_change_publishes_current_entity_snapshot(
@@ -2164,27 +2177,30 @@ class TestCoordinatorTranscodingTelemetry:
         coordinator = EmbyDataUpdateCoordinator(
             hass, mock_emby_client, "server", "Server", mock_config_entry
         )
-        await coordinator.async_refresh()
-        previous = coordinator.transcoding_sessions
-        listener_observations: list[dict[str, object] | None] = []
-        coordinator.async_add_listener(
-            lambda: listener_observations.append(
-                {
-                    "success": coordinator.last_update_success,
-                    "telemetry": coordinator.transcoding_sessions,
-                }
+        try:
+            await coordinator.async_refresh()
+            previous = coordinator.transcoding_sessions
+            listener_observations: list[dict[str, object] | None] = []
+            coordinator.async_add_listener(
+                lambda: listener_observations.append(
+                    {
+                        "success": coordinator.last_update_success,
+                        "telemetry": coordinator.transcoding_sessions,
+                    }
+                )
             )
-        )
 
-        mock_emby_client.async_get_sessions.return_value = [valid, malformed]
-        await coordinator.async_refresh()
+            mock_emby_client.async_get_sessions.return_value = [valid, malformed]
+            await coordinator.async_refresh()
 
-        assert coordinator.last_update_success
-        assert coordinator._transcoding_sessions == previous
-        assert coordinator.transcoding_sessions is not None
-        assert len(coordinator.transcoding_sessions) == 1
-        assert next(iter(coordinator.transcoding_sessions.values())).session_id == "transcoding"
-        assert listener_observations == []
+            assert coordinator.last_update_success
+            assert coordinator._transcoding_sessions == previous
+            assert coordinator.transcoding_sessions is not None
+            assert len(coordinator.transcoding_sessions) == 1
+            assert next(iter(coordinator.transcoding_sessions.values())).session_id == "transcoding"
+            assert listener_observations == []
+        finally:
+            await coordinator.async_shutdown()
 
 
 class TestCoordinatorIgnoreWebPlayers:

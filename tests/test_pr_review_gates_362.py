@@ -54,7 +54,7 @@ LANE_JOB = "core-lanes"
 # per-leg matching, so the simulations use the real names.
 TEST_RUN = {"name": "test (3.13)", "status": "completed", "conclusion": "success"}
 MINIMUM_RUN = {
-    "name": "core-lanes (minimum, 2025.11.3, 0.13.297, 3.13, pycares<5)",
+    "name": "core-lanes (minimum, 2026.8.0, 0.13.354, 3.14.2)",
     "status": "completed",
     "conclusion": "success",
 }

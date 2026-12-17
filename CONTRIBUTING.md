@@ -39,7 +39,7 @@ See [Reporting Issues](docs/TROUBLESHOOTING.md#reporting-issues) for detailed in
 
 ### Prerequisites
 
-- Python 3.13+
+- Python 3.13 for the pinned legacy regression lane; Python 3.14.2 or later for supported Core versions
 - Home Assistant development environment
 - Git
 
@@ -49,8 +49,8 @@ See [Reporting Issues](docs/TROUBLESHOOTING.md#reporting-issues) for detailed in
 git clone https://github.com/troykelly/homeassistant-emby.git
 cd homeassistant-emby
 
-# Create virtual environment
-python -m venv venv
+# Create the pinned legacy regression environment
+python3.13 -m venv venv
 source venv/bin/activate  # Linux/Mac
 # or: venv\Scripts\activate  # Windows
 
@@ -74,26 +74,43 @@ pytest tests/test_media_player.py -v
 pytest tests/test_media_player.py::test_play_media -v
 ```
 
-### Current Home Assistant Core acceptance
+### Supported Home Assistant Core acceptance
 
-Use [uv](https://docs.astral.sh/uv/) and a **fresh, separate** Python 3.14
-environment for Home Assistant Core 2026.12.2. The official
-`pytest-homeassistant` package pins the same Core release. Do not install
-`requirements_test.txt` or the legacy pytest plugin in this environment; keep
-the pinned development and CI setup above unchanged.
-
-From the repository root, with `.venv` unused:
+The minimum CI lane uses Python 3.14.2, Home Assistant Core 2026.8.0,
+matching Core stubs, and `pytest-homeassistant-custom-component==0.13.354`.
+Use this environment for linting, formatting, and type checking as well as testing:
 
 ```bash
-uv venv --python 3.14 .venv
-uv pip install --python .venv/bin/python 'pytest-homeassistant==2026.12.2' 'pytest-cov==7.1.0'
+uv venv --python 3.14.2 .venv-minimum
+uv pip install --python .venv-minimum/bin/python -r requirements_test_base.txt \
+  'homeassistant==2026.8.0' 'pytest-homeassistant-custom-component==0.13.354' \
+  'homeassistant-stubs==2026.8.0'
+uv pip check --python .venv-minimum/bin/python
+.venv-minimum/bin/python -m pytest tests/ \
+  --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
+```
+
+The pinned Python 3.13 lane still runs the pre-2026.8 shared-device regression.
+
+#### Current stable Core
+
+Use [uv](https://docs.astral.sh/uv/) and a **fresh, separate** Python 3.14.2 or later
+environment for Home Assistant Core 2026.12.2. The official
+`pytest-homeassistant` package pins the same Core release. Do not install
+`requirements_test.txt` or the legacy pytest plugin in this environment.
+
+From the repository root:
+
+```bash
+uv venv --python '>=3.14.2,<3.15' .venv-stable
+uv pip install --python .venv-stable/bin/python 'pytest-homeassistant==2026.12.2' 'pytest-cov==7.1.0' pyyaml
 
 # Full suite with the same coverage threshold as CI
-.venv/bin/python -m pytest -p pytest_homeassistant tests/ \
+.venv-stable/bin/python -m pytest -p pytest_homeassistant tests/ \
   --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
 
 # Device registry and DeviceInfo regressions (#352)
-.venv/bin/python -m pytest -p pytest_homeassistant -ra \
+.venv-stable/bin/python -m pytest -p pytest_homeassistant -ra \
   tests/test_device_links_352.py tests/test_image_discovery.py
 ```
 
@@ -108,14 +125,14 @@ to the pre-2026.8 shared registry is skipped in the targeted run.
 ### Type Checking
 
 ```bash
-mypy custom_components/embymedia/
+.venv-minimum/bin/mypy custom_components/embymedia/
 ```
 
 ### Linting
 
 ```bash
-ruff check custom_components/embymedia/
-ruff format custom_components/embymedia/
+.venv-minimum/bin/ruff check custom_components/embymedia/ tests/
+.venv-minimum/bin/ruff format --check custom_components/embymedia/ tests/
 ```
 
 ## Development Guidelines

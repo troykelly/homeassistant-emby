@@ -65,18 +65,21 @@ async def test_ws_drop_with_listener_arms_refresh(hass: HomeAssistant) -> None:
         config_entry=entry,
         scan_interval=SCAN_INTERVAL,
     )
-    # Adding the first listener already arms the timer in HA, so clear it
-    # first. Otherwise the final assert would pass without the re-arm call.
-    coordinator.async_add_listener(lambda: None)
-    coordinator._async_unsub_refresh()
-    assert coordinator._unsub_refresh is None
+    try:
+        # Adding the first listener already arms the timer in HA, so clear it
+        # first. Otherwise the final assert would pass without the re-arm call.
+        coordinator.async_add_listener(lambda: None)
+        coordinator._async_unsub_refresh()
+        assert coordinator._unsub_refresh is None
 
-    with patch.object(
-        coordinator,
-        "_schedule_refresh",
-        wraps=coordinator._schedule_refresh,
-    ) as spy_schedule:
-        coordinator._handle_websocket_connection(False)
+        with patch.object(
+            coordinator,
+            "_schedule_refresh",
+            wraps=coordinator._schedule_refresh,
+        ) as spy_schedule:
+            coordinator._handle_websocket_connection(False)
 
-    spy_schedule.assert_called_once_with()
-    assert coordinator._unsub_refresh is not None
+        spy_schedule.assert_called_once_with()
+        assert coordinator._unsub_refresh is not None
+    finally:
+        await coordinator.async_shutdown()

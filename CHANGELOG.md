@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Emby Media now requires Home Assistant Core 2026.8.0 or later (#352). [Back up and upgrade Home Assistant first](docs/INSTALLATION.md#upgrade-from-home-assistant-before-202680), or keep Emby Media v0.9.21 if you cannot upgrade Core.
+- Core splits clients shared by multiple Emby servers into one device per server. Emby Media links each client device to its own server across reloads without changing entity IDs. Review automations that target a shared device ID.
+
 ## [0.9.21]
 
 ### Supported versions

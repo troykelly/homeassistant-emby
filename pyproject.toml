@@ -8,7 +8,7 @@ version = "0.9.21"
 description = "Home Assistant integration for Emby Media Server"
 readme = "README.md"
 license = {text = "Apache-2.0"}
-requires-python = ">=3.13"
+requires-python = ">=3.14.2"
 authors = [
     {name = "Troy Kelly", email = "troy@troykelly.com"}
 ]
@@ -16,7 +16,6 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: End Users/Desktop",
     "License :: OSI Approved :: Apache Software License",
-    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
     "Topic :: Home Automation",
 ]
@@ -36,7 +35,7 @@ log_cli_level = "DEBUG"
 norecursedirs = ["tests/live"]
 
 [tool.mypy]
-python_version = "3.13"
+python_version = "3.14"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
@@ -66,7 +65,7 @@ module = "aiohttp.*"
 ignore_missing_imports = true
 
 [tool.ruff]
-target-version = "py313"
+target-version = "py314"
 line-length = 100
 
 [tool.ruff.lint]

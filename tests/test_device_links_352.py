@@ -9,6 +9,8 @@ integration keeps its identifiers on every version and does not move rows.
 from __future__ import annotations
 
 from collections.abc import Generator
+from dataclasses import is_dataclass
+from importlib.metadata import version
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -23,9 +25,11 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers import restore_state as rs
+from packaging.version import Version
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_API_KEY, CONF_VERIFY_SSL, DOMAIN
+from custom_components.embymedia.media_player import EmbyMediaPlayer
 from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
@@ -41,6 +45,12 @@ per_entry_registry = pytest.mark.skipif(
 shared_registry = pytest.mark.skipif(
     HAS_PER_ENTRY_DEVICES, reason="needs the shared device registry (before HA 2026.8)"
 )
+
+
+def test_core_2026_8_and_later_runs_per_entry_regressions() -> None:
+    """Do not silently skip modern registry regressions on a supported Core."""
+    if Version(version("homeassistant")) >= Version("2026.8.0"):
+        assert HAS_PER_ENTRY_DEVICES
 
 
 @pytest.fixture(autouse=True)
@@ -160,6 +170,23 @@ async def test_same_client_on_two_servers_keeps_own_parent(
     assert "via_device" not in caplog.text
 
 
+@per_entry_registry
+async def test_client_device_info_uses_core_runtime_type(hass: HomeAssistant) -> None:
+    """Construct Core's DeviceInfo and link the client to this entry's device."""
+    entries = _add_entries(hass)
+    await _setup(hass, entries)
+    for entry, server_id in zip(entries, SERVERS, strict=True):
+        coordinator = entry.runtime_data.session_coordinator
+        info = EmbyMediaPlayer(coordinator, CLIENT_ID).device_info
+        assert type(info) is (dr.DeviceInfo if is_dataclass(dr.DeviceInfo) else dict)
+        parent_id = _device(hass, entry, server_id).id
+        if is_dataclass(info):
+            assert info.via_device_id == parent_id
+        else:
+            assert info["via_device_id"] == parent_id
+    _assert_own_parents(hass, entries)
+
+
 def _legacy_device(
     device_id: str, identifier: str, entry_ids: list[str], via_device_id: str | None
 ) -> dict[str, object]:
@@ -249,12 +276,14 @@ async def test_legacy_shared_client_row_is_split_by_core(
             "deleted_devices": [],
         },
     }
+    legacy_entities = {server_id: _legacy_media_player(server_id) for server_id in SERVERS}
+    legacy_entity_ids = {server_id: row["entity_id"] for server_id, row in legacy_entities.items()}
     hass_storage[er.STORAGE_KEY] = {
         "version": 1,
         "minor_version": 20,
         "key": er.STORAGE_KEY,
         "data": {
-            "entities": [_legacy_media_player(server_id) for server_id in SERVERS],
+            "entities": list(legacy_entities.values()),
             "deleted_entities": [],
         },
     }
@@ -262,18 +291,32 @@ async def test_legacy_shared_client_row_is_split_by_core(
     for registry in (ar, cr, dr, er, fr, ir, lr, rs):
         await registry.async_load(hass)
 
+    # Core, not the integration setup, splits the stored row and moves its entities.
+    split_ids = [_device(hass, entry, CLIENT_ID).id for entry in entries]
+    assert len(set(split_ids)) == len(entries)
+    for server_id, split_id in zip(SERVERS, split_ids, strict=True):
+        entity = _media_player(hass, server_id)
+        assert entity.device_id == split_id
+        assert entity.id == legacy_entities[server_id]["id"]
+        assert entity.entity_id == legacy_entity_ids[server_id]
+
     await _setup(hass, entries)
 
     client_ids = _assert_own_parents(hass, entries)
+    assert client_ids == split_ids
     for server_id in SERVERS:
         entity = _media_player(hass, server_id)
         assert entity.id == f"entity-{server_id}"
-        assert entity.entity_id == f"media_player.{server_id.replace('-', '_')}"
+        assert entity.entity_id == legacy_entity_ids[server_id]
 
     for entry in entries:
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
     assert _assert_own_parents(hass, entries) == client_ids
+    for server_id in SERVERS:
+        entity = _media_player(hass, server_id)
+        assert entity.id == legacy_entities[server_id]["id"]
+        assert entity.entity_id == legacy_entity_ids[server_id]
 
 
 @shared_registry

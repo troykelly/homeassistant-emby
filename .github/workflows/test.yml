@@ -10,6 +10,7 @@ on:
 
 jobs:
   test:
+    # Historical Core 2026.2.3 runtime regression, not the supported floor.
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -34,23 +35,6 @@ jobs:
           python -c "import sys; print('Python', sys.version)"
           pip show homeassistant pytest-homeassistant-custom-component | grep -E '^(Name|Version):'
 
-      # Each gate below is a required, independent step. `if: always()` lets
-      # every gate run even when an earlier gate fails, so each failure is
-      # reported separately. The job still fails if any gate fails, because
-      # no gate uses continue-on-error.
-
-      - name: Run ruff check
-        if: always()
-        run: ruff check custom_components/embymedia tests
-
-      - name: Run ruff format check
-        if: always()
-        run: ruff format --check custom_components/embymedia tests
-
-      - name: Run mypy
-        if: always()
-        run: mypy custom_components/embymedia
-
       - name: Run tests
         if: always()
         run: pytest tests/ --cov=custom_components.embymedia --cov-report=xml --cov-fail-under=100
@@ -70,23 +54,22 @@ jobs:
   # can install, which keeps Core coverage ahead of the pinned lane. Each lane
   # declares the Python version that Core release supports.
   #
-  # A current stable Core lane is deliberately not a gate here yet: the newest
-  # pytest-homeassistant-custom-component release pins
-  # homeassistant==2026.10.4 with SQLAlchemy==2.0.54, while current stable Core
-  # requires SQLAlchemy 2.1.x and Python >= 3.14.2, so that combination cannot be
-  # installed. That stays a tracked blocker on issue #362 rather than a
-  # permanently red lane.
+  # The legacy pytest-homeassistant-custom-component plugin only supports up
+  # to Core 2026.10.4 with SQLAlchemy 2.0.x. To test current stable Core, use the
+  # separate official pytest-homeassistant procedure in CONTRIBUTING.md.
   core-lanes:
-    runs-on: ubuntu-latest
+    # setup-python publishes the minimum lane's Python 3.14.2 for Ubuntu 24.04,
+    # but not for Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         lane:
           - name: minimum
-            homeassistant: "2025.11.3"
-            plugin: "0.13.297"
-            python-version: "3.13"
-            extra-deps: "pycares<5"
+            homeassistant: "2026.8.0"
+            plugin: "0.13.354"
+            python-version: "3.14.2"
+            extra-deps: "homeassistant-stubs==2026.8.0"
           - name: latest-plugin-support
             homeassistant: "2026.10.4"
             plugin: "0.13.375"
@@ -111,21 +94,35 @@ jobs:
       - name: Install ${{ matrix.lane.name }} lane dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements_test.txt
           # Split the lane's extra requirement specifiers on whitespace, so each
           # one reaches pip as its own argument and an empty value adds none.
           # The matrix values must stay bare pip specifiers (no embedded quote
           # characters), otherwise pip rejects them as invalid requirements.
           read -r -a extra_deps <<<"${EXTRA_DEPS:-}"
-          pip install \
+          pip install -r requirements_test_base.txt \
             "homeassistant==${HA_VERSION}" \
             "pytest-homeassistant-custom-component==${PLUGIN_VERSION}" \
             ${extra_deps[@]+"${extra_deps[@]}"}
+          pip check
 
       - name: Print resolved ${{ matrix.lane.name }} lane versions
         run: |
           python -c "import sys; print('Python', sys.version, 'lane', '${{ matrix.lane.name }}')"
           pip show homeassistant pytest-homeassistant-custom-component | grep -E '^(Name|Version):'
+
+      # Lint and type-check against the supported floor, not the legacy
+      # runtime regression lane. Every gate runs independently, even on failure.
+      - name: Run ruff check
+        if: always() && matrix.lane.name == 'minimum'
+        run: ruff check custom_components/embymedia tests
+
+      - name: Run ruff format check
+        if: always() && matrix.lane.name == 'minimum'
+        run: ruff format --check custom_components/embymedia tests
+
+      - name: Run mypy
+        if: always() && matrix.lane.name == 'minimum'
+        run: mypy custom_components/embymedia
 
       - name: Run tests (${{ matrix.lane.name }} Core lane)
         if: always()

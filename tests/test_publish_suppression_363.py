@@ -9,13 +9,16 @@ playback events (Issue #285) must keep working.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Unpack
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from typing_extensions import TypedDict
+
+from custom_components.embymedia.const import EmbyNowPlayingItem, EmbyPlayState, EmbySessionResponse
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import AsyncIterator, Callable
 
     from homeassistant.core import HomeAssistant
 
@@ -26,9 +29,22 @@ LISTENER_COUNT = 63
 FRAME_REPLAYS = 100
 
 
-def _frame(**overrides: Any) -> dict[str, Any]:
+class SessionFramePatch(TypedDict, total=False, closed=True):
+    """Fields that this test suite overrides in a valid session response."""
+
+    Id: str
+    DeviceId: str
+    DeviceName: str
+    ApplicationVersion: str
+    SupportedCommands: list[str]
+    LastActivityDate: str
+    NowPlayingItem: EmbyNowPlayingItem
+    PlayState: EmbyPlayState
+
+
+def _frame(**overrides: Unpack[SessionFramePatch]) -> EmbySessionResponse:
     """Build a raw Emby session frame for a healthy, remote-controllable client."""
-    frame: dict[str, Any] = {
+    return {
         "Id": "sess-1",
         "DeviceId": "device-1",
         "DeviceName": "Living Room",
@@ -39,16 +55,17 @@ def _frame(**overrides: Any) -> dict[str, Any]:
         "UserName": "alice",
         "SupportedCommands": ["SetVolume", "Mute"],
         "LastActivityDate": "2026-12-05T10:00:00.000Z",
+        **overrides,
     }
-    frame.update(overrides)
-    return frame
 
 
-def _playing_frame(play_state: dict[str, Any] | None = None, **overrides: Any) -> dict[str, Any]:
+def _playing_frame(
+    play_state: EmbyPlayState | None = None, **overrides: Unpack[SessionFramePatch]
+) -> EmbySessionResponse:
     """Build a frame with an active item; PlayState and top-level fields may be overridden."""
-    state: dict[str, Any] = {"PositionTicks": 600_000_000, "IsPaused": False, "CanSeek": True}
+    state: EmbyPlayState = {"PositionTicks": 600_000_000, "IsPaused": False, "CanSeek": True}
     state.update(play_state or {})
-    frame: dict[str, Any] = {
+    frame: SessionFramePatch = {
         "NowPlayingItem": {"Id": "item-1", "Name": "Test Movie", "Type": "Movie"},
         "PlayState": state,
     }
@@ -56,21 +73,27 @@ def _playing_frame(play_state: dict[str, Any] | None = None, **overrides: Any) -
     return _frame(**frame)
 
 
-def _make_coordinator(
+@pytest.fixture
+async def coordinator(
     hass: HomeAssistant,
     mock_emby_client: MagicMock,
     mock_config_entry: MagicMock,
-) -> EmbyDataUpdateCoordinator:
+) -> AsyncIterator[EmbyDataUpdateCoordinator]:
+    """Stop real coordinator timers before the event loop closes."""
     from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
     mock_emby_client.async_get_sessions = AsyncMock(return_value=[])
-    return EmbyDataUpdateCoordinator(
+    instance = EmbyDataUpdateCoordinator(
         hass=hass,
         client=mock_emby_client,
         server_id="server-363",
         server_name="Test Server",
         config_entry=mock_config_entry,
     )
+    try:
+        yield instance
+    finally:
+        await instance.async_shutdown()
 
 
 def _count_listener_calls(coordinator: EmbyDataUpdateCoordinator) -> MagicMock:
@@ -86,16 +109,13 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_100_identical_websocket_frames_publish_once(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """100 identical Sessions frames after setup invoke the 63 listeners zero times.
 
         Issue #363 scale: 63 synthetic listeners x 100 identical frames gave
         6,300 callback invocations before this change.
         """
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         listeners = [MagicMock() for _ in range(LISTENER_COUNT)]
         for listener in listeners:
             coordinator.async_add_listener(listener)
@@ -114,12 +134,9 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_change_for_one_client_only_notifies_that_client(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A changed session notifies only listeners registered for that device."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data(
             [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")],
         )
@@ -143,12 +160,9 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_last_activity_change_does_not_notify_other_device(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Metadata-only activity does not notify a stable device listener."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data(
             [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
         )
@@ -170,12 +184,10 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_poll_change_notifies_only_changed_device(
         self,
-        hass: HomeAssistant,
         mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Poll updates use the same device-scoped fan-out as pushed frames."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         mock_emby_client.async_get_sessions = AsyncMock(
             return_value=[_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
         )
@@ -195,12 +207,9 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_identical_frames_do_not_replace_coordinator_data(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Suppressed frames keep the already-published data object."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         published = coordinator.data
 
@@ -211,12 +220,9 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_last_activity_only_change_does_not_publish(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A changing LastActivityDate alone is not exposed state, so no publish."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         listener = _count_listener_calls(coordinator)
 
@@ -229,12 +235,10 @@ class TestUnchangedSnapshotSuppression:
     @pytest.mark.asyncio
     async def test_identical_polling_refresh_does_not_notify_listeners(
         self,
-        hass: HomeAssistant,
         mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """The poll path keeps the already-published dict for unchanged data."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         mock_emby_client.async_get_sessions = AsyncMock(
             return_value=[copy.deepcopy(_frame())],
         )
@@ -255,12 +259,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_first_snapshot_publishes(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """The first snapshot publishes even when it is empty."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         listener = _count_listener_calls(coordinator)
 
         coordinator._process_sessions_data([])
@@ -271,12 +272,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_offline_to_healthy_with_equal_data_publishes(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A recovering coordinator publishes equal data so entities leave unavailable."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         coordinator.last_update_success = False
         listener = _count_listener_calls(coordinator)
@@ -289,14 +287,12 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_poll_recovery_notifies_unchanged_device_listener(
         self,
-        hass: HomeAssistant,
         mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Unchanged device entities leave unavailable after poll recovery."""
         from custom_components.embymedia.exceptions import EmbyConnectionError
 
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         frames = [_frame(), _frame(Id="sess-2", DeviceId="device-2", DeviceName="Kitchen")]
         mock_emby_client.async_get_sessions = AsyncMock(return_value=frames)
         await coordinator.async_refresh()
@@ -318,12 +314,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_device_added_publishes(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A new device changes the device set and publishes."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         listener = _count_listener_calls(coordinator)
 
@@ -337,12 +330,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_position_timestamp_tracks_pause_and_session_identity(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A pause and a fresh session reset equal-position timestamps."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_playing_frame()])
         first = coordinator.position_updated_at("device-1", 60.0)
         assert coordinator.position_updated_at("device-1", 60.0) == first
@@ -359,12 +349,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_position_timestamp_resets_after_stop_and_device_removal(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Stopped and removed devices cannot retain a previous playback timestamp."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_playing_frame()])
         initial = coordinator.position_updated_at("device-1", 60.0)
         coordinator._process_sessions_data([_frame()])
@@ -378,12 +365,9 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_device_removed_publishes(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """A removed device changes the device set and publishes."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         listener = _count_listener_calls(coordinator)
 
@@ -421,13 +405,10 @@ class TestPublicationPreserved:
     @pytest.mark.asyncio
     async def test_real_state_change_publishes(
         self,
-        hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
-        change: Callable[[], dict[str, Any]],
+        coordinator: EmbyDataUpdateCoordinator,
+        change: Callable[[], EmbySessionResponse],
     ) -> None:
         """Position, seek, pause, volume, item, name, version and command changes publish."""
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_playing_frame()])
         listener = _count_listener_calls(coordinator)
 
@@ -443,19 +424,17 @@ class TestPlaybackEventsPreserved:
     async def test_playback_started_fires_and_publishes(
         self,
         hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Starting playback fires playback_started and publishes."""
         from homeassistant.helpers import entity_registry as er
 
         from custom_components.embymedia.const import DOMAIN
 
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_frame()])
         entity_reg = er.async_get(hass)
         entity_reg.async_get_or_create("media_player", DOMAIN, "server-363_device-1")
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, object]] = []
         hass.bus.async_listen(f"{DOMAIN}_event", lambda e: events.append(e.data))
         listener = _count_listener_calls(coordinator)
 
@@ -469,19 +448,17 @@ class TestPlaybackEventsPreserved:
     async def test_identical_frames_fire_no_playback_events(
         self,
         hass: HomeAssistant,
-        mock_emby_client: MagicMock,
-        mock_config_entry: MagicMock,
+        coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
         """Replaying identical playing frames fires no events and publishes nothing."""
         from homeassistant.helpers import entity_registry as er
 
         from custom_components.embymedia.const import DOMAIN
 
-        coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         coordinator._process_sessions_data([_playing_frame()])
         entity_reg = er.async_get(hass)
         entity_reg.async_get_or_create("media_player", DOMAIN, "server-363_device-1")
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, object]] = []
         hass.bus.async_listen(f"{DOMAIN}_event", lambda e: events.append(e.data))
         listener = _count_listener_calls(coordinator)
 
