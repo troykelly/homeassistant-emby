@@ -7,8 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.21]
+
+### Supported versions
+- Home Assistant Core 2025.11.3 remains the declared minimum. Earlier tests covered it, and it is the minimum CI lane; no v0.9.21 result is claimed here.
+- Home Assistant Core 2026.2.3 remains the pinned test version; it was tested with the full offline suite for this release candidate.
+- Home Assistant Core 2026.10.4 is the latest Core in the legacy pytest plugin's CI lanes. Earlier tests covered it; no v0.9.21 result is claimed here.
+- Home Assistant Core 2026.12.2 passed the full offline suite with the official `pytest-homeassistant` plugin and real Core test fixtures. This is separate from the legacy CI lanes and does not verify a live installation.
+- Emby Server 4.9.1.90 remains the documented minimum; it was not tested for this release.
+- Emby Server 4.10.2.0 was tested offline with sanitized read-only API fixtures (#524, #559, #565) and a sanitized paused-session WebSocket replay (#493). These are not live acceptance tests.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- The discovery changes for #554 were not verified live against the reporter's library. There is no user-configurable request timeout, and setup still waits for the required coordinator refreshes.
+- On Home Assistant versions before 2026.8, a client reported by two Emby servers appears as one shared device linked to the server set up last (#352).
+- No live Emby playback or control acceptance was performed for this release (#362).
+- The artwork proxy does not map Home Assistant users to Emby profiles or enforce profile access. Artwork timeout and cross-profile isolation remain unverified for v0.9.21; the earlier signed-proxy load test is historical evidence only and did not establish isolation (#494).
+- A blank artwork preview remains unreproduced (#509).
+
 ### Fixed
-- Media players no longer wait for the first optional discovery refresh. Discovery lists and the in-progress count have a 60-second request timeout; the general default remains 30 seconds (#554).
+- Media players no longer wait for the first optional discovery refresh. The initial queue runs in the background after platform setup, with at most two users refreshing at a time per config entry; unload cancels that work. The two-user limit does not apply to ordinary polling (#554, #557).
+- The Next Up, Continue Watching, Recently Added, and Suggestions lists and the `IsResumable` in-progress count have a 60-second request timeout. Ordinary API requests retain the 30-second default, including the Favorites, played, and playlist counts (#554, #557).
+
+### Tests and CI
+- Adapt discovery image tests to the `DeviceInfo` dataclass and support the official Home Assistant pytest plugin (#558, #564).
+- Add required Core CI lanes and an offline Emby acceptance matrix. Check that fixture replays exercise the recorded API surfaces and item IDs (#559, #565).
+- Add an LLAP fallback for PR reviews when Sonnet capacity is exhausted (#561).
+
+The release workflow packages only the integration directory in `embymedia.zip`, including the versioned manifest. It does not package these notes, test fixtures, or CI files.
 
 ## [0.9.20]
 
