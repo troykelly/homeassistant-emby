@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.components.notify import NotifyEntityFeature
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.exceptions import EmbyError
 from custom_components.embymedia.models import EmbySession
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from custom_components.embymedia.notify import EmbyNotifyEntity

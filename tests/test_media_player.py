@@ -2867,14 +2867,13 @@ class TestMediaStreamStateExposure:
         mock_coordinator: MagicMock,
     ) -> None:
         """Stream attributes appear in the entity state while playing."""
-        from pytest_homeassistant_custom_component.common import MockEntityPlatform
-
         from custom_components.embymedia.media_player import EmbyMediaPlayer
         from custom_components.embymedia.models import (
             EmbyMediaItem,
             EmbyMediaStream,
             MediaType,
         )
+        from tests.ha_test_support import MockEntityPlatform
 
         session = MagicMock()
         session.client_name = "Living Room TV"
@@ -2923,9 +2922,8 @@ class TestMediaStreamStateExposure:
         mock_coordinator: MagicMock,
     ) -> None:
         """Stream attribute keys are omitted from state when nothing is playing."""
-        from pytest_homeassistant_custom_component.common import MockEntityPlatform
-
         from custom_components.embymedia.media_player import EmbyMediaPlayer
+        from tests.ha_test_support import MockEntityPlatform
 
         mock_coordinator.get_session.return_value = None
 

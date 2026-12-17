@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_IGNORED_DEVICES, DOMAIN
 from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+from tests.ha_test_support import MockConfigEntry
 
 
 def _session(session_id: str, device_id: str, device_name: str) -> dict[str, object]:

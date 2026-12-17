@@ -29,7 +29,6 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -49,6 +48,7 @@ from custom_components.embymedia.services import (
     SERVICE_SEND_COMMAND,
     _execute_parallel,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
 

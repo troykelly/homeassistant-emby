@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -20,6 +19,7 @@ from custom_components.embymedia.const import (
     EmbyScheduledTask,
     EmbyVirtualFolder,
 )
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     pass

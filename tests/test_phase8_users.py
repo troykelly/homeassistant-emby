@@ -8,13 +8,13 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
     CONF_USER_ID,
     DOMAIN,
 )
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from custom_components.embymedia.const import EmbyConfigEntry

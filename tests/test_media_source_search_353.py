@@ -26,10 +26,10 @@ from homeassistant.components.media_source import (
     Unresolvable,
 )
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
+from tests.ha_test_support import MockConfigEntry
 
 SERVER_A = "server-a"
 SERVER_B = "server-b"

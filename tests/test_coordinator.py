@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import UpdateFailed
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -22,6 +21,7 @@ from custom_components.embymedia.exceptions import (
     EmbyConnectionError,
 )
 from custom_components.embymedia.metrics import MetricsCollector
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from custom_components.embymedia.const import EmbyConfigEntry

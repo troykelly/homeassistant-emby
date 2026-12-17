@@ -15,7 +15,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -31,6 +30,7 @@ from custom_components.embymedia.coordinator_sensors import (
     EmbyLibraryCoordinator,
     EmbyServerCoordinator,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
 

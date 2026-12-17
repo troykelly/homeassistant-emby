@@ -11,10 +11,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+from tests.ha_test_support import MockConfigEntry
 
 SCAN_INTERVAL = 30
 

@@ -21,6 +21,8 @@ from custom_components.embymedia.image_discovery import (
     EmbySuggestionsImage,
 )
 
+from .conftest import device_info_fields
+
 if TYPE_CHECKING:
     pass
 
@@ -176,8 +178,7 @@ class TestEmbyNextUpImage:
     ) -> None:
         """Test device_info links to server."""
         image = EmbyNextUpImage(mock_hass, mock_coordinator, "Emby Server")
-        device_info = image.device_info
-        assert device_info is not None
+        device_info = device_info_fields(image.device_info)
         assert device_info["identifiers"] == {(DOMAIN, "server123")}
         assert device_info["name"] == "Emby Server"
 

@@ -7,10 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import (
-    MockConfigEntry,
-    async_capture_events,
-)
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -20,6 +16,10 @@ from custom_components.embymedia.const import (
     EmbyUserChangedData,
     EmbyUserDataChangedData,
     EmbyUserDataChangedItemData,
+)
+from tests.ha_test_support import (
+    MockConfigEntry,
+    async_capture_events,
 )
 
 if TYPE_CHECKING:

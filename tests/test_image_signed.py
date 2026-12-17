@@ -13,7 +13,6 @@ import pytest
 from aiohttp import web
 from homeassistant.components.http.auth import SIGN_QUERY_PARAM
 from homeassistant.helpers.http import request_handler_factory
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.image_proxy import (
@@ -22,6 +21,7 @@ from custom_components.embymedia.image_proxy import (
     async_setup_image_proxy,
     async_sign_image_path,
 )
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

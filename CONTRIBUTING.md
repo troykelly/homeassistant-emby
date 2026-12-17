@@ -74,6 +74,37 @@ pytest tests/test_media_player.py -v
 pytest tests/test_media_player.py::test_play_media -v
 ```
 
+### Current Home Assistant Core acceptance
+
+Use [uv](https://docs.astral.sh/uv/) and a **fresh, separate** Python 3.14
+environment for Home Assistant Core 2026.12.2. The official
+`pytest-homeassistant` package pins the same Core release. Do not install
+`requirements_test.txt` or the legacy pytest plugin in this environment; keep
+the pinned development and CI setup above unchanged.
+
+From the repository root, with `.venv` unused:
+
+```bash
+uv venv --python 3.14 .venv
+uv pip install --python .venv/bin/python 'pytest-homeassistant==2026.12.2' 'pytest-cov==7.1.0'
+
+# Full suite with the same coverage threshold as CI
+.venv/bin/python -m pytest -p pytest_homeassistant tests/ \
+  --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
+
+# Device registry and DeviceInfo regressions (#352)
+.venv/bin/python -m pytest -p pytest_homeassistant -ra \
+  tests/test_device_links_352.py tests/test_image_discovery.py
+```
+
+Keep `-p pytest_homeassistant` before the test paths. It imports Core before
+pytest auto-loads plugins such as `respx`, which can otherwise import `httpx`
+before Core installs its `httpx2` alias. Both commands use the real Core and
+its test fixtures, not a live Home Assistant or Emby instance. On current
+Core, the registry tests cover per-entry client devices, their parent links
+after reload, and migration from a shared registry row. Only the test specific
+to the pre-2026.8 shared registry is skipped in the targeted run.
+
 ### Type Checking
 
 ```bash

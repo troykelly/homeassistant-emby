@@ -18,13 +18,13 @@ from homeassistant.core import HomeAssistant
 from custom_components.embymedia.const import DOMAIN
 
 if TYPE_CHECKING:
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_test_support import MockConfigEntry
 
 
 @pytest.fixture
 def mock_config_entry() -> MockConfigEntry:
     """Create a mock config entry for testing."""
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
+    from tests.ha_test_support import MockConfigEntry
 
     return MockConfigEntry(
         domain=DOMAIN,

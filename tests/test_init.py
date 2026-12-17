@@ -13,7 +13,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
@@ -33,6 +32,7 @@ from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import (
     add_coordinator_mocks,

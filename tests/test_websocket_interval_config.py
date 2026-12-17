@@ -12,7 +12,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -23,6 +22,7 @@ from custom_components.embymedia.const import (
     MAX_WEBSOCKET_INTERVAL,
     MIN_WEBSOCKET_INTERVAL,
 )
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

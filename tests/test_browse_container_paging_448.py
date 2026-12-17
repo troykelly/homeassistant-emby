@@ -24,11 +24,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from homeassistant.components.media_source import BrowseMediaSource, MediaSourceItem
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyBrowseItem
 from custom_components.embymedia.media_source import BROWSE_PAGE_SIZE, EmbyMediaSource
+from tests.ha_test_support import MockConfigEntry
 
 SERVER_ID = "test-server-id-448"
 USER_ID = "user-448"
