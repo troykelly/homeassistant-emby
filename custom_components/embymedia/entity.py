@@ -100,7 +100,8 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         else:
             fields["via_device"] = (DOMAIN, self.coordinator.server_id)
 
-        return fields
+        # Newer Core releases use a dataclass rather than a TypedDict.
+        return DeviceInfo(**fields)
 
     @property
     def unique_id(self) -> str:

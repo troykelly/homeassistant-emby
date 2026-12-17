@@ -9,6 +9,7 @@ integration keeps its identifiers on every version and does not move rows.
 from __future__ import annotations
 
 from collections.abc import Generator
+from dataclasses import is_dataclass
 from importlib.metadata import version
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
@@ -28,6 +29,7 @@ from packaging.version import Version
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_API_KEY, CONF_VERIFY_SSL, DOMAIN
+from custom_components.embymedia.media_player import EmbyMediaPlayer
 from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
@@ -166,6 +168,19 @@ async def test_same_client_on_two_servers_keeps_own_parent(
         assert _assert_own_parents(hass, entries) == client_ids
 
     assert "via_device" not in caplog.text
+
+
+@per_entry_registry
+async def test_client_device_info_uses_core_runtime_type(hass: HomeAssistant) -> None:
+    """Construct Core's DeviceInfo and link the client to this entry's device."""
+    entries = _add_entries(hass)
+    await _setup(hass, entries)
+    for entry, server_id in zip(entries, SERVERS, strict=True):
+        coordinator = entry.runtime_data.session_coordinator
+        info = EmbyMediaPlayer(coordinator, CLIENT_ID).device_info
+        assert type(info) is (dr.DeviceInfo if is_dataclass(dr.DeviceInfo) else dict)
+        assert info["via_device_id"] == _device(hass, entry, server_id).id
+    _assert_own_parents(hass, entries)
 
 
 def _legacy_device(
