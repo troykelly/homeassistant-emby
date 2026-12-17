@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Media players no longer wait for the first optional discovery refresh. Discovery lists and the in-progress count have a 60-second request timeout; the general default remains 30 seconds (#554).
+
 ## [0.9.20]
 
 ### Supported versions

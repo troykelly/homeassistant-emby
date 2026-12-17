@@ -273,13 +273,16 @@ def _async_listen_for_consumer_disable(
     return unsubscribe
 
 
-async def _async_refresh_discovery_coordinators(
-    coordinators: dict[str, EmbyDiscoveryCoordinator], server_name: str
+@callback
+def _async_schedule_discovery_refreshes(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+    coordinators: dict[str, EmbyDiscoveryCoordinator],
 ) -> None:
-    """Initialize optional discovery coordinators without blocking entry setup."""
-    del server_name  # retained for compatibility with callers and diagnostics context
+    """Start optional discovery refreshes that Home Assistant cancels on unload."""
     for coordinator in coordinators.values():
-        coordinator.hass.async_create_task(
+        entry.async_create_background_task(
+            hass,
             coordinator.async_refresh(),
             f"embymedia discovery refresh for {coordinator.user_id}",
         )
@@ -362,7 +365,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         families=enabled_server_families(server_id, disabled_unique_ids),
     )
 
-    # Create library coordinator (for library count sensors)
+    # Fetch global counts here. The per-user discovery refresh fetches resumable totals.
     library_coordinator = EmbyLibraryCoordinator(
         hass=hass,
         client=client,
@@ -474,7 +477,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     # Forward setup to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    await _async_refresh_discovery_coordinators(discovery_coordinators, server_name)
+    _async_schedule_discovery_refreshes(hass, entry, discovery_coordinators)
 
     # Start WebSocket for real-time updates only when enabled (#344).
     # When disabled, no connection, reconnect or retry task is created and the
