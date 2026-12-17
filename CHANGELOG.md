@@ -10,14 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.10.0]
 
 ### Breaking changes
-- Emby Media now requires Home Assistant Core 2026.8.0 or later and Python 3.14.2 or later (#352). To upgrade from v0.9.21, [back up and upgrade Home Assistant first](docs/INSTALLATION.md#upgrade-from-home-assistant-before-202680). Keep your existing Emby entries. If you cannot upgrade Core, stay on v0.9.21.
+- Emby Media now requires Home Assistant Core 2026.8.0 or later and Python 3.14.2 or later (#352). To upgrade from v0.9.21, [back up and upgrade Home Assistant first](https://github.com/troykelly/homeassistant-emby/blob/b40077d/docs/INSTALLATION.md#upgrade-from-home-assistant-before-202680). Keep your existing Emby entries. If you cannot upgrade Core, stay on v0.9.21.
 - Core splits clients shared by multiple Emby servers into one device per server. Emby Media links each client device to its own server across reloads without changing entity IDs. Check each client's **Connected via** link and review automations and scripts that target the old shared device ID.
 
 ### Fixed
 - Restore pause, resume, next track, previous track, and stop for remote-capable Emby Web sessions that match the observed capability pattern: they advertise audio and video playback and the expected general commands, but no playstate commands (#568). Existing capability checks for other clients, volume, shuffle, repeat, and seek still apply.
 
 ### Supported versions
-- Home Assistant Core 2026.8.0 is the minimum. It was tested live with Emby Web on [the minimum Core lane](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7823361832). Home Assistant Core 2026.12.2 was tested live as [the current stable Core lane](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7822943021). Both live tests used integration commit `08fe532`, not the final release ZIP.
+- Home Assistant Core 2026.8.0 is the minimum, and Core 2026.12.2 is the current stable version used for acceptance. Both were tested offline on release candidate `2714fd39`: 3,104 passed, 1 skipped, and 100% integration coverage per lane.
+- Live tests on [Core 2026.8.0](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7823361832) and [Core 2026.12.2](https://github.com/troykelly/homeassistant-emby/issues/362#issuecomment-7822943021) used source commit `08fe532`, before the Core floor change. [PR #571](https://github.com/troykelly/homeassistant-emby/pull/571) subsequently changed device-link metadata in `entity.py`, not the Emby Web transport code. The final release code and ZIP were not tested live.
 - Home Assistant Core 2026.10.4 is a separate offline CI compatibility lane, not the current stable Core. Core 2026.2.3 is a historical test pin only. Core versions below 2026.8.0 and Python versions below 3.14.2 are not supported for v0.10.0.
 - Emby Server 4.9.1.90 remains the documented minimum; it was not tested for this release.
 - Emby Server 4.10.2.0 was tested live with an isolated Emby Web client and a generated three-track album on both Core lanes above. Album browse, playback, pause, resume, seek, next/previous track, stop, and client reconnect passed. This did not test an Emby Server restart.
@@ -29,9 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Discovery changes were not verified live against the reporter's library. There is no user-configurable request timeout, and setup still waits for the required coordinator refreshes (#554). A blank artwork preview remains unreproduced (#509).
 
 ### Development
-- The devcontainer startup hook restores an existing onboarded Home Assistant configuration with a separate supported Core runtime. It preserves real component directories and reuses an active listener. This is a development-only change; v0.10.0 depends on [PR #573](https://github.com/troykelly/homeassistant-emby/pull/573) merging first (#572).
+- The devcontainer startup hook restores an existing onboarded Home Assistant configuration with a separate supported Core runtime. It preserves real component directories and reuses an active listener. This development-only change merged in [PR #573](https://github.com/troykelly/homeassistant-emby/pull/573) (`d025320`, #572).
 
-The release workflow packages only the integration directory in `embymedia.zip`, including the versioned manifest. Live results are for the named source commit. The final tag and ZIP still need a separate publication check.
+The release workflow packages only the integration directory in `embymedia.zip`, including the versioned manifest. [Issue #569](https://github.com/troykelly/homeassistant-emby/issues/569) tracks verification of the published tag and ZIP separately from the live source tests.
 
 ## [0.9.21]
 
