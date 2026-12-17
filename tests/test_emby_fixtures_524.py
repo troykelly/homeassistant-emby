@@ -14,13 +14,10 @@ allow-list of fields with synthetic ids and names. These tests:
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
-import sys
 from pathlib import Path
-from types import ModuleType
-from typing import NotRequired, get_type_hints
+from typing import NotRequired, TypedDict, cast, get_type_hints
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -33,31 +30,40 @@ from custom_components.embymedia.const import (
     EmbyServerInfo,
     EmbyUser,
 )
+from scripts import sanitize_emby_fixtures as sanitizer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "sanitize_emby_fixtures.py"
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "emby_4_10_2_0"
 SOURCE_VERSION = "4.10.2.0"
 KINDS = ("system_info", "users", "user_views", "items")
 
 
-def _load_sanitizer() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("sanitize_emby_fixtures", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def _fixture(kind: str) -> object:
-    return json.loads((FIXTURE_DIR / f"{kind}.json").read_text(encoding="utf-8"))
+    payload: object = json.loads((FIXTURE_DIR / f"{kind}.json").read_text(encoding="utf-8"))
+    return payload
+
+
+def _object(payload: object) -> dict[str, object]:
+    assert isinstance(payload, dict)
+    return cast(dict[str, object], payload)
+
+
+def _array(payload: object) -> list[object]:
+    assert isinstance(payload, list)
+    return cast(list[object], payload)
+
+
+def _first_item(payload: object) -> dict[str, object]:
+    return _object(_array(_object(payload)["Items"])[0])
+
+
+def _string(payload: object) -> str:
+    assert isinstance(payload, str)
+    return payload
 
 
 def _manifest() -> dict[str, object]:
-    data = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
-    assert isinstance(data, dict)
-    return data
+    return _object(_fixture("manifest"))
 
 
 # ---------------------------------------------------------------------------
@@ -67,16 +73,14 @@ def _manifest() -> dict[str, object]:
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_committed_fixture_has_only_allow_listed_fields(kind: str) -> None:
-    sanitizer = _load_sanitizer()
     assert sanitizer.disallowed_paths(kind, _fixture(kind)) == []
 
 
 def test_allow_list_check_rejects_an_extra_field() -> None:
-    sanitizer = _load_sanitizer()
-    tampered = _fixture("users")
-    assert isinstance(tampered, list)
-    tampered[0]["LastLoginDate"] = "2026-01-01T00:00:00Z"
-    tampered[0]["Policy"] = {"IsAdministrator": True}
+    tampered = _array(_fixture("users"))
+    user = _object(tampered[0])
+    user["LastLoginDate"] = "2026-01-01T00:00:00Z"
+    user["Policy"] = {"IsAdministrator": True}
     assert sanitizer.disallowed_paths("users", tampered) == [
         "[].LastLoginDate",
         "[].Policy",
@@ -84,11 +88,10 @@ def test_allow_list_check_rejects_an_extra_field() -> None:
 
 
 def test_allow_list_check_rejects_extra_nested_field() -> None:
-    sanitizer = _load_sanitizer()
     tampered = _fixture("items")
-    assert isinstance(tampered, dict)
-    tampered["Items"][0]["UserData"]["LastPlayedDate"] = "2026-01-01T00:00:00Z"
-    tampered["Items"][0]["Path"] = "/srv/media/x.mkv"
+    item = _first_item(tampered)
+    _object(item["UserData"])["LastPlayedDate"] = "2026-01-01T00:00:00Z"
+    item["Path"] = "/srv/media/x.mkv"
     assert sanitizer.disallowed_paths("items", tampered) == [
         "Items[].Path",
         "Items[].UserData.LastPlayedDate",
@@ -96,7 +99,6 @@ def test_allow_list_check_rejects_extra_nested_field() -> None:
 
 
 def test_allow_list_check_rejects_unknown_kind() -> None:
-    sanitizer = _load_sanitizer()
     with pytest.raises(KeyError):
         sanitizer.disallowed_paths("sessions", {})
 
@@ -115,12 +117,12 @@ _FORBIDDEN = re.compile(
 def _strings(node: object, path: str = "") -> list[tuple[str, str]]:
     if isinstance(node, dict):
         out: list[tuple[str, str]] = []
-        for key, value in node.items():
+        for key, value in _object(node).items():
             out.extend(_strings(value, f"{path}.{key}" if path else key))
         return out
     if isinstance(node, list):
         out = []
-        for value in node:
+        for value in _array(node):
             out.extend(_strings(value, f"{path}[]"))
         return out
     if isinstance(node, str):
@@ -154,8 +156,7 @@ def test_fixture_has_no_address_path_or_account_value(kind: str) -> None:
 
 
 def test_sanitizer_drops_unlisted_fields_and_replaces_ids_and_names() -> None:
-    sanitizer = _load_sanitizer()
-    raw = {
+    raw: dict[str, object] = {
         "system_info": {
             "Id": "abcdefabcdefabcdefabcdefabcdef12",
             "ServerName": "private-host",
@@ -231,26 +232,27 @@ def test_sanitizer_drops_unlisted_fields_and_replaces_ids_and_names() -> None:
     for kind in KINDS:
         assert sanitizer.disallowed_paths(kind, result[kind]) == []
     # Cross-file references stay consistent after replacement.
-    server_id = result["system_info"]["Id"]
-    assert result["users"][0]["ServerId"] == server_id
-    assert result["items"]["Items"][0]["ServerId"] == server_id
-    assert result["system_info"]["Version"] == SOURCE_VERSION
-    assert result["system_info"]["LocalAddress"] == sanitizer.SYNTHETIC_ADDRESS
+    info = _object(result["system_info"])
+    user = _object(_array(result["users"])[0])
+    item = _first_item(result["items"])
+    server_id = info["Id"]
+    assert user["ServerId"] == server_id
+    assert item["ServerId"] == server_id
+    assert info["Version"] == SOURCE_VERSION
+    assert info["LocalAddress"] == sanitizer.SYNTHETIC_ADDRESS
     # Id shape is preserved: 32-hex stays 32-hex, numeric stays numeric.
-    assert _SYNTHETIC_HEX_ID.match(result["users"][0]["Id"])
-    assert _SYNTHETIC_NUMERIC_ID.match(result["items"]["Items"][0]["Id"])
+    assert _SYNTHETIC_HEX_ID.match(_string(user["Id"]))
+    assert _SYNTHETIC_NUMERIC_ID.match(_string(item["Id"]))
 
 
 @pytest.mark.parametrize("present_kinds", [(), ("system_info",), KINDS[:-1]])
 def test_sanitizer_rejects_missing_kinds(present_kinds: tuple[str, ...]) -> None:
-    sanitizer = _load_sanitizer()
     raw = {kind: _fixture(kind) for kind in present_kinds}
     with pytest.raises(ValueError, match="exactly"):
         sanitizer.sanitize_all(raw)
 
 
 def test_sanitizer_rejects_extra_kind() -> None:
-    sanitizer = _load_sanitizer()
     raw = {kind: _fixture(kind) for kind in KINDS}
     raw["extra"] = {}
     with pytest.raises(ValueError, match="exactly"):
@@ -259,7 +261,6 @@ def test_sanitizer_rejects_extra_kind() -> None:
 
 @pytest.mark.parametrize("users", [[], [None]])
 def test_sanitizer_rejects_empty_or_malformed_users(users: list[object]) -> None:
-    sanitizer = _load_sanitizer()
     raw = {kind: _fixture(kind) for kind in KINDS}
     raw["users"] = users
     with pytest.raises(ValueError, match="users"):
@@ -269,7 +270,6 @@ def test_sanitizer_rejects_empty_or_malformed_users(users: list[object]) -> None
 @pytest.mark.parametrize("kind", ["user_views", "items"])
 @pytest.mark.parametrize("items", [[], [None]])
 def test_sanitizer_rejects_empty_or_malformed_items(kind: str, items: list[object]) -> None:
-    sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
     raw[kind] = {"Items": items}
     with pytest.raises(ValueError, match=f"{kind}.Items"):
@@ -278,48 +278,39 @@ def test_sanitizer_rejects_empty_or_malformed_items(kind: str, items: list[objec
 
 @pytest.mark.parametrize("local_address", [None, {}, [], ""])
 def test_sanitizer_rejects_non_string_local_address(local_address: object) -> None:
-    sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
-    raw["system_info"]["LocalAddress"] = local_address
+    _object(raw["system_info"])["LocalAddress"] = local_address
     with pytest.raises(ValueError, match=r"system_info.LocalAddress"):
         sanitizer.sanitize_all(raw)
 
 
 def test_sanitizer_rejects_incomplete_system_info() -> None:
-    sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
-    del raw["system_info"]["OperatingSystem"]
+    del _object(raw["system_info"])["OperatingSystem"]
     with pytest.raises(ValueError, match="system_info is missing required fields"):
         sanitizer.sanitize_all(raw)
 
 
 def test_sanitizer_does_not_drop_valid_users() -> None:
-    sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
-    raw["users"].append(dict(raw["users"][0], Id="another-user"))
-    assert len(sanitizer.sanitize_all(raw)["users"]) == 2
+    users = _array(raw["users"])
+    users.append(dict(_object(users[0]), Id="another-user"))
+    assert len(_array(sanitizer.sanitize_all(raw)["users"])) == 2
 
 
 @pytest.mark.parametrize(
     "version", ["9.9.9.9", "https://private.example/?key=secret", "private-host"]
 )
 def test_sanitizer_rejects_wrong_or_secret_like_version(version: str) -> None:
-    sanitizer = _load_sanitizer()
-    raw = _fixture("system_info")
-    raw["Version"] = version
     raw_all = {kind: _fixture(kind) for kind in KINDS}
-    raw_all["system_info"] = raw
+    _object(raw_all["system_info"])["Version"] = version
     with pytest.raises(ValueError, match=r"system_info\.Version"):
         sanitizer.sanitize_all(raw_all)
 
 
 def test_sanitizer_rejects_unexpected_enum_value() -> None:
-    sanitizer = _load_sanitizer()
-    raw = _fixture("items")
-    assert isinstance(raw, dict)
-    raw["Items"][0]["Type"] = "Something Private"
     raw_all = {kind: _fixture(kind) for kind in KINDS}
-    raw_all["items"] = raw
+    _first_item(raw_all["items"])["Type"] = "Something Private"
     with pytest.raises(ValueError, match="Items\\[\\]\\.Type"):
         sanitizer.sanitize_all(raw_all)
 
@@ -335,23 +326,21 @@ def test_sanitizer_rejects_unexpected_enum_value() -> None:
 def test_sanitizer_rejects_secret_like_allowed_string_values(
     kind: str, path: tuple[str | int, ...], field: str, unsafe_value: str
 ) -> None:
-    sanitizer = _load_sanitizer()
     raw = {fixture_kind: _fixture(fixture_kind) for fixture_kind in KINDS}
     payload: object = raw[kind]
     for part in path:
-        payload = payload[part]
-    payload[field] = unsafe_value
+        payload = _array(payload)[part] if isinstance(part, int) else _object(payload)[part]
+    _object(payload)[field] = unsafe_value
     with pytest.raises(ValueError):
         sanitizer.sanitize_all(raw)
 
 
 def test_sanitizer_rejects_non_scalar_in_copied_field() -> None:
-    sanitizer = _load_sanitizer()
     with pytest.raises(ValueError, match="HasPendingRestart"):
         sanitizer.sanitize_all(
             {
                 "system_info": {
-                    **_fixture("system_info"),
+                    **_object(_fixture("system_info")),
                     "HasPendingRestart": "private text",
                 },
                 "users": _fixture("users"),
@@ -362,7 +351,6 @@ def test_sanitizer_rejects_non_scalar_in_copied_field() -> None:
 
 
 def test_committed_fixtures_are_a_fixed_point_of_the_sanitizer() -> None:
-    sanitizer = _load_sanitizer()
     committed = {kind: _fixture(kind) for kind in KINDS}
     assert sanitizer.sanitize_all(committed) == committed
 
@@ -420,12 +408,20 @@ def _session_returning(payloads: dict[str, object]) -> MagicMock:
     return session
 
 
-async def _run_client() -> tuple[EmbyClient, MagicMock, dict[str, object]]:
+class FixtureResults(TypedDict):
+    """Responses returned by the four fixture-backed reads."""
+
+    system_info: EmbyServerInfo
+    users: list[EmbyUser]
+    user_views: list[EmbyLibraryItem]
+    items: EmbyItemsResponse
+
+
+async def _run_client() -> tuple[EmbyClient, MagicMock, FixtureResults]:
     users = _fixture("users")
     views = _fixture("user_views")
-    assert isinstance(users, list) and isinstance(views, dict)
-    user_id = users[0]["Id"]
-    view_id = views["Items"][0]["Id"]
+    user_id = _string(_object(_array(users)[0])["Id"])
+    view_id = _string(_first_item(views)["Id"])
     items_path = (
         f"/Users/{user_id}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1"
         f"&StartIndex=0&ParentId={view_id}&IncludeItemTypes=Movie&Recursive=true"
@@ -436,22 +432,23 @@ async def _run_client() -> tuple[EmbyClient, MagicMock, dict[str, object]]:
         f"/Users/{user_id}/Views": views,
         items_path: _fixture("items"),
     }
-    results: dict[str, object] = {}
     with patch("aiohttp.ClientSession") as session_class:
         session = _session_returning(payloads)
         session_class.return_value = session
         client = EmbyClient(host="emby.invalid", port=8096, api_key="fixture-key")
         try:
-            results["system_info"] = await client.async_get_server_info()
-            results["users"] = await client.async_get_users()
-            results["user_views"] = await client.async_get_user_views(user_id)
-            results["items"] = await client.async_get_items(
-                user_id,
-                parent_id=view_id,
-                include_item_types="Movie",
-                limit=1,
-                recursive=True,
-            )
+            results: FixtureResults = {
+                "system_info": await client.async_get_server_info(),
+                "users": await client.async_get_users(),
+                "user_views": await client.async_get_user_views(user_id),
+                "items": await client.async_get_items(
+                    user_id,
+                    parent_id=view_id,
+                    include_item_types="Movie",
+                    limit=1,
+                    recursive=True,
+                ),
+            }
         finally:
             await client.close()
     return client, session, results
@@ -466,7 +463,7 @@ async def test_client_parses_system_info_fixture() -> None:
     assert client.server_id == info["Id"]
     assert info["ServerName"] == "Fixture Server"
     assert info["HasPendingRestart"] is True
-    assert info["HasUpdateAvailable"] is True
+    assert _object(info)["HasUpdateAvailable"] is True
 
 
 @pytest.mark.asyncio
@@ -501,23 +498,20 @@ def _required(typed_dict: type) -> set[str]:
 
 def test_typed_dict_required_keys_are_present_in_stable_fixtures() -> None:
     """The client's response types must not require fields 4.10.2.0 omits."""
-    info = _fixture("system_info")
-    users = _fixture("users")
+    info = _object(_fixture("system_info"))
+    users = _array(_fixture("users"))
     views = _fixture("user_views")
-    items = _fixture("items")
-    assert isinstance(info, dict) and isinstance(users, list)
-    assert isinstance(views, dict) and isinstance(items, dict)
+    items = _object(_fixture("items"))
     assert _required(EmbyServerInfo) <= set(info)
-    assert _required(EmbyUser) <= set(users[0])
-    assert _required(EmbyLibraryItem) <= set(views["Items"][0])
+    assert _required(EmbyUser) <= set(_object(users[0]))
+    assert _required(EmbyLibraryItem) <= set(_first_item(views))
     assert _required(EmbyItemsResponse) <= set(items)
-    assert _required(EmbyBrowseItem) <= set(items["Items"][0])
+    assert _required(EmbyBrowseItem) <= set(_first_item(items))
 
 
 def test_cli_rebuilds_committed_fixtures_and_manifest(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sanitizer = _load_sanitizer()
     raw_dir = tmp_path / "raw"
     raw_dir.mkdir()
     for kind in KINDS:
@@ -534,7 +528,6 @@ def test_cli_rebuilds_committed_fixtures_and_manifest(
 
 
 def test_cli_refuses_raw_capture_with_unlisted_kind(tmp_path: Path) -> None:
-    sanitizer = _load_sanitizer()
     (tmp_path / "sessions.json").write_text("[]", encoding="utf-8")
     with pytest.raises(KeyError):
         sanitizer.main([str(tmp_path), str(tmp_path / "out")])

@@ -22,64 +22,56 @@ does not record; nothing here contacts a server.
 
 from __future__ import annotations
 
-import importlib.util
 import inspect
 import json
 import re
-import sys
 from pathlib import Path
-from types import ModuleType
-from typing import cast
+from typing import TypedDict, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from custom_components.embymedia.api import EmbyClient
+from scripts import sanitize_emby_fixtures as sanitizer
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "sanitize_emby_fixtures.py"
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "emby_4_10_2_0"
 KINDS = ("system_info", "users", "user_views", "items")
 SOURCE_VERSION = "4.10.2.0"
 
 
-def _load_sanitizer() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("sanitize_emby_fixtures", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+class MatrixRow(TypedDict):
+    """One declared offline acceptance case."""
+
+    id: str
+    fixture: str
+    surface: str
+    request: str
+    expectations: dict[str, object]
 
 
 def _fixture(kind: str) -> object:
-    return json.loads((FIXTURE_DIR / f"{kind}.json").read_text(encoding="utf-8"))
+    payload: object = json.loads((FIXTURE_DIR / f"{kind}.json").read_text(encoding="utf-8"))
+    return payload
 
 
 def _committed() -> dict[str, object]:
-    data = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
+    data = _fixture("manifest")
     assert isinstance(data, dict)
-    return data
+    return cast(dict[str, object], data)
 
 
-def _matrix() -> list[dict[str, object]]:
+def _matrix() -> list[MatrixRow]:
     matrix = _committed()["acceptance_matrix"]
     assert isinstance(matrix, list)
-    return cast(list[dict[str, object]], matrix)
+    return cast(list[MatrixRow], matrix)
 
 
-def _row(row_id: str) -> dict[str, object]:
+def _row(row_id: str) -> MatrixRow:
     for row in _matrix():
         if row.get("id") == row_id:
             return row
     raise AssertionError(f"acceptance matrix has no row {row_id!r}")
-
-
-def _ids(kind: str, field: str) -> list[str]:
-    payload = _fixture(kind)
-    assert isinstance(payload, dict)
-    items = cast(list[dict[str, object]], payload["Items"])
-    return [str(item[field]) for item in items]
 
 
 # ---------------------------------------------------------------------------
@@ -108,12 +100,12 @@ def test_matrix_row_records_the_request_that_produced_the_fixture(kind: str) -> 
 
 def test_matrix_covers_every_recorded_read_only_request() -> None:
     recorded = set(cast(dict[str, str], _committed()["read_only_requests"]).values())
-    assert {str(row["request"]) for row in _matrix()} == recorded
+    assert {row["request"] for row in _matrix()} == recorded
 
 
 def test_matrix_names_a_real_client_surface() -> None:
     for row in _matrix():
-        surface = str(row["surface"])
+        surface = row["surface"]
         assert surface.startswith("EmbyClient."), surface
         method = getattr(EmbyClient, surface.removeprefix("EmbyClient."), None)
         assert callable(method), f"{surface} is not an EmbyClient method"
@@ -129,7 +121,6 @@ def test_matrix_records_the_stable_source_version() -> None:
 
 def test_matrix_derivation_matches_the_committed_record() -> None:
     """The committed matrix must be exactly what the sanitizer derives."""
-    sanitizer = _load_sanitizer()
     committed = {kind: _fixture(kind) for kind in KINDS}
     derived = sanitizer.acceptance_matrix(sanitizer.sanitize_all(committed))
     assert derived == _matrix()
@@ -165,16 +156,15 @@ def _session_returning(payloads: dict[str, object]) -> tuple[MagicMock, list[tup
     return session, calls
 
 
-async def _replay(row_id: str) -> tuple[object, EmbyClient, list[tuple[str, str]]]:
+async def _replay(row: MatrixRow) -> tuple[object, EmbyClient]:
     """Replay one matrix row through EmbyClient over the mocked transport."""
     users = _fixture("users")
     views = _fixture("user_views")
     assert isinstance(users, list) and isinstance(views, dict)
-    user_id = str(users[0]["Id"])
+    user_id = str(cast(list[dict[str, object]], users)[0]["Id"])
     view_id = str(cast(list[dict[str, object]], views["Items"])[0]["Id"])
 
-    row = _row(row_id)
-    kind = str(row["fixture"])
+    selection = (row["fixture"], row["surface"])
     items_path = (
         f"/Users/{user_id}/Items?SortBy=SortName&SortOrder=Ascending&Limit=1"
         f"&StartIndex=0&ParentId={view_id}&IncludeItemTypes=Movie&Recursive=true"
@@ -185,7 +175,7 @@ async def _replay(row_id: str) -> tuple[object, EmbyClient, list[tuple[str, str]
         f"/Users/{user_id}/Views": views,
         items_path: _fixture("items"),
     }
-    expected_request = str(row["request"])
+    expected_request = row["request"]
     for placeholder, value in (("{UserId}", user_id), ("{ViewId}", view_id)):
         expected_request = expected_request.replace(placeholder, value)
 
@@ -195,13 +185,13 @@ async def _replay(row_id: str) -> tuple[object, EmbyClient, list[tuple[str, str]
         session_class.return_value = session
         client = EmbyClient(host="emby.invalid", port=8096, api_key="fixture-key")
         try:
-            if kind == "system_info":
+            if selection == ("system_info", "EmbyClient.async_get_server_info"):
                 result: object = await client.async_get_server_info()
-            elif kind == "users":
+            elif selection == ("users", "EmbyClient.async_get_users"):
                 result = await client.async_get_users()
-            elif kind == "user_views":
+            elif selection == ("user_views", "EmbyClient.async_get_user_views"):
                 result = await client.async_get_user_views(user_id)
-            else:
+            elif selection == ("items", "EmbyClient.async_get_items"):
                 result = await client.async_get_items(
                     user_id,
                     parent_id=view_id,
@@ -209,18 +199,23 @@ async def _replay(row_id: str) -> tuple[object, EmbyClient, list[tuple[str, str]
                     limit=1,
                     recursive=True,
                 )
+            else:
+                raise AssertionError(
+                    f"{row['id']}: unexpected surface {row['surface']!r} for {row['fixture']!r}"
+                )
         finally:
             await client.close()
 
     method, _, path = expected_request.partition(" ")
-    assert calls == [(method, path)], f"{row_id} did not issue the recorded request: {calls}"
-    return result, client, calls
+    assert calls == [(method, path)], f"{row['id']} did not issue the recorded request: {calls}"
+    return result, client
 
 
 @pytest.mark.asyncio
 async def test_matrix_row_system_info_replays() -> None:
-    result, client, _ = await _replay("system_info")
-    expected = cast(dict[str, object], _row("system_info")["expectations"])
+    row = _row("system_info")
+    result, client = await _replay(row)
+    expected = row["expectations"]
     info = cast(dict[str, object], result)
     for row_key, field in (
         ("server_version", "Version"),
@@ -235,8 +230,9 @@ async def test_matrix_row_system_info_replays() -> None:
 
 @pytest.mark.asyncio
 async def test_matrix_row_users_replays() -> None:
-    result, _, _ = await _replay("users")
-    expected = cast(dict[str, object], _row("users")["expectations"])
+    row = _row("users")
+    result, _ = await _replay(row)
+    expected = row["expectations"]
     users = cast(list[dict[str, object]], result)
     assert len(users) == expected["user_count"]
     assert [str(user["Id"]) for user in users] == cast(list[str], expected["user_ids"])
@@ -246,8 +242,9 @@ async def test_matrix_row_users_replays() -> None:
 
 @pytest.mark.asyncio
 async def test_matrix_row_user_views_replays() -> None:
-    result, _, _ = await _replay("user_views")
-    expected = cast(dict[str, object], _row("user_views")["expectations"])
+    row = _row("user_views")
+    result, _ = await _replay(row)
+    expected = row["expectations"]
     views = cast(list[dict[str, object]], result)
     assert len(views) == expected["view_count"]
     assert [str(view["Id"]) for view in views] == cast(list[str], expected["view_ids"])
@@ -257,14 +254,17 @@ async def test_matrix_row_user_views_replays() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_matrix_row_items_replays() -> None:
-    result, _, _ = await _replay("items")
-    expected = cast(dict[str, object], _row("items")["expectations"])
+async def _assert_items_replay(row: MatrixRow) -> None:
+    result, _ = await _replay(row)
+    expected = row["expectations"]
     payload = cast(dict[str, object], result)
     items = cast(list[dict[str, object]], payload["Items"])
     assert payload["TotalRecordCount"] == expected["item_count"]
     assert len(items) == expected["item_count"]
+    item_ids = [item["Id"] for item in items]
+    assert item_ids == expected["item_ids"], (
+        f"item_ids: got {item_ids!r}, expected {expected['item_ids']!r}"
+    )
     assert [str(item["Name"]) for item in items] == cast(list[str], expected["item_names"])
     assert [str(item["Type"]) for item in items] == cast(list[str], expected["item_types"])
     assert [str(item["MediaType"]) for item in items] == cast(list[str], expected["media_types"])
@@ -280,21 +280,49 @@ async def test_matrix_row_items_replays() -> None:
     )
 
 
+@pytest.mark.asyncio
+async def test_matrix_row_items_replays() -> None:
+    await _assert_items_replay(_row("items"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("kind", "wrong_surface"),
+    [
+        ("system_info", "EmbyClient.async_get_users"),
+        ("users", "EmbyClient.async_get_server_info"),
+        ("user_views", "EmbyClient.async_get_items"),
+        ("items", "EmbyClient.async_get_user_views"),
+    ],
+)
+async def test_replay_rejects_the_wrong_read_surface(kind: str, wrong_surface: str) -> None:
+    row = _row(kind)
+    row["surface"] = wrong_surface
+    with pytest.raises(AssertionError, match=rf"{kind}.*surface"):
+        await _replay(row)
+
+
+@pytest.mark.asyncio
+async def test_items_replay_rejects_wrong_expected_ids() -> None:
+    row = _row("items")
+    row["expectations"]["item_ids"] = ["9003"]
+    with pytest.raises(AssertionError, match="item_ids"):
+        await _assert_items_replay(row)
+
+
 # ---------------------------------------------------------------------------
 # Matrix integrity: the sanitizer must reject a broken matrix
 # ---------------------------------------------------------------------------
 
 
-def test_sanitizer_rejects_unknown_surface_in_matrix() -> None:
-    sanitizer = _load_sanitizer()
-    sanitizer.SURFACES["system_info"] = "EmbyClient.async_get_not_a_method"
+def test_sanitizer_rejects_unknown_surface_in_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sanitizer.SURFACES, "system_info", "EmbyClient.async_get_not_a_method")
     with pytest.raises(ValueError, match="surface"):
         sanitizer.acceptance_matrix({kind: _fixture(kind) for kind in KINDS})
 
 
-def test_sanitizer_rejects_unknown_fixture_in_matrix() -> None:
-    sanitizer = _load_sanitizer()
-    sanitizer.FIXTURE_FILES["system_info"] = "sessions.json"
+def test_sanitizer_rejects_unknown_fixture_in_matrix(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sanitizer.FIXTURE_FILES, "system_info", "sessions.json")
     with pytest.raises(ValueError, match="fixture"):
         sanitizer.acceptance_matrix({kind: _fixture(kind) for kind in KINDS})
 
@@ -351,8 +379,8 @@ ORACLE_SOURCES: dict[tuple[str, str], str] = {
 def _expectation_keys() -> set[tuple[str, str]]:
     keys: set[tuple[str, str]] = set()
     for row in _matrix():
-        kind = str(row["id"])
-        expectations = cast(dict[str, object], row["expectations"])
+        kind = row["id"]
+        expectations = row["expectations"]
         keys.update((kind, key) for key in expectations)
     return keys
 
@@ -381,5 +409,5 @@ def test_documented_oracle_is_a_released_version_pattern() -> None:
 
 def test_documented_oracle_matches_the_capture() -> None:
     """The documented release is the oracle for the capture's server version."""
-    expectations = cast(dict[str, object], _row("system_info")["expectations"])
+    expectations = _row("system_info")["expectations"]
     assert expectations["server_version"] == SOURCE_VERSION
