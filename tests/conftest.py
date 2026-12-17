@@ -17,6 +17,7 @@ from custom_components.embymedia.const import (
     CONF_USER_ID,
     CONF_VERIFY_SSL,
     DOMAIN,
+    EmbyServerInfo,
 )
 from tests.ha_test_support import MockConfigEntry
 
@@ -49,7 +50,7 @@ def mock_config_entry() -> MockConfigEntry:
 
 
 @pytest.fixture
-def mock_server_info() -> dict[str, Any]:
+def mock_server_info() -> EmbyServerInfo:
     """Return mock server info response."""
     return {
         "Id": "test-server-id-12345",

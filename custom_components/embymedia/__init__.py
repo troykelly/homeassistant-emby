@@ -20,6 +20,7 @@ YAML Configuration Example:
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
@@ -273,6 +274,27 @@ def _async_listen_for_consumer_disable(
     return unsubscribe
 
 
+@callback
+def _async_schedule_discovery_refreshes(
+    hass: HomeAssistant,
+    entry: EmbyConfigEntry,
+    coordinators: dict[str, EmbyDiscoveryCoordinator],
+) -> None:
+    """Refresh at most two users per entry at setup; cancel all work on unload."""
+    slots = asyncio.Semaphore(2)
+
+    async def refresh(coordinator: EmbyDiscoveryCoordinator) -> None:
+        async with slots:
+            await coordinator.async_refresh()
+
+    for coordinator in coordinators.values():
+        entry.async_create_background_task(
+            hass,
+            refresh(coordinator),
+            f"embymedia discovery refresh for {coordinator.user_id}",
+        )
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
     """Set up Emby from a config entry.
 
@@ -350,7 +372,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         families=enabled_server_families(server_id, disabled_unique_ids),
     )
 
-    # Create library coordinator (for library count sensors)
+    # Fetch global counts here. The per-user discovery refresh fetches resumable totals.
     library_coordinator = EmbyLibraryCoordinator(
         hass=hass,
         client=client,
@@ -424,8 +446,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     finally:
         server_coordinator.release_server_info()
     await library_coordinator.async_config_entry_first_refresh()
-    for coordinator in discovery_coordinators.values():
-        await coordinator.async_config_entry_first_refresh()
 
     # Register server device BEFORE forwarding to platforms: client devices
     # link to it, so it must already exist
@@ -463,6 +483,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
 
     # Forward setup to platforms
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    _async_schedule_discovery_refreshes(hass, entry, discovery_coordinators)
 
     # Start WebSocket for real-time updates only when enabled (#344).
     # When disabled, no connection, reconnect or retry task is created and the

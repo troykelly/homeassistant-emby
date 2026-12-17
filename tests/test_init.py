@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL, STATE_UNAVAILABLE
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_track_state_change_event
 
+from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
     CONF_API_KEY,
+    CONF_ENABLE_WEBSOCKET,
     CONF_SCAN_INTERVAL,
+    CONF_USER_ID,
     CONF_VERIFY_SSL,
     DEFAULT_SCAN_INTERVAL,
     DOMAIN,
     EmbyRuntimeData,
+    EmbyServerInfo,
+    NextUpItem,
+    UserCountsResult,
 )
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
@@ -26,6 +35,7 @@ from custom_components.embymedia.exceptions import (
 from tests.ha_test_support import MockConfigEntry
 
 from .conftest import (
+    add_coordinator_mocks,
     create_mock_library_coordinator,
     create_mock_server_coordinator,
     create_mock_session_coordinator,
@@ -35,6 +45,168 @@ from .conftest import (
 
 class TestSetupEntry:
     """Test integration setup."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("configured_user", "cancel_on_unload"),
+        [(True, False), (False, False), (False, True)],
+        ids=["configured-user", "partial-failure", "unload"],
+    )
+    async def test_optional_discovery_refresh_lifecycle(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_server_info: EmbyServerInfo,
+        configured_user: bool,
+        cancel_on_unload: bool,
+    ) -> None:
+        """Load players before a slow count and update or cancel discovery work."""
+        entry = MockConfigEntry(
+            domain=DOMAIN,
+            data=mock_config_entry.data
+            if not configured_user
+            else {**mock_config_entry.data, CONF_USER_ID: "slow-user"},
+            options={CONF_ENABLE_WEBSOCKET: False},
+        )
+        entry.add_to_hass(hass)
+        forwarding_done = asyncio.Event()
+        count_started = asyncio.Event()
+        release_count = asyncio.Event()
+        count_cancelled = asyncio.Event()
+        count_finished = asyncio.Event()
+        count_updated = asyncio.Event()
+        two_counts_started = asyncio.Event()
+        started_users: set[str] = set()
+        cancelled_users: set[str] = set()
+        requested_next_up: set[str] = set()
+        initial_users = {"slow-user", "second-user"}
+        discovery_started_after_forwarding: list[bool] = []
+        forward = hass.config_entries.async_forward_entry_setups
+
+        async def forward_platforms(config_entry: MockConfigEntry, platforms: list[str]) -> None:
+            await forward(config_entry, platforms)
+            forwarding_done.set()
+
+        async def fetch_next_up(user_id: str) -> list[NextUpItem]:
+            discovery_started_after_forwarding.append(forwarding_done.is_set())
+            requested_next_up.add(user_id)
+            if user_id == "failed-user":
+                raise EmbyConnectionError("test discovery failure")
+            return []
+
+        async def fetch_count(user_id: str, filters: str) -> int:
+            if filters != "IsResumable" or (user_id != "slow-user" and not cancel_on_unload):
+                return 0
+            discovery_started_after_forwarding.append(forwarding_done.is_set())
+            started_users.add(user_id)
+            if len(started_users) >= 2:
+                two_counts_started.set()
+            count_started.set()
+            try:
+                await release_count.wait()
+            except asyncio.CancelledError:
+                count_cancelled.set()
+                cancelled_users.add(user_id)
+                raise
+            finally:
+                count_finished.set()
+            return 4
+
+        async def fetch_all_counts(user_id: str) -> UserCountsResult:
+            return await EmbyClient.async_get_all_user_counts(client, user_id)
+
+        with (
+            patch("custom_components.embymedia.EmbyClient", autospec=True) as client_class,
+            patch.object(
+                hass.config_entries, "async_forward_entry_setups", side_effect=forward_platforms
+            ),
+        ):
+            client = client_class.return_value
+            add_coordinator_mocks(client)
+            client.async_validate_connection = AsyncMock(return_value=True)
+            client.async_get_server_info = AsyncMock(return_value=mock_server_info)
+            client.async_get_sessions = AsyncMock(
+                return_value=[
+                    {
+                        "Id": "session-1",
+                        "DeviceId": "client-1",
+                        "DeviceName": "Living Room TV",
+                        "Client": "Emby Theater",
+                        "SupportsRemoteControl": True,
+                    }
+                ]
+            )
+            users = [{"Id": "slow-user", "Name": "Slow"}]
+            if cancel_on_unload:
+                users.extend(
+                    [
+                        {"Id": "second-user", "Name": "Second"},
+                        {"Id": "queued-user", "Name": "Queued"},
+                    ]
+                )
+            users.append({"Id": "failed-user", "Name": "Failed"})
+            client.async_get_users = AsyncMock(return_value=users)
+            client.async_get_playlist_count = AsyncMock(return_value=0)
+            client.async_get_next_up = AsyncMock(side_effect=fetch_next_up)
+            client.async_get_user_item_count = AsyncMock(side_effect=fetch_count)
+            client.async_get_all_user_counts = AsyncMock(side_effect=fetch_all_counts)
+
+            try:
+                assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 10)
+                await asyncio.wait_for(count_started.wait(), 5)
+                assert entry.state is ConfigEntryState.LOADED
+                assert not count_finished.is_set()
+                assert discovery_started_after_forwarding and all(
+                    discovery_started_after_forwarding
+                )
+
+                registry = er.async_get(hass)
+                server_id = mock_server_info["Id"]
+                player_id = registry.async_get_entity_id(
+                    "media_player", DOMAIN, f"{server_id}_client-1"
+                )
+                count_id = registry.async_get_entity_id(
+                    "sensor", DOMAIN, f"{server_id}_slow-user_in_progress_count"
+                )
+                assert player_id is not None and hass.states.get(player_id) is not None
+                assert count_id is not None
+                state = hass.states.get(count_id)
+                assert state is not None and state.state == STATE_UNAVAILABLE
+
+                coordinators = entry.runtime_data.discovery_coordinators
+                assert coordinators is not None
+                if cancel_on_unload:
+                    assert len(coordinators) == 4
+                    await asyncio.wait_for(two_counts_started.wait(), 5)
+                    assert started_users == requested_next_up == initial_users
+                    assert not count_finished.is_set()
+                    assert await hass.config_entries.async_unload(entry.entry_id)
+                    assert count_cancelled.is_set() and count_finished.is_set()
+                    assert started_users == requested_next_up == cancelled_users == initial_users
+                    assert coordinators["slow-user"].data is None
+                else:
+                    await asyncio.wait_for(hass.async_block_till_done(), 5)
+                    assert not count_finished.is_set()
+
+                    @callback
+                    def on_state_change(_event: object) -> None:
+                        count_updated.set()
+
+                    unsubscribe = async_track_state_change_event(hass, [count_id], on_state_change)
+                    try:
+                        release_count.set()
+                        await asyncio.wait_for(count_updated.wait(), 5)
+                    finally:
+                        unsubscribe()
+                    state = hass.states.get(count_id)
+                    assert state is not None and state.state == "4"
+                    assert count_finished.is_set() and not count_cancelled.is_set()
+                    if not configured_user:
+                        assert not coordinators["failed-user"].last_update_success
+                        assert coordinators["failed-user"].data is None
+                    assert await hass.config_entries.async_unload(entry.entry_id)
+            finally:
+                release_count.set()
 
     @pytest.mark.asyncio
     async def test_setup_entry_success(
@@ -810,6 +982,13 @@ class TestAdminContextDiscoverySetup:
                 "custom_components.embymedia.EmbyDiscoveryCoordinator",
             ) as mock_discovery_coordinator_class,
         ):
+            discovery = mock_discovery_coordinator_class.return_value
+            discovery.server_id = mock_server_info["Id"]
+            discovery.user_id = "user1"
+            discovery.user_name = "User One"
+            discovery.data = {}
+            discovery.async_refresh = AsyncMock()
+            discovery.add_listener = MagicMock(return_value=lambda: None)
             client = mock_client_class.return_value
             client.async_validate_connection = AsyncMock(return_value=True)
             client.async_get_server_info = AsyncMock(return_value=mock_server_info)
@@ -874,6 +1053,13 @@ class TestAdminContextDiscoverySetup:
                 "custom_components.embymedia.EmbyDiscoveryCoordinator",
             ) as mock_discovery_coordinator_class,
         ):
+            discovery = mock_discovery_coordinator_class.return_value
+            discovery.server_id = mock_server_info["Id"]
+            discovery.user_id = "test-user-123"
+            discovery.user_name = "Test User"
+            discovery.data = {}
+            discovery.async_refresh = AsyncMock()
+            discovery.add_listener = MagicMock(return_value=lambda: None)
             client = mock_client_class.return_value
             client.async_validate_connection = AsyncMock(return_value=True)
             client.async_get_server_info = AsyncMock(return_value=mock_server_info)

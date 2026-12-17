@@ -76,6 +76,7 @@ class TestAsyncGetNextUp:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Shows/NextUp?UserId=user123&Limit=10&EnableImages=true&Legacynextup=true",
+                timeout=60,
             )
             assert len(result) == 1
             assert result[0]["Id"] == "episode1"
@@ -100,6 +101,7 @@ class TestAsyncGetNextUp:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Shows/NextUp?UserId=user123&Limit=5&EnableImages=true&Legacynextup=true",
+                timeout=60,
             )
             assert result == []
 
@@ -124,6 +126,7 @@ class TestAsyncGetNextUp:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Shows/NextUp?UserId=user123&Limit=10&EnableImages=true",
+                timeout=60,
             )
             assert result == []
 
@@ -198,6 +201,7 @@ class TestAsyncGetResumableItems:
                 "GET",
                 "/Users/user123/Items?Filters=IsResumable&Limit=10"
                 "&SortBy=DatePlayed&SortOrder=Descending&Recursive=true",
+                timeout=60,
             )
             assert len(result) == 2
             assert result[0]["Id"] == "movie1"
@@ -227,6 +231,7 @@ class TestAsyncGetResumableItems:
                 "/Users/user123/Items?Filters=IsResumable&Limit=10"
                 "&SortBy=DatePlayed&SortOrder=Descending&Recursive=true"
                 "&IncludeItemTypes=Movie",
+                timeout=60,
             )
             assert result == []
 
@@ -281,6 +286,7 @@ class TestAsyncGetLatestMedia:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user123/Items/Latest?Limit=10&IncludeItemTypes=Movie",
+                timeout=60,
             )
             assert len(result) == 1
             assert result[0]["Id"] == "movie1"
@@ -318,6 +324,7 @@ class TestAsyncGetLatestMedia:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user123/Items/Latest?Limit=10&IncludeItemTypes=Episode",
+                timeout=60,
             )
             assert len(result) == 1
             assert result[0]["SeriesName"] == "Test Series"
@@ -343,6 +350,7 @@ class TestAsyncGetLatestMedia:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user123/Items/Latest?Limit=10&ParentId=library123",
+                timeout=60,
             )
             assert result == []
 
@@ -396,6 +404,7 @@ class TestAsyncGetSuggestions:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user123/Suggestions?Limit=10",
+                timeout=60,
             )
             assert len(result) == 1
             assert result[0]["Id"] == "movie1"
@@ -422,6 +431,7 @@ class TestAsyncGetSuggestions:
             mock_request.assert_called_once_with(
                 "GET",
                 "/Users/user123/Suggestions?Limit=10&Type=Movie",
+                timeout=60,
             )
             assert result == []
 
