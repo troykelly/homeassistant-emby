@@ -245,6 +245,12 @@ def test_minimum_lane_uses_python_3142() -> None:
     )
 
 
+def test_core_lanes_use_a_runner_with_python_3142() -> None:
+    assert _job(LANE_JOB)["runs-on"] == "ubuntu-24.04", (
+        "setup-python publishes Python 3.14.2 for Ubuntu 24.04, not Ubuntu 26.04"
+    )
+
+
 def test_every_lane_declares_its_supported_python_version() -> None:
     for lane in _lanes():
         assert lane.get("python-version"), f"lane {lane.get('name')!r} must pin Python"
