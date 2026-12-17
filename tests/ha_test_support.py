@@ -1,5 +1,7 @@
 """Use the test helpers supplied by the installed Home Assistant pytest plugin."""
 
+from __future__ import annotations
+
 from importlib.util import find_spec
 
 if find_spec("pytest_homeassistant") is not None:
