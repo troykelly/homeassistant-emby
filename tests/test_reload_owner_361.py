@@ -19,7 +19,6 @@ from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia import async_setup_entry, async_unload_entry
 from custom_components.embymedia.const import (
@@ -28,6 +27,7 @@ from custom_components.embymedia.const import (
     DOMAIN,
 )
 from custom_components.embymedia.exceptions import EmbyAuthenticationError
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
 

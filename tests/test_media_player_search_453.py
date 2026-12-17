@@ -24,11 +24,11 @@ from homeassistant.components.media_player.browse_media import (
 )
 from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
 from custom_components.embymedia.media_player import EmbyMediaPlayer
 from custom_components.embymedia.media_source import EmbyMediaSource
+from tests.ha_test_support import MockConfigEntry
 
 USER_ID = "user-123"
 SERVER_A = "server-a"

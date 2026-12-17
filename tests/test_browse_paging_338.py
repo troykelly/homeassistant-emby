@@ -22,7 +22,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN, EmbyItemsResponse
 from custom_components.embymedia.media_source import (
@@ -30,6 +29,7 @@ from custom_components.embymedia.media_source import (
     has_more_pages,
     split_page_marker,
 )
+from tests.ha_test_support import MockConfigEntry
 
 SERVER_ID = "test-server-id-12345"
 USER_ID = "user-a"

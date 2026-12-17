@@ -16,7 +16,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from aiohttp import web
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator_discovery import (
@@ -35,6 +34,7 @@ from custom_components.embymedia.image_cache import (
 )
 from custom_components.embymedia.image_discovery import EmbyNextUpImage
 from custom_components.embymedia.image_proxy import ERROR_BODY_READ_LIMIT, EmbyImageProxyView
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -392,11 +392,17 @@ def _discovery_coordinator(config_entry: MagicMock, user_id: str) -> MagicMock:
     coord.config_entry = config_entry
     coord.client = MagicMock()
     coord.client.api_key = "k"
-    coord.client.get_image_url = MagicMock(
-        side_effect=lambda item_id, image_type="Primary", max_width=None, max_height=None, tag=None: (
-            f"http://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
-        )
-    )
+
+    def get_image_url(
+        item_id: str,
+        image_type: str = "Primary",
+        max_width: int | None = None,
+        max_height: int | None = None,
+        tag: str | None = None,
+    ) -> str:
+        return f"http://emby.local/Items/{item_id}/Images/{image_type}?tag={tag}"
+
+    coord.client.get_image_url = MagicMock(side_effect=get_image_url)
     coord.data = EmbyDiscoveryData(
         next_up=[{"Id": "ep1", "Type": "Movie", "ImageTags": {"Primary": "t1"}}],
         continue_watching=[],

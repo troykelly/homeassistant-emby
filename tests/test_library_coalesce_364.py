@@ -25,9 +25,9 @@ import custom_components.embymedia.coordinator as coordinator_module
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+    from tests.ha_test_support import MockConfigEntry
 
 
 BURST_FRAMES = 1000
@@ -81,9 +81,8 @@ def _make_entry(
     discoveries: dict[str, MagicMock],
     library: MagicMock,
 ) -> MockConfigEntry:
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
-
     from custom_components.embymedia.const import DOMAIN
+    from tests.ha_test_support import MockConfigEntry
 
     entry = MockConfigEntry(
         domain=DOMAIN,
@@ -158,7 +157,8 @@ async def _advance(hass: HomeAssistant, clock: _FakeClock, seconds: float) -> No
     harness must fire against an absolute timeline that moves with the fake clock.
     """
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from tests.ha_test_support import async_fire_time_changed
 
     clock.now += seconds
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))

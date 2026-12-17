@@ -10,7 +10,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 from aiohttp import web
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.image_cache import (
@@ -22,6 +21,7 @@ from custom_components.embymedia.image_proxy import (
     EmbyImageProxyView,
     async_setup_image_proxy,
 )
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

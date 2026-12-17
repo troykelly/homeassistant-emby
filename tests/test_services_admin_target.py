@@ -24,15 +24,15 @@ from homeassistant.exceptions import (
     Unauthorized,
     UnknownUser,
 )
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_API_KEY, CONF_VERIFY_SSL, DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import setup_mock_emby_client
 
 if TYPE_CHECKING:
-    from pytest_homeassistant_custom_component.common import MockUser
+    from tests.ha_test_support import MockUser
 
 ADMIN_METHODS = (
     "async_restart_server",

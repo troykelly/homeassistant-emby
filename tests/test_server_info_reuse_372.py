@@ -25,7 +25,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.data_entry_flow import FlowResult, FlowResultType
 from homeassistant.exceptions import ConfigEntryNotReady
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
@@ -39,6 +38,7 @@ from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 from custom_components.embymedia.coordinator_sensors import EmbyServerCoordinator
 from custom_components.embymedia.exceptions import EmbyAuthenticationError
 from tests.conftest import add_coordinator_mocks
+from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant

@@ -23,10 +23,10 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers import restore_state as rs
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_API_KEY, CONF_VERIFY_SSL, DOMAIN
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
 

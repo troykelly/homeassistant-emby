@@ -18,13 +18,13 @@ from homeassistant.const import (
 )
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_PREFIX_BUTTON,
     CONF_PREFIX_MEDIA_PLAYER,
     DOMAIN,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import add_coordinator_mocks
 

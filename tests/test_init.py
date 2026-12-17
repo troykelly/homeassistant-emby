@@ -10,7 +10,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -24,6 +23,7 @@ from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
 )
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import (
     create_mock_library_coordinator,

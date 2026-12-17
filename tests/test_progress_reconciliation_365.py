@@ -17,9 +17,9 @@ import pytest
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+    from tests.ha_test_support import MockConfigEntry
 
 
 EMBY_TICKS_PER_SECOND = 10_000_000
@@ -272,9 +272,8 @@ class TestPlaybackEventsUnchanged:
         mock_config_entry: MagicMock,
     ) -> None:
         """Playback start and stop reach the bus while push is healthy."""
-        from pytest_homeassistant_custom_component.common import async_capture_events
-
         from custom_components.embymedia.const import DOMAIN
+        from tests.ha_test_support import async_capture_events
 
         coordinator = _make_coordinator(hass, mock_emby_client, mock_config_entry)
         _mark_websocket_healthy(coordinator)
@@ -320,7 +319,8 @@ async def _advance(hass: HomeAssistant, clock: _FakeClock, seconds: float) -> No
     from datetime import timedelta
 
     from homeassistant.util import dt as dt_util
-    from pytest_homeassistant_custom_component.common import async_fire_time_changed
+
+    from tests.ha_test_support import async_fire_time_changed
 
     clock.now += seconds
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))

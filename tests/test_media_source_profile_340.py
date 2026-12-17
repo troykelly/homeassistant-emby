@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.components.media_source import MediaSourceItem, Unresolvable
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
+from tests.ha_test_support import MockConfigEntry
 
 USER_A = "user-a"
 USER_B = "user-b"

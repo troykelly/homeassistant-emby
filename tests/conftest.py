@@ -11,7 +11,6 @@ from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceEntry, DeviceInfo
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -19,11 +18,10 @@ from custom_components.embymedia.const import (
     CONF_VERIFY_SSL,
     DOMAIN,
 )
-
-# Auto-use fixture to enable custom component loading for all tests
-pytest_plugins = "pytest_homeassistant_custom_component"
+from tests.ha_test_support import MockConfigEntry
 
 
+# Both test plugins register their fixtures through pytest entry points.
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(
     enable_custom_integrations: None,

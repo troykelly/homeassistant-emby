@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from homeassistant.components.media_source import Unresolvable
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import DOMAIN
+from tests.ha_test_support import MockConfigEntry
 
 from .conftest import scope_coordinator_to_user
 

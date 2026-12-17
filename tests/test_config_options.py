@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.const import (
     CONF_DIRECT_PLAY,
@@ -22,6 +21,7 @@ from custom_components.embymedia.const import (
     MIN_SCAN_INTERVAL,
     TRANSCODING_PROFILES,
 )
+from tests.ha_test_support import MockConfigEntry
 
 
 @pytest.fixture

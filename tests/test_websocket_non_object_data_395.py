@@ -18,9 +18,9 @@ import pytest
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from pytest_homeassistant_custom_component.common import MockConfigEntry
 
     from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+    from tests.ha_test_support import MockConfigEntry
 
 # Every message type the coordinator dispatches on.
 MESSAGE_TYPES: tuple[str, ...] = (
