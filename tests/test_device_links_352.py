@@ -9,6 +9,7 @@ integration keeps its identifiers on every version and does not move rows.
 from __future__ import annotations
 
 from collections.abc import Generator
+from importlib.metadata import version
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
@@ -23,6 +24,7 @@ from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers import label_registry as lr
 from homeassistant.helpers import restore_state as rs
+from packaging.version import Version
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_API_KEY, CONF_VERIFY_SSL, DOMAIN
@@ -41,6 +43,12 @@ per_entry_registry = pytest.mark.skipif(
 shared_registry = pytest.mark.skipif(
     HAS_PER_ENTRY_DEVICES, reason="needs the shared device registry (before HA 2026.8)"
 )
+
+
+def test_core_2026_8_and_later_runs_per_entry_regressions() -> None:
+    """Do not silently skip modern registry regressions on a supported Core."""
+    if Version(version("homeassistant")) >= Version("2026.8.0"):
+        assert HAS_PER_ENTRY_DEVICES
 
 
 @pytest.fixture(autouse=True)
@@ -262,9 +270,16 @@ async def test_legacy_shared_client_row_is_split_by_core(
     for registry in (ar, cr, dr, er, fr, ir, lr, rs):
         await registry.async_load(hass)
 
+    # Core, not the integration setup, splits the stored row and moves its entities.
+    split_ids = [_device(hass, entry, CLIENT_ID).id for entry in entries]
+    assert len(set(split_ids)) == len(entries)
+    for server_id, split_id in zip(SERVERS, split_ids, strict=True):
+        assert _media_player(hass, server_id).device_id == split_id
+
     await _setup(hass, entries)
 
     client_ids = _assert_own_parents(hass, entries)
+    assert client_ids == split_ids
     for server_id in SERVERS:
         entity = _media_player(hass, server_id)
         assert entity.id == f"entity-{server_id}"

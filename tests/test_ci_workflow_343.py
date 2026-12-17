@@ -82,15 +82,17 @@ def test_gate_matching_rejects_suffixed_command() -> None:
 
 
 def test_yaml_dependency_declared_in_requirements_test() -> None:
-    requirements = (WORKFLOW.parent.parent.parent / "requirements_test.txt").read_text(
-        encoding="utf-8"
-    )
+    root = WORKFLOW.parent.parent.parent
+    shared_name = "requirements_test_base.txt"
+    pinned_requirements = (root / "requirements_test.txt").read_text(encoding="utf-8")
+    assert f"-r {shared_name}" in pinned_requirements.splitlines()
+    requirements = (root / shared_name).read_text(encoding="utf-8")
     names = {
         line.split("==")[0].split(">=")[0].split("<")[0].strip().lower()
         for line in requirements.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     }
-    assert "pyyaml" in names, "requirements_test.txt must declare PyYAML explicitly"
+    assert "pyyaml" in names, "shared test requirements must declare PyYAML explicitly"
 
 
 def test_pytest_keeps_coverage_threshold() -> None:

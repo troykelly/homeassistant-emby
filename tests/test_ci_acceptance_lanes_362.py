@@ -11,9 +11,8 @@ and assert that:
   Home Assistant test plugin version pinned for that lane;
 - every lane's extra requirement specifiers reach pip as separate, quote-free
   arguments, so the lane installs the versions it declares;
-- the workflow records why a current-stable Core lane is not a passing gate yet
-  (the test plugin pins an older SQLAlchemy than current Core requires), so the
-  tracked blocker stays visible next to the lanes that do run.
+- the workflow records why the legacy plugin cannot test current stable Core
+  and points to the separate official-plugin acceptance procedure.
 """
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import tomllib
 from pathlib import Path
 from typing import cast
 
@@ -43,7 +43,7 @@ PYTEST_GATE = (
 HA_VERSION = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
 # The lane environment the test install-script run provides, mirroring the
 # `env:` block of the core-lanes job.
-LANE_ENV = {"HA_VERSION": "2025.11.3", "PLUGIN_VERSION": "0.13.297"}
+LANE_ENV = {"HA_VERSION": "2026.8.0", "PLUGIN_VERSION": "0.13.354"}
 
 
 def _extra_deps(lane: dict[str, object]) -> str:
@@ -216,6 +216,19 @@ def test_declared_floor_is_a_release_version() -> None:
     assert HA_VERSION.match(_declared_floor()), _declared_floor()
 
 
+def test_declared_floor_has_per_entry_device_registry() -> None:
+    """The supported floor must split shared Emby client devices (#352)."""
+    assert _declared_floor() == LANE_ENV["HA_VERSION"]
+    assert _lane(MINIMUM_LANE)["plugin"] == LANE_ENV["PLUGIN_VERSION"]
+
+
+def test_python_package_metadata_matches_the_core_floor() -> None:
+    """Core 2026.8.0 requires Python 3.14.2, even though legacy tests run on 3.13."""
+    project = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["requires-python"] == ">=3.14.2"
+    assert "Programming Language :: Python :: 3.13" not in project["classifiers"]
+
+
 def test_minimum_lane_tests_the_declared_floor() -> None:
     lane = _lane(MINIMUM_LANE)
     assert lane["homeassistant"] == _declared_floor(), (
@@ -226,9 +239,9 @@ def test_minimum_lane_tests_the_declared_floor() -> None:
     )
 
 
-def test_minimum_lane_uses_python_313() -> None:
-    assert _lane(MINIMUM_LANE)["python-version"] == "3.13", (
-        "the minimum Core lane must test the Python version the pinned lane uses"
+def test_minimum_lane_uses_python_314() -> None:
+    assert _lane(MINIMUM_LANE)["python-version"] == "3.14", (
+        "the minimum Core lane must use the Python version Core 2026.8 supports"
     )
 
 
@@ -255,7 +268,8 @@ def test_lane_installs_its_own_home_assistant_and_plugin_pins() -> None:
     ]
     assert installs, "Core lanes must install their own dependencies"
     for script in installs:
-        assert "requirements_test.txt" in script, "lane must install the shared test deps"
+        assert "requirements_test_base.txt" in script, "lane must install the shared test deps"
+        assert "requirements_test.txt" not in script, "lane must not install pinned Core deps"
         assert "homeassistant==" in script, "lane must pin its Home Assistant version"
         assert "pytest-homeassistant-custom-component==" in script, (
             "lane must pin its test plugin version"
@@ -282,19 +296,25 @@ def test_lane_pins_are_not_the_repo_pinned_plugin_unless_declared() -> None:
 
 
 # ---------------------------------------------------------------------------
-# The current-stable Core blocker stays recorded next to the lanes
+# The separate current-stable Core procedure stays recorded next to the lanes
 # ---------------------------------------------------------------------------
 
 
-def test_workflow_records_the_current_stable_core_blocker() -> None:
+def test_workflow_records_how_to_test_current_stable_core() -> None:
     comments = [
         line.strip().lstrip("#").strip()
         for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
         if line.strip().startswith("#")
     ]
     text = " ".join(comments).lower()
-    for needle in ("current", "sqlalchemy", "pytest-homeassistant-custom-component"):
-        assert needle in text, f"workflow comments must record the blocker ({needle!r})"
+    for needle in (
+        "current",
+        "sqlalchemy",
+        "pytest-homeassistant-custom-component",
+        "contributing.md",
+        "official",
+    ):
+        assert needle in text, f"workflow comments must record the test procedure ({needle!r})"
 
 
 # ---------------------------------------------------------------------------
@@ -380,14 +400,13 @@ def test_lane_extra_deps_are_pip_parseable_specifiers() -> None:
                 ) from err
 
 
-def test_lane_extra_deps_cover_the_minimum_lane() -> None:
-    """The minimum lane must still declare the pycares constraint it was added for."""
-    assert _extra_deps(_lane(MINIMUM_LANE)) == "pycares<5", (
-        "the minimum lane must keep its pycares<5 constraint as a bare specifier"
-    )
+def test_minimum_lane_does_not_constrain_pycares() -> None:
+    """The old Core 2025.11.3 dependency workaround is not needed on 2026.8."""
+    assert _extra_deps(_lane(MINIMUM_LANE)) == ""
 
 
-def test_install_script_passes_every_declared_specifier_to_pip() -> None:
+@pytest.mark.parametrize("extra_deps", ["", "pycares<5", "pycares<5 lru-dict==1.4.1"])
+def test_install_script_passes_every_declared_specifier_to_pip(extra_deps: str) -> None:
     """Each declared extra specifier must reach pip as its own, valid argument.
 
     Regression evidence: with ``extra-deps: '"pycares<5"'`` the install step
@@ -401,30 +420,28 @@ def test_install_script_passes_every_declared_specifier_to_pip() -> None:
         f"homeassistant=={LANE_ENV['HA_VERSION']}",
         f"pytest-homeassistant-custom-component=={LANE_ENV['PLUGIN_VERSION']}",
     ]
-    for lane in _lanes():
-        declared = _extra_deps(lane).split()
+    for specifiers in [extra_deps, *(_extra_deps(lane) for lane in _lanes())]:
+        declared = specifiers.split()
         for script in scripts:
-            invocations = _run_install_script(script, _extra_deps(lane))
+            invocations = _run_install_script(script, specifiers)
             lane_installs = [args for args in invocations if pins[0] in args]
             assert lane_installs, (
-                f"lane {lane.get('name')!r} install script never installed its "
-                f"pinned Core and plugin; pip was called with {invocations!r}"
+                f"install script never installed its pinned Core and plugin; "
+                f"pip was called with {invocations!r}"
             )
             for args in lane_installs:
                 for pin in pins:
                     assert pin in args, f"pip was called without {pin!r}: {args!r}"
                 extra_args = args[args.index(pins[1]) + 1 :]
-                assert len(extra_args) == len(declared), (
-                    f"lane {lane.get('name')!r} declared {declared!r} but pip "
-                    f"received {extra_args!r} as extra arguments"
+                assert extra_args == declared, (
+                    f"declared {declared!r} but pip received {extra_args!r} as extra arguments"
                 )
                 for specifier in extra_args:
                     try:
                         Requirement(specifier)
                     except InvalidRequirement as err:
                         raise AssertionError(
-                            f"lane {lane.get('name')!r} passed {specifier!r} to pip, "
-                            f"which is not a valid requirement: {err}"
+                            f"lane passed an invalid requirement {specifier!r} to pip: {err}"
                         ) from err
 
 

@@ -1851,6 +1851,7 @@ class TestCoordinatorTranscodingTelemetry:
 
         coordinator.last_update_success = False
         assert coordinator.transcoding_sessions is None
+        await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_same_device_distinct_sessions_keep_transcoding_telemetry(
@@ -1931,6 +1932,7 @@ class TestCoordinatorTranscodingTelemetry:
             "session-software": "full_hardware",
             "session-hardware": "software",
         }
+        await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_websocket_telemetry_only_change_notifies_global_only(
@@ -1989,6 +1991,7 @@ class TestCoordinatorTranscodingTelemetry:
             ).transcoding_class
             == "mixed"
         )
+        await coordinator.async_shutdown()
 
     @pytest.mark.asyncio
     async def test_poll_telemetry_change_publishes_current_entity_snapshot(
@@ -2185,6 +2188,7 @@ class TestCoordinatorTranscodingTelemetry:
         assert len(coordinator.transcoding_sessions) == 1
         assert next(iter(coordinator.transcoding_sessions.values())).session_id == "transcoding"
         assert listener_observations == []
+        await coordinator.async_shutdown()
 
 
 class TestCoordinatorIgnoreWebPlayers:

@@ -80,3 +80,4 @@ async def test_ws_drop_with_listener_arms_refresh(hass: HomeAssistant) -> None:
 
     spy_schedule.assert_called_once_with()
     assert coordinator._unsub_refresh is not None
+    await coordinator.async_shutdown()

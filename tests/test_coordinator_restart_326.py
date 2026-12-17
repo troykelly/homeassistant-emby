@@ -102,3 +102,4 @@ async def test_polling_resumes_after_server_restart(hass: HomeAssistant) -> None
     assert coordinator.last_update_success is True
     assert coordinator.get_session("device-new") is not None
     assert coordinator.get_session("device-old") is None
+    await coordinator.async_shutdown()

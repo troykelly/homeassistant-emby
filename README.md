@@ -141,8 +141,10 @@ WebSocket connection means instant updates. See what's playing, track progress, 
 
 | Component | Minimum Version |
 |-----------|----------------|
-| **Home Assistant** | 2025.11.3+ |
+| **Home Assistant** | 2026.8.0+ |
 | **Emby Server** | 4.9.1.90+ |
+
+On older Home Assistant releases, keep Emby Media v0.9.21 until you can [upgrade Home Assistant](docs/INSTALLATION.md#upgrade-from-home-assistant-before-202680).
 
 ---
 
@@ -151,7 +153,7 @@ WebSocket connection means instant updates. See what's playing, track progress, 
 | Method | When to use it |
 |--------|----------------|
 | **[Home Assistant Marketplace](docs/INSTALLATION.md#home-assistant-marketplace)** | Recommended on Home Assistant **2026.11 and later**. Add Emby Media from its GitHub link. |
-| **[HACS (legacy)](docs/INSTALLATION.md#hacs-legacy)** | Supported on Home Assistant **2025.11.3 through 2026.10.x**. Add Emby Media as a custom repository. |
+| **[HACS (legacy)](docs/INSTALLATION.md#hacs-legacy)** | Supported on Home Assistant **2026.8.0 through 2026.10.x**. Add Emby Media as a custom repository. |
 | **[Manual ZIP installation](docs/INSTALLATION.md#manual-installation)** | Use if you do not use Marketplace or HACS. |
 
 **Already installed with HACS?** Home Assistant migrates it automatically when you upgrade to 2026.11 or later. Do not uninstall or re-add Emby Media. See [the upgrade steps](docs/INSTALLATION.md#upgrade-from-hacs-to-marketplace).
@@ -516,13 +518,13 @@ The integration fires custom events:
 
 We welcome contributions! The project uses:
 
-- **Python 3.13+**
+- **Python 3.14.2+** for supported Home Assistant versions; Python 3.13 for the pinned legacy test lane
 - **Strict TDD** (100% test coverage required)
 - **Strict typing** (no `Any` types)
 - **mypy** + **ruff** for code quality
 
 ```bash
-# Clone and setup
+# Clone and set up the pinned legacy test lane with Python 3.13
 git clone https://github.com/troykelly/homeassistant-emby.git
 cd homeassistant-emby
 pip install -r requirements_test.txt

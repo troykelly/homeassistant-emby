@@ -365,7 +365,7 @@ def get_entry_device(
 
     HA 2026.10 turns ``DeviceRegistry.async_get_device`` into an error in tests:
     identifiers are unique only per config entry. This lookup is scoped to the
-    entry and uses only API that the 2025.11.3 floor also has.
+    entry and uses only API that the pinned 2026.2.3 regression lane also has.
     """
     registry = dr.async_get(hass)
     matches = [
