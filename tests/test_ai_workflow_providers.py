@@ -63,6 +63,23 @@ def test_claude_cli_name_is_allowed_when_action_uses_llap() -> None:
     assert "Review with Claude (via LLAP, no tools)" in contents
 
 
+def test_review_routes_join_at_the_existing_apply_step() -> None:
+    jobs = cast(dict[str, dict[str, object]], _load_workflow("pr-review.yml")["jobs"])
+    steps = cast(list[dict[str, object]], jobs["review"]["steps"])
+    route = next(step for step in steps if step.get("id") == "review_route")
+    claude = next(step for step in steps if step.get("uses") == LLAP_ACTION)
+    post = next(step for step in steps if "review-apply" in str(step.get("run", "")))
+    assert steps.index(route) < steps.index(claude) < steps.index(post)
+    assert route["timeout-minutes"] == 4
+    assert "continue-on-error" not in route and "continue-on-error" not in claude
+    assert "env -i" in str(route["run"])
+    assert "GH_TOKEN" not in str(route)
+    assert "steps.review_route.outputs.model == 'claude-sonnet-5-5'" in str(claude["if"])
+    assert "if" not in post  # Default success() gate must cover both routes.
+    assert "steps.review_route.outputs.model" in str(post["env"])
+    assert "llap_review" not in str(_load_workflow("issue-triage.yml"))
+
+
 def test_non_model_project_automation_remains() -> None:
     issue_workflow = _load_workflow("issue-triage.yml")
     jobs = cast(dict[str, object], issue_workflow["jobs"])
