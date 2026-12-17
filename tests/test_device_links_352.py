@@ -179,7 +179,11 @@ async def test_client_device_info_uses_core_runtime_type(hass: HomeAssistant) ->
         coordinator = entry.runtime_data.session_coordinator
         info = EmbyMediaPlayer(coordinator, CLIENT_ID).device_info
         assert type(info) is (dr.DeviceInfo if is_dataclass(dr.DeviceInfo) else dict)
-        assert info["via_device_id"] == _device(hass, entry, server_id).id
+        parent_id = _device(hass, entry, server_id).id
+        if is_dataclass(info):
+            assert info.via_device_id == parent_id
+        else:
+            assert info["via_device_id"] == parent_id
     _assert_own_parents(hass, entries)
 
 
