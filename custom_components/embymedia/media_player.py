@@ -62,6 +62,12 @@ _MEDIA_TYPE_MAP: dict[EmbyMediaType, MediaType] = {
     EmbyMediaType.LIVE_TV: MediaType.CHANNEL,
 }
 
+_WEB_GENERAL_COMMANDS = frozenset({"SetVolume", "ToggleMute", "SetRepeatMode", "SetShuffle"})
+# Emby Playstate commands that do not map to the five transport flags below.
+_OTHER_PLAYSTATE_COMMANDS = frozenset(
+    {"FastForward", "PlayPause", "Rewind", "Seek", "SeekRelative"}
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -183,8 +189,17 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ("NextTrack", MediaPlayerEntityFeature.NEXT_TRACK),
             ("PreviousTrack", MediaPlayerEntityFeature.PREVIOUS_TRACK),
         )
+        # Emby Web 4.10.2.0 accepted these five Playstate commands even though
+        # its reported capabilities listed only general commands (issue #568).
+        web_transport = (
+            session.client_name == "Emby Web"
+            and {"Audio", "Video"}.issubset(session.playable_media_types)
+            and _WEB_GENERAL_COMMANDS.issubset(commands)
+            and not _OTHER_PLAYSTATE_COMMANDS.intersection(commands)
+            and not any(command in commands for command, _ in transport_gates)
+        )
         for command, flag in transport_gates:
-            if not commands or command in commands:
+            if not commands or web_transport or command in commands:
                 features |= flag
 
         # Volume control if supported
