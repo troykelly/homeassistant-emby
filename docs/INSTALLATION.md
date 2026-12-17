@@ -54,6 +54,8 @@ Use HACS on supported releases older than Home Assistant 2026.11. If you do not 
 
 ### Manual installation
 
+Home Assistant 2026.8.0 is the minimum supported Core version. HACS checks the declared floor; manually extracting the ZIP bypasses that check. Check your Core version before choosing the release.
+
 1. Open [GitHub Releases](https://github.com/troykelly/homeassistant-emby/releases) and select a compatible stable release.
 2. Download **`embymedia.zip`** under **Assets**, not the source code archive.
 3. Create an `embymedia` folder inside `custom_components` in your Home Assistant configuration directory (usually `/config`). Create `custom_components` first if it does not exist.

@@ -56,8 +56,8 @@ async def setup_emby(
             client_class.return_value, {"Id": "server-123", "ServerName": "Test"}
         )
         assert await hass.config_entries.async_setup(mock_config_entry.entry_id)
-        await hass.async_block_till_done()
         try:
+            await hass.async_block_till_done()
             yield
         finally:
             assert await hass.config_entries.async_unload(mock_config_entry.entry_id)

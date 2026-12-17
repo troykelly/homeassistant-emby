@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING
 
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -16,22 +16,6 @@ from .const import (
 if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
     from .models import EmbySession
-
-
-class _ClientDeviceFields(TypedDict, total=False):
-    """Device info fields of an Emby client.
-
-    Declares ``via_device_id``, which the DeviceInfo type of older supported
-    Home Assistant versions does not have.
-    """
-
-    identifiers: set[tuple[str, str]]
-    name: str
-    manufacturer: str
-    model: str
-    sw_version: str | None
-    via_device: tuple[str, str]
-    via_device_id: str
 
 
 class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
@@ -98,7 +82,7 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         Returns:
             DeviceInfo for device registry.
         """
-        fields: _ClientDeviceFields = {
+        fields: DeviceInfo = {
             "identifiers": {(DOMAIN, self._device_id)},
             "name": self._get_device_name(self._prefix_key, self._prefix_default),
             "manufacturer": "Emby",
@@ -116,8 +100,7 @@ class EmbyEntity(CoordinatorEntity["EmbyDataUpdateCoordinator"]):
         else:
             fields["via_device"] = (DOMAIN, self.coordinator.server_id)
 
-        # The pinned stubs (HA 2026.2.3) predate via_device_id.
-        return DeviceInfo(**fields)  # type: ignore[typeddict-unknown-key,typeddict-item]
+        return fields
 
     @property
     def unique_id(self) -> str:

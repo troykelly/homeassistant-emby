@@ -257,12 +257,14 @@ async def test_legacy_shared_client_row_is_split_by_core(
             "deleted_devices": [],
         },
     }
+    legacy_entities = {server_id: _legacy_media_player(server_id) for server_id in SERVERS}
+    legacy_entity_ids = {server_id: row["entity_id"] for server_id, row in legacy_entities.items()}
     hass_storage[er.STORAGE_KEY] = {
         "version": 1,
         "minor_version": 20,
         "key": er.STORAGE_KEY,
         "data": {
-            "entities": [_legacy_media_player(server_id) for server_id in SERVERS],
+            "entities": list(legacy_entities.values()),
             "deleted_entities": [],
         },
     }
@@ -274,7 +276,10 @@ async def test_legacy_shared_client_row_is_split_by_core(
     split_ids = [_device(hass, entry, CLIENT_ID).id for entry in entries]
     assert len(set(split_ids)) == len(entries)
     for server_id, split_id in zip(SERVERS, split_ids, strict=True):
-        assert _media_player(hass, server_id).device_id == split_id
+        entity = _media_player(hass, server_id)
+        assert entity.device_id == split_id
+        assert entity.id == legacy_entities[server_id]["id"]
+        assert entity.entity_id == legacy_entity_ids[server_id]
 
     await _setup(hass, entries)
 
@@ -283,12 +288,16 @@ async def test_legacy_shared_client_row_is_split_by_core(
     for server_id in SERVERS:
         entity = _media_player(hass, server_id)
         assert entity.id == f"entity-{server_id}"
-        assert entity.entity_id == f"media_player.{server_id.replace('-', '_')}"
+        assert entity.entity_id == legacy_entity_ids[server_id]
 
     for entry in entries:
         assert await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
     assert _assert_own_parents(hass, entries) == client_ids
+    for server_id in SERVERS:
+        entity = _media_player(hass, server_id)
+        assert entity.id == legacy_entities[server_id]["id"]
+        assert entity.entity_id == legacy_entity_ids[server_id]
 
 
 @shared_registry

@@ -10,6 +10,7 @@ on:
 
 jobs:
   test:
+    # Historical Core 2026.2.3 runtime regression, not the supported floor.
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -33,23 +34,6 @@ jobs:
         run: |
           python -c "import sys; print('Python', sys.version)"
           pip show homeassistant pytest-homeassistant-custom-component | grep -E '^(Name|Version):'
-
-      # Each gate below is a required, independent step. `if: always()` lets
-      # every gate run even when an earlier gate fails, so each failure is
-      # reported separately. The job still fails if any gate fails, because
-      # no gate uses continue-on-error.
-
-      - name: Run ruff check
-        if: always()
-        run: ruff check custom_components/embymedia tests
-
-      - name: Run ruff format check
-        if: always()
-        run: ruff format --check custom_components/embymedia tests
-
-      - name: Run mypy
-        if: always()
-        run: mypy custom_components/embymedia
 
       - name: Run tests
         if: always()
@@ -82,8 +66,8 @@ jobs:
           - name: minimum
             homeassistant: "2026.8.0"
             plugin: "0.13.354"
-            python-version: "3.14"
-            extra-deps: ""
+            python-version: "3.14.2"
+            extra-deps: "homeassistant-stubs==2026.8.0"
           - name: latest-plugin-support
             homeassistant: "2026.10.4"
             plugin: "0.13.375"
@@ -123,6 +107,20 @@ jobs:
         run: |
           python -c "import sys; print('Python', sys.version, 'lane', '${{ matrix.lane.name }}')"
           pip show homeassistant pytest-homeassistant-custom-component | grep -E '^(Name|Version):'
+
+      # Lint and type-check against the supported floor, not the legacy
+      # runtime regression lane. Every gate runs independently, even on failure.
+      - name: Run ruff check
+        if: always() && matrix.lane.name == 'minimum'
+        run: ruff check custom_components/embymedia tests
+
+      - name: Run ruff format check
+        if: always() && matrix.lane.name == 'minimum'
+        run: ruff format --check custom_components/embymedia tests
+
+      - name: Run mypy
+        if: always() && matrix.lane.name == 'minimum'
+        run: mypy custom_components/embymedia
 
       - name: Run tests (${{ matrix.lane.name }} Core lane)
         if: always()

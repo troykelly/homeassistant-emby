@@ -239,9 +239,9 @@ def test_minimum_lane_tests_the_declared_floor() -> None:
     )
 
 
-def test_minimum_lane_uses_python_314() -> None:
-    assert _lane(MINIMUM_LANE)["python-version"] == "3.14", (
-        "the minimum Core lane must use the Python version Core 2026.8 supports"
+def test_minimum_lane_uses_python_3142() -> None:
+    assert _lane(MINIMUM_LANE)["python-version"] == "3.14.2", (
+        "the minimum Core lane must run on the oldest patch version Core 2026.8 supports"
     )
 
 
@@ -400,9 +400,9 @@ def test_lane_extra_deps_are_pip_parseable_specifiers() -> None:
                 ) from err
 
 
-def test_minimum_lane_does_not_constrain_pycares() -> None:
-    """The old Core 2025.11.3 dependency workaround is not needed on 2026.8."""
-    assert _extra_deps(_lane(MINIMUM_LANE)) == ""
+def test_minimum_lane_installs_matching_stubs_without_constraining_pycares() -> None:
+    """Check types against the supported floor, not the legacy regression Core."""
+    assert _extra_deps(_lane(MINIMUM_LANE)).split() == [f"homeassistant-stubs=={_declared_floor()}"]
 
 
 @pytest.mark.parametrize("extra_deps", ["", "pycares<5", "pycares<5 lru-dict==1.4.1"])

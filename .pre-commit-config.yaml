@@ -18,10 +18,11 @@ repos:
       - id: ruff-format
 
   - repo: https://github.com/pre-commit/mirrors-mypy
-    rev: v1.13.0
+    rev: v2.5.0
     hooks:
       - id: mypy
         files: ^custom_components/embymedia/
+        language_version: python3.14
         additional_dependencies:
-          - homeassistant-stubs==2026.2.3
+          - homeassistant-stubs==2026.8.0
           - aiohttp>=3.8.0,<4.0.0

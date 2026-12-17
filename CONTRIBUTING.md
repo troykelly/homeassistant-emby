@@ -76,15 +76,17 @@ pytest tests/test_media_player.py::test_play_media -v
 
 ### Supported Home Assistant Core acceptance
 
-The minimum CI lane uses Home Assistant Core 2026.8.0 with
-`pytest-homeassistant-custom-component==0.13.354`. Use a separate Python
-3.14.2 or later environment; do not install the legacy Core 2026.2.3 stubs in it:
+The minimum CI lane uses Python 3.14.2, Home Assistant Core 2026.8.0,
+matching Core stubs, and `pytest-homeassistant-custom-component==0.13.354`.
+Use this environment for linting, formatting, and type checking as well as testing:
 
 ```bash
-uv venv --python '>=3.14.2,<3.15' .venv
-uv pip install --python .venv/bin/python -r requirements_test_base.txt \
-  'homeassistant==2026.8.0' 'pytest-homeassistant-custom-component==0.13.354'
-.venv/bin/python -m pytest tests/ \
+uv venv --python 3.14.2 .venv-minimum
+uv pip install --python .venv-minimum/bin/python -r requirements_test_base.txt \
+  'homeassistant==2026.8.0' 'pytest-homeassistant-custom-component==0.13.354' \
+  'homeassistant-stubs==2026.8.0'
+.venv-minimum/bin/python -m pip check
+.venv-minimum/bin/python -m pytest tests/ \
   --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
 ```
 
@@ -97,18 +99,18 @@ environment for Home Assistant Core 2026.12.2. The official
 `pytest-homeassistant` package pins the same Core release. Do not install
 `requirements_test.txt` or the legacy pytest plugin in this environment.
 
-From the repository root, with `.venv` unused:
+From the repository root:
 
 ```bash
-uv venv --python '>=3.14.2,<3.15' .venv
-uv pip install --python .venv/bin/python 'pytest-homeassistant==2026.12.2' 'pytest-cov==7.1.0' pyyaml
+uv venv --python '>=3.14.2,<3.15' .venv-stable
+uv pip install --python .venv-stable/bin/python 'pytest-homeassistant==2026.12.2' 'pytest-cov==7.1.0' pyyaml
 
 # Full suite with the same coverage threshold as CI
-.venv/bin/python -m pytest -p pytest_homeassistant tests/ \
+.venv-stable/bin/python -m pytest -p pytest_homeassistant tests/ \
   --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
 
 # Device registry and DeviceInfo regressions (#352)
-.venv/bin/python -m pytest -p pytest_homeassistant -ra \
+.venv-stable/bin/python -m pytest -p pytest_homeassistant -ra \
   tests/test_device_links_352.py tests/test_image_discovery.py
 ```
 
@@ -123,14 +125,14 @@ to the pre-2026.8 shared registry is skipped in the targeted run.
 ### Type Checking
 
 ```bash
-mypy custom_components/embymedia/
+.venv-minimum/bin/mypy custom_components/embymedia/
 ```
 
 ### Linting
 
 ```bash
-ruff check custom_components/embymedia/
-ruff format custom_components/embymedia/
+.venv-minimum/bin/ruff check custom_components/embymedia/ tests/
+.venv-minimum/bin/ruff format --check custom_components/embymedia/ tests/
 ```
 
 ## Development Guidelines

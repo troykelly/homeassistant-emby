@@ -75,31 +75,33 @@ async def test_polling_resumes_after_server_restart(hass: HomeAssistant) -> None
         config_entry=entry,
         scan_interval=SCAN_INTERVAL,
     )
-    # A listener is required for HA to re-arm the refresh timer after each refresh.
-    coordinator.async_add_listener(lambda: None)
-    await coordinator.async_refresh()
-    assert coordinator.get_session("device-old") is not None
+    try:
+        # A listener is required for HA to re-arm the refresh timer after each refresh.
+        coordinator.async_add_listener(lambda: None)
+        await coordinator.async_refresh()
+        assert coordinator.get_session("device-old") is not None
 
-    # WebSocket connects and becomes stable, so polling is disabled.
-    coordinator._handle_websocket_connection(True)
-    for _ in range(WEBSOCKET_STABLE_THRESHOLD):
-        coordinator._handle_websocket_message("Sessions", [])
-    assert coordinator.polling_disabled is True
+        # WebSocket connects and becomes stable, so polling is disabled.
+        coordinator._handle_websocket_connection(True)
+        for _ in range(WEBSOCKET_STABLE_THRESHOLD):
+            coordinator._handle_websocket_message("Sessions", [])
+        assert coordinator.polling_disabled is True
 
-    # The server goes down: the WebSocket drops and polls fail.
-    client.async_get_sessions = AsyncMock(side_effect=EmbyConnectionError("down"))
-    coordinator._handle_websocket_connection(False)
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=SCAN_INTERVAL * 2))
-    await hass.async_block_till_done()
+        # The server goes down: the WebSocket drops and polls fail.
+        client.async_get_sessions = AsyncMock(side_effect=EmbyConnectionError("down"))
+        coordinator._handle_websocket_connection(False)
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=SCAN_INTERVAL * 2))
+        await hass.async_block_till_done()
 
-    # The server comes back with a different playback state.
-    client.async_get_sessions = AsyncMock(return_value=[new_session])
-    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=SCAN_INTERVAL * 2))
-    await hass.async_block_till_done()
+        # The server comes back with a different playback state.
+        client.async_get_sessions = AsyncMock(return_value=[new_session])
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=SCAN_INTERVAL * 2))
+        await hass.async_block_till_done()
 
-    # The next successful poll must replace the stale snapshot.
-    assert client.async_get_sessions.await_count >= 1
-    assert coordinator.last_update_success is True
-    assert coordinator.get_session("device-new") is not None
-    assert coordinator.get_session("device-old") is None
-    await coordinator.async_shutdown()
+        # The next successful poll must replace the stale snapshot.
+        assert client.async_get_sessions.await_count >= 1
+        assert coordinator.last_update_success is True
+        assert coordinator.get_session("device-new") is not None
+        assert coordinator.get_session("device-old") is None
+    finally:
+        await coordinator.async_shutdown()

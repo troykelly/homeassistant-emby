@@ -9,10 +9,13 @@ playback events (Issue #285) must keep working.
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Unpack
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from typing_extensions import TypedDict
+
+from custom_components.embymedia.const import EmbyNowPlayingItem, EmbyPlayState, EmbySessionResponse
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -26,9 +29,22 @@ LISTENER_COUNT = 63
 FRAME_REPLAYS = 100
 
 
-def _frame(**overrides: Any) -> dict[str, Any]:
+class SessionFramePatch(TypedDict, total=False, closed=True):
+    """Fields that this test suite overrides in a valid session response."""
+
+    Id: str
+    DeviceId: str
+    DeviceName: str
+    ApplicationVersion: str
+    SupportedCommands: list[str]
+    LastActivityDate: str
+    NowPlayingItem: EmbyNowPlayingItem
+    PlayState: EmbyPlayState
+
+
+def _frame(**overrides: Unpack[SessionFramePatch]) -> EmbySessionResponse:
     """Build a raw Emby session frame for a healthy, remote-controllable client."""
-    frame: dict[str, Any] = {
+    return {
         "Id": "sess-1",
         "DeviceId": "device-1",
         "DeviceName": "Living Room",
@@ -39,16 +55,17 @@ def _frame(**overrides: Any) -> dict[str, Any]:
         "UserName": "alice",
         "SupportedCommands": ["SetVolume", "Mute"],
         "LastActivityDate": "2026-12-05T10:00:00.000Z",
+        **overrides,
     }
-    frame.update(overrides)
-    return frame
 
 
-def _playing_frame(play_state: dict[str, Any] | None = None, **overrides: Any) -> dict[str, Any]:
+def _playing_frame(
+    play_state: EmbyPlayState | None = None, **overrides: Unpack[SessionFramePatch]
+) -> EmbySessionResponse:
     """Build a frame with an active item; PlayState and top-level fields may be overridden."""
-    state: dict[str, Any] = {"PositionTicks": 600_000_000, "IsPaused": False, "CanSeek": True}
+    state: EmbyPlayState = {"PositionTicks": 600_000_000, "IsPaused": False, "CanSeek": True}
     state.update(play_state or {})
-    frame: dict[str, Any] = {
+    frame: SessionFramePatch = {
         "NowPlayingItem": {"Id": "item-1", "Name": "Test Movie", "Type": "Movie"},
         "PlayState": state,
     }
@@ -389,7 +406,7 @@ class TestPublicationPreserved:
     async def test_real_state_change_publishes(
         self,
         coordinator: EmbyDataUpdateCoordinator,
-        change: Callable[[], dict[str, Any]],
+        change: Callable[[], EmbySessionResponse],
     ) -> None:
         """Position, seek, pause, volume, item, name, version and command changes publish."""
         coordinator._process_sessions_data([_playing_frame()])
@@ -417,7 +434,7 @@ class TestPlaybackEventsPreserved:
         coordinator._process_sessions_data([_frame()])
         entity_reg = er.async_get(hass)
         entity_reg.async_get_or_create("media_player", DOMAIN, "server-363_device-1")
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, object]] = []
         hass.bus.async_listen(f"{DOMAIN}_event", lambda e: events.append(e.data))
         listener = _count_listener_calls(coordinator)
 
@@ -441,7 +458,7 @@ class TestPlaybackEventsPreserved:
         coordinator._process_sessions_data([_playing_frame()])
         entity_reg = er.async_get(hass)
         entity_reg.async_get_or_create("media_player", DOMAIN, "server-363_device-1")
-        events: list[dict[str, Any]] = []
+        events: list[dict[str, object]] = []
         hass.bus.async_listen(f"{DOMAIN}_event", lambda e: events.append(e.data))
         listener = _count_listener_calls(coordinator)
 
