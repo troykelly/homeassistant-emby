@@ -85,7 +85,7 @@ uv venv --python 3.14.2 .venv-minimum
 uv pip install --python .venv-minimum/bin/python -r requirements_test_base.txt \
   'homeassistant==2026.8.0' 'pytest-homeassistant-custom-component==0.13.354' \
   'homeassistant-stubs==2026.8.0'
-.venv-minimum/bin/python -m pip check
+uv pip check --python .venv-minimum/bin/python
 .venv-minimum/bin/python -m pytest tests/ \
   --cov=custom_components.embymedia --cov-report=term-missing --cov-fail-under=100
 ```
