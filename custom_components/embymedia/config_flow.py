@@ -822,6 +822,15 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> dict[str, str]:
         """Check authenticated identity before fetching profiles."""
         client = EmbyClient(**candidate, session=async_get_clientsession(self.hass))
+        errors = await self._async_validate_reconfigure_connection(client, expected_id)
+        if errors:
+            return errors
+        return await self._async_refresh_reconfigure_profiles(client)
+
+    async def _async_validate_reconfigure_connection(
+        self, client: EmbyClient, expected_id: str | None
+    ) -> dict[str, str]:
+        """Verify the connection still reaches the original authenticated server."""
         try:
             info = await client.async_get_server_info()
         except EmbyAuthenticationError:
@@ -839,7 +848,10 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             return {"base": "wrong_server"}
         if not self._is_version_supported(info["Version"]):
             return {"base": "unsupported_version"}
+        return {}
 
+    async def _async_refresh_reconfigure_profiles(self, client: EmbyClient) -> dict[str, str]:
+        """Update the available choices only after a successful profile lookup."""
         try:
             profiles = await client.async_get_browsing_profiles()
         except EmbyAuthenticationError:
@@ -865,17 +877,21 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             selected = user_input[CONF_USER_ID]
-            if selected != _NO_BROWSING_PROFILE:
-                refresh_errors = await self._async_check_reconfigure(
-                    self._reconfigure_input, entry.unique_id
-                )
-                entry = self._get_reconfigure_entry()
-                if _reconfigure_snapshot(entry) != self._reconfigure_original:
-                    return await self._async_restart_reconfigure({"base": "configuration_changed"})
-                if refresh_errors:
-                    return await self._async_restart_reconfigure(refresh_errors)
+            client = EmbyClient(
+                **self._reconfigure_input, session=async_get_clientsession(self.hass)
+            )
+            refresh_errors = await self._async_validate_reconfigure_connection(
+                client, entry.unique_id
+            )
+            if not refresh_errors and selected != _NO_BROWSING_PROFILE:
+                refresh_errors = await self._async_refresh_reconfigure_profiles(client)
                 if not any(option["value"] == selected for option in self._reconfigure_profiles):
                     errors[CONF_USER_ID] = "profile_no_longer_available"
+            entry = self._get_reconfigure_entry()
+            if _reconfigure_snapshot(entry) != self._reconfigure_original:
+                return await self._async_restart_reconfigure({"base": "configuration_changed"})
+            if refresh_errors:
+                return await self._async_restart_reconfigure(refresh_errors)
             if not errors:
                 # Empty data overrides stale IDs in existing options without changing them.
                 return self.async_update_reload_and_abort(

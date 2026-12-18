@@ -98,7 +98,7 @@ def _parse_server_info(value: object) -> EmbyServerInfo:
     fields: dict[str, object] = dict(value)
     for key in ("Id", "Version"):
         field = fields.get(key)
-        if not isinstance(field, str) or not field.strip():
+        if not isinstance(field, str) or not field or field != field.strip():
             raise EmbyInvalidServerInfoError(f"Invalid Emby server information: {key}")
     for key, field_type in (
         ("ServerName", str),

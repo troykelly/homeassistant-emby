@@ -327,6 +327,10 @@ def _client_for_response(payload: object) -> tuple[EmbyClient, MagicMock]:
         {},
         {"Id": 123, "Version": "4.10"},
         {"Id": " ", "Version": "4.10"},
+        {"Id": " server", "Version": "4.10"},
+        {"Id": "server\t", "Version": "4.10"},
+        {"Id": "server", "Version": " 4.10"},
+        {"Id": "server", "Version": "4.10\n"},
         {"Id": "server", "Version": False},
         {"Id": None, "Version": "4.10"},
         {"Id": "server", "Version": None},
@@ -381,7 +385,7 @@ async def test_rejected_validation_discards_handoff_and_retry_fetches_again() ->
     response = session.request.return_value.__aenter__.return_value
     response.json.side_effect = [
         {"Id": "original", "Version": "4.10"},
-        {"Id": 42, "Version": "4.10"},
+        {"Id": "original ", "Version": "4.10"},
         {"Id": "retried", "Version": "4.10", "WanAddress": None},
     ]
     await client.async_validate_connection()
@@ -463,6 +467,35 @@ async def test_concurrent_key_rotation_requires_revalidation(
     assert result["errors"] == {"base": "configuration_changed"}
     _check_password(result)
     assert entry.data["api_key"] == "rotated-secret"
+    assert get_configured_user_id(entry) == "deleted"
+
+
+@pytest.mark.parametrize("server_changed", [False, True])
+async def test_browsing_off_requires_current_same_server_authentication(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_emby_client: MagicMock,
+    mock_server_info: dict[str, object],
+    server_changed: bool,
+) -> None:
+    """Do not save even an explicit browsing-off choice after a connection change."""
+    mock_emby_client.async_get_browsing_profiles.return_value = []
+    flow = await _start(hass, entry)
+    await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
+    if server_changed:
+        mock_emby_client.async_get_server_info.return_value = {**mock_server_info, "Id": "other"}
+    else:
+        mock_emby_client.async_get_server_info.side_effect = EmbyAuthenticationError("revoked")
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_entry:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"user_id": "browsing_off"}
+        )
+    reload_entry.assert_not_called()
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == (
+        {"base": "wrong_server"} if server_changed else {"api_key": "invalid_auth"}
+    )
+    mock_emby_client.async_get_browsing_profiles.assert_awaited_once()
     assert get_configured_user_id(entry) == "deleted"
 
 
