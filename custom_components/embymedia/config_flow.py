@@ -765,7 +765,7 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
         )
 
     def _options_schema(self) -> vol.Schema:
-        """Build the options schema without defaults for clearable fields."""
+        """Build the options schema without restoring clearable settings."""
         return vol.Schema(
             {
                 vol.Required(
@@ -818,14 +818,18 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
                         CONF_TRANSCODING_PROFILE, DEFAULT_TRANSCODING_PROFILE
                     ),
                 ): vol.In(TRANSCODING_PROFILES),
+                # Show stored caps as suggestions. A null default keeps unset
+                # fields blank and prevents validation from restoring a cleared cap.
                 vol.Optional(
                     CONF_MAX_VIDEO_BITRATE,
+                    default=None,
                     description={
                         "suggested_value": self.config_entry.options.get(CONF_MAX_VIDEO_BITRATE),
                     },
                 ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
                 vol.Optional(
                     CONF_MAX_AUDIO_BITRATE,
+                    default=None,
                     description={
                         "suggested_value": self.config_entry.options.get(CONF_MAX_AUDIO_BITRATE),
                     },

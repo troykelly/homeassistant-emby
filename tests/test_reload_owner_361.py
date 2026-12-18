@@ -15,10 +15,12 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import voluptuous_serialize
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.config_validation import custom_serializer
 
 from custom_components.embymedia import async_setup_entry, async_unload_entry
 from custom_components.embymedia.const import (
@@ -248,6 +250,58 @@ class TestAuthFailedRecovery:
 
 class TestOptionsEditReloadsOnce:
     """Acceptance (2): an ordinary options edit reloads exactly once."""
+
+    @pytest.mark.parametrize(
+        "stored_bitrates",
+        [{}, {CONF_MAX_VIDEO_BITRATE: None, CONF_MAX_AUDIO_BITRATE: None}],
+        ids=["not-stored", "previously-cleared"],
+    )
+    @pytest.mark.asyncio
+    async def test_unset_bitrates_serialize_with_null_defaults(
+        self,
+        hass: HomeAssistant,
+        stored_bitrates: dict[str, object],
+    ) -> None:
+        """An untouched bitrate must not inherit the input's minimum of 1."""
+        entry = _loaded_entry(options={CONF_SCAN_INTERVAL: 15, **stored_bitrates})
+        entry.add_to_hass(hass)
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        fields = {
+            field["name"]: field
+            for field in voluptuous_serialize.convert(
+                result["data_schema"], custom_serializer=custom_serializer
+            )
+        }
+        for key in (CONF_MAX_VIDEO_BITRATE, CONF_MAX_AUDIO_BITRATE):
+            assert fields[key]["type"] == "integer"
+            assert fields[key]["optional"] is True
+            assert fields[key]["valueMin"] == 1
+            assert fields[key]["default"] is None
+            assert fields[key].get("description", {}).get("suggested_value") is None
+
+    @pytest.mark.asyncio
+    async def test_stored_bitrates_serialize_as_suggestions(
+        self,
+        hass: HomeAssistant,
+    ) -> None:
+        """The form displays stored caps but validation does not restore cleared ones."""
+        bitrates = {CONF_MAX_VIDEO_BITRATE: 4000000, CONF_MAX_AUDIO_BITRATE: 192000}
+        entry = _loaded_entry(options=bitrates)
+        entry.add_to_hass(hass)
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        fields = {
+            field["name"]: field
+            for field in voluptuous_serialize.convert(
+                result["data_schema"], custom_serializer=custom_serializer
+            )
+        }
+        for key, value in bitrates.items():
+            assert fields[key]["description"]["suggested_value"] == value
+            assert fields[key]["default"] is None
 
     @pytest.mark.parametrize(
         ("cleared_fields", "expected_bitrates"),
