@@ -12,7 +12,7 @@ from base64 import b64decode
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import urlencode
 
 import pytest
@@ -225,7 +225,9 @@ async def _get_artwork(
     request = make_mocked_request(
         "GET", f"/?{urlencode(ARTWORK_QUERY if query is None else query)}"
     )
-    request.writer.write.side_effect = _write
+    write_mock = request.writer.write
+    assert isinstance(write_mock, Mock)
+    write_mock.side_effect = _write
     response = await view.get(
         request,
         server_id=str(entry.unique_id),

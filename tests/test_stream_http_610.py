@@ -5,10 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock, create_autospec, patch
-from urllib.parse import urlsplit
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
+from urllib.parse import parse_qs, urlsplit
 
 from homeassistant.components.http.auth import async_sign_path
+from homeassistant.components.media_source import async_resolve_media
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.setup import async_setup_component
 
@@ -16,6 +17,8 @@ from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
     CONF_ENABLE_DISCOVERY_SENSORS,
     CONF_ENABLE_WEBSOCKET,
+    CONF_USER_ID,
+    CONF_VIDEO_CONTAINER,
     DOMAIN,
 )
 from custom_components.embymedia.stream_proxy import EmbyStreamProxyView, async_sign_stream_path
@@ -26,6 +29,7 @@ from tests.test_stream_signed import _session_returning, _upstream
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from aiohttp import web
     from aiohttp.test_utils import TestClient
     from homeassistant.core import HomeAssistant
 
@@ -34,7 +38,8 @@ RANGE_HEADER = {"Range": "bytes=0-1023"}
 
 
 async def test_signed_stream_route_lifecycle(
-    hass: HomeAssistant, hass_client_no_auth: Callable[[], Awaitable[TestClient]]
+    hass: HomeAssistant,
+    hass_client_no_auth: Callable[[], Awaitable[TestClient[web.Request, web.Application]]],
 ) -> None:
     """Register one authenticated route and resolve only currently loaded entries."""
     entries = [
@@ -161,3 +166,94 @@ async def test_signed_stream_route_lifecycle(
             assert await response.read() == body
         assert calls[-1][0] == "http://second-server.local:8096/Audio/track-1/universal"
         assert calls[-1][1]["headers"] == {**RANGE_HEADER, "X-Emby-Token": "second-server-key"}
+
+
+async def test_profiled_movie_resolves_to_signed_range_stream(
+    hass: HomeAssistant,
+    hass_client_no_auth: Callable[[], Awaitable[TestClient[web.Request, web.Application]]],
+) -> None:
+    """Resolve a movie without a player and use the resulting HA-signed URL."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="movie-server",
+        data={
+            "host": "emby.local",
+            "port": 8096,
+            "api_key": "movie-key",
+            CONF_USER_ID: "movie-profile",
+        },
+        options={
+            CONF_ENABLE_DISCOVERY_SENSORS: False,
+            CONF_ENABLE_WEBSOCKET: False,
+            CONF_VIDEO_CONTAINER: "mp4",
+        },
+    )
+    entry.add_to_hass(hass)
+    body = b"v" * 1024
+    session, calls = _session_returning(
+        _upstream(
+            status=HTTPStatus.PARTIAL_CONTENT,
+            headers={
+                "Content-Type": "video/mp4",
+                "Content-Range": "bytes 0-1023/4096",
+                "Content-Length": str(len(body)),
+            },
+            chunks=[body],
+        )
+    )
+
+    with (
+        patch("custom_components.embymedia.EmbyClient", autospec=True) as emby_client,
+        patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession", return_value=session
+        ),
+    ):
+        client = setup_mock_emby_client(
+            emby_client.return_value,
+            {"Id": "movie-server", "ServerName": "Movie Server", "Version": "4.10.2.0"},
+        )
+        client.base_url = "http://emby.local:8096"
+        client.api_key = "movie-key"
+        client.async_get_users = AsyncMock(return_value=[{"Id": "movie-profile", "Name": "Movie"}])
+        client.async_get_playback_info = AsyncMock(
+            return_value={
+                "MediaSources": [
+                    {"Id": "source-1", "Container": "mp4", "SupportsDirectPlay": True}
+                ],
+                "PlaySessionId": "movie-session",
+            }
+        )
+
+        assert await async_setup_component(hass, DOMAIN, {})
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+        if "hass" in hass.http.app:
+            del hass.http.app["hass"]
+
+        resolved = await async_resolve_media(
+            hass, f"media-source://{DOMAIN}/movie-server/movie/movie-1", None
+        )
+        assert resolved.mime_type == "video/mp4"
+        assert resolved.url.startswith("/api/embymedia/stream/movie-server/video/movie-1?")
+        assert "authSig" in parse_qs(urlsplit(resolved.url).query)
+        assert client.async_get_playback_info.call_args.args == ("movie-1", "movie-profile")
+
+        http_client = await hass_client_no_auth()
+        async with http_client.get(resolved.url, headers=RANGE_HEADER) as response:
+            assert response.status == HTTPStatus.PARTIAL_CONTENT
+            assert response.headers["Content-Range"] == "bytes 0-1023/4096"
+            assert response.headers["Content-Type"] == resolved.mime_type
+            assert await response.read() == body
+
+        [(upstream_url, kwargs)] = calls
+        upstream = urlsplit(upstream_url)
+        assert (
+            upstream._replace(query="").geturl() == "http://emby.local:8096/Videos/movie-1/stream"
+        )
+        assert parse_qs(upstream.query) == {
+            "Container": ["mp4"],
+            "Static": ["true"],
+            "UserId": ["movie-profile"],
+            "PlaySessionId": ["movie-session"],
+        }
+        assert kwargs["headers"] == {**RANGE_HEADER, "X-Emby-Token": "movie-key"}
