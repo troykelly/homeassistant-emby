@@ -118,6 +118,8 @@
       "replacement_key_required": "Enter the API key again to use the new connection settings.",
       "wrong_server": "This address does not identify the saved Emby server. Check the address and try again. No settings changed.",
       "configuration_changed": "The connection or browsing profile changed while this form was open. Review the current settings and try again.",
+      "invalid_server_info": "Emby returned invalid server information. Check that the address points directly to your Emby server and that any proxy passes the API response through unchanged.",
+      "profile_no_longer_available": "That profile is no longer available. Choose another profile or turn browsing off.",
       "profiles_unavailable": "Could not load Emby profiles. Check the connection and try again. No settings changed.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",

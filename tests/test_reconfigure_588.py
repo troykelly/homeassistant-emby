@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import voluptuous as vol
-from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlowResult
+from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
@@ -17,6 +17,7 @@ from custom_components.embymedia.const import DOMAIN, get_configured_user_id
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidServerInfoError,
     EmbyServerError,
     EmbySSLError,
     EmbyTimeoutError,
@@ -158,12 +159,13 @@ async def test_wrong_server_can_correct_address_and_key(
     """Keep the entry unchanged until a same-server connection and profile are confirmed."""
     hass.config_entries.async_update_entry(entry, data={**entry.data, "user_id": "family"})
     flow = await _start(hass, entry)
-    attempted = {**_CONNECTION, "host": "https://cinema.local/", "api_key": "typed-secret"}
+    attempted = {**_CONNECTION, "host": " cinema.local ", "api_key": "typed-secret"}
     with patch("custom_components.embymedia.config_flow.EmbyClient", autospec=True) as cls:
         client = cls.return_value
         client.async_get_server_info.side_effect = [
             {**mock_server_info, "Id": "wrong-id"},
             EmbyAuthenticationError("server rejected key"),
+            mock_server_info,
             mock_server_info,
         ]
         client.async_get_browsing_profiles.return_value = [
@@ -182,13 +184,30 @@ async def test_wrong_server_can_correct_address_and_key(
     field = next(iter(result["data_schema"].schema))
     assert field.default() == "family"
     assert result["description_placeholders"]["profile_status"] == ""
-    with patch.object(hass.config_entries, "async_schedule_reload"):
+    with (
+        patch("custom_components.embymedia.config_flow.EmbyClient", return_value=client),
+        patch.object(hass.config_entries, "async_schedule_reload"),
+    ):
         result = await hass.config_entries.flow.async_configure(
             flow["flow_id"], {"user_id": "family"}
         )
     assert result["reason"] == "reconfigure_successful"
     assert entry.data["host"] == "cinema.local"
     assert entry.data["api_key"] == "typed-secret"
+
+
+async def test_pasted_https_url_with_http_enabled_is_not_contacted(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> None:
+    """Never send a replacement key to HTTP after stripping a pasted HTTPS scheme."""
+    flow = await _start(hass, entry)
+    with patch("custom_components.embymedia.config_flow.EmbyClient") as client:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"],
+            {**_CONNECTION, "host": "https://cinema.local/", "ssl": False, "api_key": "new"},
+        )
+    client.assert_not_called()
+    assert result["errors"] == {"host": "invalid_host"}
 
 
 @pytest.mark.parametrize(
@@ -198,6 +217,7 @@ async def test_wrong_server_can_correct_address_and_key(
         (EmbyTimeoutError("timeout"), "timeout"),
         (EmbySSLError("certificate"), "ssl_error"),
         (EmbyServerError("bad response"), "cannot_connect"),
+        (EmbyInvalidServerInfoError("bad identity"), "invalid_server_info"),
     ],
 )
 async def test_connection_failure_keeps_saved_entry(
@@ -308,6 +328,8 @@ def _client_for_response(payload: object) -> tuple[EmbyClient, MagicMock]:
         {"Id": 123, "Version": "4.10"},
         {"Id": " ", "Version": "4.10"},
         {"Id": "server", "Version": False},
+        {"Id": None, "Version": "4.10"},
+        {"Id": "server", "Version": None},
         {"Id": "server", "Version": "4.10", "HasPendingRestart": "false"},
     ],
 )
@@ -330,6 +352,57 @@ async def test_api_preserves_server_metadata() -> None:
     assert await client.async_get_server_info() == payload
     session.request.assert_called_once()
     assert client.server_id == "server"
+
+
+@pytest.mark.parametrize("through_validation", [False, True])
+async def test_optional_null_server_metadata_is_absent(through_validation: bool) -> None:
+    """Accept optional nulls without mutating the response or losing valid fields."""
+    expected = {"Id": "server", "Version": "4.10", "HasPendingRestart": False, "Extra": None}
+    payload = {
+        **expected,
+        "WanAddress": None,
+        "LocalAddress": None,
+        "HasUpdateAvailable": None,
+        "ServerName": None,
+        "OperatingSystem": None,
+        "IsShuttingDown": None,
+    }
+    client, session = _client_for_response(payload)
+    if through_validation:
+        await client.async_validate_connection()
+    assert await client.async_get_server_info() == expected
+    assert "WanAddress" in payload
+    session.request.assert_called_once()
+
+
+async def test_rejected_validation_discards_handoff_and_retry_fetches_again() -> None:
+    """Do not return a stale validated response or cache a malformed retry."""
+    client, session = _client_for_response(None)
+    response = session.request.return_value.__aenter__.return_value
+    response.json.side_effect = [
+        {"Id": "original", "Version": "4.10"},
+        {"Id": 42, "Version": "4.10"},
+        {"Id": "retried", "Version": "4.10", "WanAddress": None},
+    ]
+    await client.async_validate_connection()
+    with pytest.raises(EmbyServerError, match=r"server information.*Id"):
+        await client.async_validate_connection()
+    assert client.server_id is None
+    assert await client.async_get_server_info() == {"Id": "retried", "Version": "4.10"}
+    assert client.server_id == "retried"
+    assert session.request.call_count == 3
+
+
+async def test_initial_setup_reports_malformed_identity(hass: HomeAssistant) -> None:
+    """Explain the invalid server response rather than report an unknown error."""
+    client, session = _client_for_response({"Version": "4.10"})
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    with patch("custom_components.embymedia.config_flow.EmbyClient", return_value=client):
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {**_CONNECTION, "api_key": "dummy"}
+        )
+    assert result["errors"] == {"base": "invalid_server_info"}
+    session.request.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -393,6 +466,50 @@ async def test_concurrent_key_rotation_requires_revalidation(
     assert get_configured_user_id(entry) == "deleted"
 
 
+@pytest.mark.parametrize("event", ["removed", "lookup_failed", "concurrent_reauth"])
+async def test_profile_submit_rechecks_availability_and_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock, event: str
+) -> None:
+    """Reject a stale selection and keep any concurrent credential update."""
+    profile = EmbyBrowsingProfile("family", "Family library")
+    mock_emby_client.async_get_browsing_profiles.return_value = [profile]
+    flow = await _start(hass, entry)
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
+    assert result["step_id"] == "reconfigure_profile"
+
+    async def refresh() -> list[EmbyBrowsingProfile]:
+        if event == "concurrent_reauth":
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "api_key": "new-key"})
+            return [profile]
+        if event == "lookup_failed":
+            raise EmbyServerError("bad user response")
+        return [EmbyBrowsingProfile("guest", "Guest library")]
+
+    mock_emby_client.async_get_browsing_profiles.side_effect = refresh
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_entry:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"user_id": "family"}
+        )
+    reload_entry.assert_not_called()
+    assert mock_emby_client.async_get_browsing_profiles.await_count == 2
+    assert get_configured_user_id(entry) == "deleted"
+    if event == "concurrent_reauth":
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "configuration_changed"}
+        assert entry.data["api_key"] == "new-key"
+    elif event == "lookup_failed":
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {"base": "profiles_unavailable"}
+    else:
+        assert result["step_id"] == "reconfigure_profile"
+        assert result["errors"] == {"user_id": "profile_no_longer_available"}
+        selector = next(iter(result["data_schema"].schema.values()))
+        assert [option["value"] for option in selector.config["options"]] == [
+            "browsing_off",
+            "guest",
+        ]
+
+
 @pytest.mark.parametrize(
     ("language", "translations_missing"), [("en", True), ("unsupported", False)]
 )
@@ -435,6 +552,8 @@ def test_reconfigure_translations_have_matching_keys() -> None:
             "wrong_server",
             "profiles_unavailable",
             "configuration_changed",
+            "invalid_server_info",
+            "profile_no_longer_available",
         ):
             assert config["error"][error]
         assert config["abort"]["reconfigure_successful"]

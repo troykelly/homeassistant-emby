@@ -32,6 +32,7 @@ from .const import (
 from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidServerInfoError,
     EmbyNotFoundError,
     EmbyServerError,
     EmbySSLError,
@@ -93,12 +94,12 @@ __version__ = "0.5.1"
 def _parse_server_info(value: object) -> EmbyServerInfo:
     """Validate identity and known metadata without losing additional wire fields."""
     if not isinstance(value, dict):
-        raise EmbyServerError("Invalid Emby server information: expected an object")
-    fields: dict[str, object] = value
+        raise EmbyInvalidServerInfoError("Invalid Emby server information: expected an object")
+    fields: dict[str, object] = dict(value)
     for key in ("Id", "Version"):
         field = fields.get(key)
         if not isinstance(field, str) or not field.strip():
-            raise EmbyServerError(f"Invalid Emby server information: {key}")
+            raise EmbyInvalidServerInfoError(f"Invalid Emby server information: {key}")
     for key, field_type in (
         ("ServerName", str),
         ("OperatingSystem", str),
@@ -108,8 +109,10 @@ def _parse_server_info(value: object) -> EmbyServerInfo:
         ("HasUpdateAvailable", bool),
         ("IsShuttingDown", bool),
     ):
-        if key in fields and not isinstance(fields[key], field_type):
-            raise EmbyServerError(f"Invalid Emby server information: {key}")
+        if fields.get(key) is None:
+            fields.pop(key, None)
+        elif not isinstance(fields[key], field_type):
+            raise EmbyInvalidServerInfoError(f"Invalid Emby server information: {key}")
     # Every declared field has been checked. Retain extension fields for consumers.
     return cast("EmbyServerInfo", fields)
 

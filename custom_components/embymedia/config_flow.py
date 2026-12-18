@@ -91,6 +91,7 @@ from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
     EmbyError,
+    EmbyInvalidServerInfoError,
     EmbySSLError,
     EmbyTimeoutError,
 )
@@ -603,6 +604,8 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "cannot_connect"
         except EmbyAuthenticationError:
             errors["base"] = "invalid_auth"
+        except EmbyInvalidServerInfoError:
+            errors["base"] = "invalid_server_info"
         except AbortFlow:
             # Re-raise AbortFlow exceptions (e.g., already_configured)
             raise
@@ -756,7 +759,7 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         self,
         user_input: EmbyConfigFlowUserInput | None = None,
         *,
-        configuration_changed: bool = False,
+        prior_errors: dict[str, str] | None = None,
     ) -> ConfigFlowResult:
         """Validate the same server without sending a saved key to a changed origin."""
         entry = self._get_reconfigure_entry()
@@ -765,10 +768,10 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         saved_ssl = entry.data.get(CONF_SSL, DEFAULT_SSL)
         saved_verify_ssl = entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
         host, port, ssl, verify_ssl = saved_host, saved_port, saved_ssl, saved_verify_ssl
-        errors: dict[str, str] = {"base": "configuration_changed"} if configuration_changed else {}
+        errors = prior_errors or {}
 
         if user_input is not None:
-            host = normalize_host(user_input["host"])
+            host = user_input["host"].strip()
             port = user_input["port"]
             ssl = user_input["ssl"]
             verify_ssl = user_input.get("verify_ssl", DEFAULT_VERIFY_SSL)
@@ -827,6 +830,8 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             return {"base": "timeout"}
         except EmbySSLError:
             return {"base": "ssl_error"}
+        except EmbyInvalidServerInfoError:
+            return {"base": "invalid_server_info"}
         except EmbyError:
             return {"base": "cannot_connect"}
 
@@ -856,19 +861,30 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._reconfigure_input is not None  # Only reached after verification.
         entry = self._get_reconfigure_entry()
         if _reconfigure_snapshot(entry) != self._reconfigure_original:
-            self._reconfigure_input = None
-            self._reconfigure_profiles = []
-            return await self.async_step_reconfigure(configuration_changed=True)
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        errors: dict[str, str] = {}
         if user_input is not None:
             selected = user_input[CONF_USER_ID]
-            # Empty data overrides stale IDs in existing options without changing them.
-            return self.async_update_reload_and_abort(
-                entry,
-                data_updates={
-                    **self._reconfigure_input,
-                    CONF_USER_ID: "" if selected == _NO_BROWSING_PROFILE else selected,
-                },
-            )
+            if selected != _NO_BROWSING_PROFILE:
+                refresh_errors = await self._async_check_reconfigure(
+                    self._reconfigure_input, entry.unique_id
+                )
+                entry = self._get_reconfigure_entry()
+                if _reconfigure_snapshot(entry) != self._reconfigure_original:
+                    return await self._async_restart_reconfigure({"base": "configuration_changed"})
+                if refresh_errors:
+                    return await self._async_restart_reconfigure(refresh_errors)
+                if not any(option["value"] == selected for option in self._reconfigure_profiles):
+                    errors[CONF_USER_ID] = "profile_no_longer_available"
+            if not errors:
+                # Empty data overrides stale IDs in existing options without changing them.
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        **self._reconfigure_input,
+                        CONF_USER_ID: "" if selected == _NO_BROWSING_PROFILE else selected,
+                    },
+                )
 
         translations = await async_get_translations(
             self.hass, self.hass.config.language, "selector", {DOMAIN}
@@ -908,9 +924,16 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                 }
             ),
+            errors=errors,
             description_placeholders={"server_name": entry.title, "profile_status": status},
             last_step=True,
         )
+
+    async def _async_restart_reconfigure(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Discard stale credentials and present the current connection settings."""
+        self._reconfigure_input = None
+        self._reconfigure_profiles = []
+        return await self.async_step_reconfigure(prior_errors=errors)
 
     @staticmethod
     @callback

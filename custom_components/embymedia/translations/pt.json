@@ -118,6 +118,8 @@
       "replacement_key_required": "Volte a introduzir a chave de API para usar as novas definições de ligação.",
       "wrong_server": "Este endereço não corresponde ao servidor Emby guardado. Verifique o endereço e tente novamente. Nenhuma definição foi alterada.",
       "configuration_changed": "A ligação ou o perfil de navegação mudou enquanto este formulário estava aberto. Reveja as definições atuais e tente novamente.",
+      "invalid_server_info": "O Emby devolveu informações inválidas sobre o servidor. Verifique se o endereço aponta diretamente para o servidor Emby e se qualquer proxy encaminha a resposta da API sem alterações.",
+      "profile_no_longer_available": "Este perfil já não está disponível. Escolha outro perfil ou desative a navegação.",
       "profiles_unavailable": "Não foi possível carregar os perfis Emby. Verifique a ligação e tente novamente. Nenhuma definição foi alterada.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
