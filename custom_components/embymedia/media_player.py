@@ -39,6 +39,7 @@ from .browse import (
     emby_types_for_search,
     encode_content_id,
     has_next_page,
+    is_browse_decade,
     letter_filter,
     parse_browse_offset,
 )
@@ -905,7 +906,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        if content_type == "album" and ids:
+        if content_type == "album" and len(ids) == 1:
             # Get all tracks from the album
             album_id = ids[0]
             tracks = await client.async_get_album_tracks(user_id, album_id)
@@ -918,7 +919,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             episodes = await client.async_get_episodes(user_id, series_id, season_id)
             return [episode["Id"] for episode in episodes]
 
-        if content_type == "playlist" and ids:
+        if content_type == "playlist" and len(ids) == 1:
             # Get all items from the playlist
             playlist_id = ids[0]
             items = await client.async_get_playlist_items(user_id, playlist_id)
@@ -1013,7 +1014,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia object with browsable content.
 
         Raises:
-            BrowseError: If no Emby user is configured or the configured user no longer exists.
+            BrowseError: If the configured profile is absent, disabled or unverifiable,
+                the folder is invalid, or the upstream request fails.
         """
         user_id = await async_require_browse_profile(self.coordinator, self.hass)
         try:
@@ -1039,6 +1041,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             except ValueError as err:
                 raise await async_browse_error(self.hass, "browse_unknown_folder") from err
         content_type, ids = decode_content_id(route)
+        # Older Live TV identifiers used a trailing delimiter with no ID.
+        if not is_page and content_type == "livetv" and ids in ([], [""]):
+            return await self._async_browse_livetv(user_id)
+        if any(not value.strip() for value in ids):
+            raise await async_browse_error(self.hass, "browse_unknown_folder")
 
         folder_routes: dict[str, _PagedFolder] = {
             "library": self._async_browse_library,
@@ -1068,11 +1075,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             "movietag": self._async_browse_movies_by_tag,
         }
         if browse_folder := folder_routes.get(content_type):
-            if len(ids) != 1 or not ids[0]:
+            if len(ids) != 1:
                 raise await async_browse_error(self.hass, "browse_unknown_folder")
             page = await browse_folder(user_id, ids[0], start_index=start_index)
         elif browse_filter := filter_routes.get(content_type):
-            if len(ids) != 2 or not all(ids):
+            if len(ids) != 2 or (
+                content_type in {"moviedecadeitems", "tvdecadeitems"}
+                and not is_browse_decade(ids[1])
+            ):
                 raise await async_browse_error(self.hass, "browse_unknown_folder")
             page = await browse_filter(user_id, ids[0], ids[1], start_index=start_index)
         else:
@@ -1088,55 +1098,52 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         self, user_id: str, content_type: str, ids: list[str]
     ) -> BrowseMedia:
         """Dispatch an unpaged browse route."""
-        if content_type == "musiclibrary" and ids:
+        if content_type == "musiclibrary" and len(ids) == 1:
             return await self._async_browse_music_library(user_id, ids[0])
 
-        if content_type == "musicartists" and ids:
+        if content_type == "musicartists" and len(ids) == 1:
             return await self._async_browse_music_artists(user_id, ids[0])
 
-        if content_type == "musicalbums" and ids:
+        if content_type == "musicalbums" and len(ids) == 1:
             return await self._async_browse_music_albums(user_id, ids[0])
 
-        if content_type == "musicgenres" and ids:
+        if content_type == "musicgenres" and len(ids) == 1:
             return await self._async_browse_music_genres(user_id, ids[0])
 
-        if content_type == "series" and ids:
+        if content_type == "series" and len(ids) == 1:
             return await self._async_browse_series(user_id, ids[0])
 
-        if content_type == "artist" and ids:
+        if content_type == "artist" and len(ids) == 1:
             return await self._async_browse_artist(user_id, ids[0])
 
-        if content_type == "livetv":
-            return await self._async_browse_livetv(user_id)
-
         # Movie library routing
-        if content_type == "movielibrary" and ids:
+        if content_type == "movielibrary" and len(ids) == 1:
             return await self._async_browse_movie_library(user_id, ids[0])
-        if content_type == "movieaz" and ids:
+        if content_type == "movieaz" and len(ids) == 1:
             return await self._async_browse_movie_az(user_id, ids[0])
-        if content_type == "movieyear" and ids:
+        if content_type == "movieyear" and len(ids) == 1:
             return await self._async_browse_movie_years(user_id, ids[0])
-        if content_type == "moviedecade" and ids:
+        if content_type == "moviedecade" and len(ids) == 1:
             return await self._async_browse_movie_decades(user_id, ids[0])
-        if content_type == "moviegenre" and ids:
+        if content_type == "moviegenre" and len(ids) == 1:
             return await self._async_browse_movie_genres(user_id, ids[0])
-        if content_type == "moviestudio" and ids:
+        if content_type == "moviestudio" and len(ids) == 1:
             return await self._async_browse_movie_studios(user_id, ids[0])
-        if content_type == "movietags" and ids:
+        if content_type == "movietags" and len(ids) == 1:
             return await self._async_browse_movie_tags(user_id, ids[0])
 
         # TV library routing
-        if content_type == "tvlibrary" and ids:
+        if content_type == "tvlibrary" and len(ids) == 1:
             return await self._async_browse_tv_library(user_id, ids[0])
-        if content_type == "tvaz" and ids:
+        if content_type == "tvaz" and len(ids) == 1:
             return await self._async_browse_tv_az(user_id, ids[0])
-        if content_type == "tvyear" and ids:
+        if content_type == "tvyear" and len(ids) == 1:
             return await self._async_browse_tv_years(user_id, ids[0])
-        if content_type == "tvdecade" and ids:
+        if content_type == "tvdecade" and len(ids) == 1:
             return await self._async_browse_tv_decades(user_id, ids[0])
-        if content_type == "tvgenre" and ids:
+        if content_type == "tvgenre" and len(ids) == 1:
             return await self._async_browse_tv_genres(user_id, ids[0])
-        if content_type == "tvstudio" and ids:
+        if content_type == "tvstudio" and len(ids) == 1:
             return await self._async_browse_tv_studios(user_id, ids[0])
 
         # Default: try to browse as a library

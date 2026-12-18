@@ -190,7 +190,7 @@ class TestNavigateIntoCollection354:
 
 
 class TestContainerLookupFailure354:
-    """A failed container lookup shows no dead child tiles and does not raise."""
+    """A failed container lookup raises instead of appearing empty."""
 
     @pytest.mark.asyncio
     async def test_failed_playlist_lookup_raises_browse_error(self, hass: HomeAssistant) -> None:

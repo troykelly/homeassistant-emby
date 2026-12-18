@@ -47,8 +47,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "browsing_off": "No browsing profile"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "The previous profile is no longer available. Choose an available profile or turn browsing off.",
+        "off": "Browsing is off. Choose a profile or select No browsing profile to keep it off."
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "Recover the Emby connection",
+        "description": "Enter the address of the same Emby server ({server_name}). Your devices, entities and options stay in this entry.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "ssl": "Use HTTPS",
+          "verify_ssl": "Verify TLS certificate",
+          "api_key": "Replacement API key"
+        },
+        "data_description": {
+          "host": "Enter a hostname or IP address without a port or path.",
+          "api_key": "Leave blank to keep the saved key. Enter the key again if you change the host, port or HTTPS setting, or turn off certificate verification for HTTPS."
+        }
+      },
+      "reconfigure_profile": {
+        "title": "Choose a browsing profile",
+        "description": "Choose which Emby profile Home Assistant uses to browse {server_name}.\n\n{profile_status}",
+        "data": {
+          "user_id": "Emby browsing profile"
+        },
+        "data_description": {
+          "user_id": "This profile controls which libraries Home Assistant can browse. If browsing is off, discovery sensors cover all Emby users when enabled, but library browsing stays off."
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -99,6 +137,12 @@
       }
     },
     "error": {
+      "replacement_key_required": "Enter the API key again to use the new connection settings.",
+      "wrong_server": "This address does not identify the saved Emby server. Check the address and try again. No settings changed.",
+      "configuration_changed": "The connection or browsing profile changed while this form was open. Review the current settings and try again.",
+      "invalid_server_info": "Emby returned invalid server information. Check that the address points directly to your Emby server and that any proxy passes the API response through unchanged.",
+      "profile_no_longer_available": "That profile is no longer available. Choose another profile or turn browsing off.",
+      "profiles_unavailable": "Could not load Emby profiles. Check the connection and try again. No settings changed.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -109,6 +153,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "Emby connection and browsing profile updated.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"

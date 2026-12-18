@@ -47,8 +47,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "browsing_off": "Без профиля для просмотра"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "Прежний профиль больше недоступен. Выберите доступный профиль или отключите просмотр.",
+        "off": "Просмотр отключён. Выберите профиль или вариант «Без профиля для просмотра», чтобы оставить просмотр отключённым."
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "Восстановление подключения к Emby",
+        "description": "Введите адрес того же сервера Emby ({server_name}). Устройства, сущности и параметры сохранятся в этой записи.",
+        "data": {
+          "host": "Хост",
+          "port": "Порт",
+          "ssl": "Использовать HTTPS",
+          "verify_ssl": "Проверять сертификат TLS",
+          "api_key": "Новый ключ API"
+        },
+        "data_description": {
+          "host": "Введите имя хоста или IP-адрес без порта и пути.",
+          "api_key": "Оставьте поле пустым, чтобы сохранить текущий ключ. Введите ключ снова, если вы изменили хост, порт или HTTPS либо отключили проверку сертификата для HTTPS."
+        }
+      },
+      "reconfigure_profile": {
+        "title": "Выбор профиля для просмотра",
+        "description": "Выберите профиль Emby, который Home Assistant будет использовать для просмотра сервера {server_name}.\n\n{profile_status}",
+        "data": {
+          "user_id": "Профиль Emby для просмотра"
+        },
+        "data_description": {
+          "user_id": "Профиль определяет, какие библиотеки доступны для просмотра. Без профиля включённые датчики обнаружения охватывают всех пользователей Emby, но просмотр библиотек недоступен."
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -99,6 +137,12 @@
       }
     },
     "error": {
+      "replacement_key_required": "Введите ключ API снова для новых параметров подключения.",
+      "wrong_server": "Этот адрес не соответствует сохранённому серверу Emby. Проверьте адрес и повторите попытку. Настройки не изменены.",
+      "configuration_changed": "Подключение или профиль для просмотра изменились, пока эта форма была открыта. Проверьте текущие настройки и повторите попытку.",
+      "invalid_server_info": "Emby вернул некорректные сведения о сервере. Проверьте, что адрес ведёт непосредственно к серверу Emby, а прокси, если он используется, передаёт ответ API без изменений.",
+      "profile_no_longer_available": "Этот профиль больше недоступен. Выберите другой профиль или отключите просмотр.",
+      "profiles_unavailable": "Не удалось загрузить профили Emby. Проверьте подключение и повторите попытку. Настройки не изменены.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -109,6 +153,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "Подключение к Emby и профиль для просмотра обновлены.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"

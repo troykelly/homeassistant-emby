@@ -203,6 +203,7 @@ async def test_emby_items_request_filters_before_paging(
     """Send the tested partition to Emby, not a literal hash prefix."""
     client = EmbyClient("emby.local", 8096, "key")
     with patch.object(client, "_request", new_callable=AsyncMock) as request:
+        request.return_value = {"Items": []}
         await client.async_get_items(
             USER_A,
             parent_id="lib",

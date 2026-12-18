@@ -47,8 +47,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "browsing_off": "无浏览配置档"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "先前的配置档已不可用。请选择可用的配置档，或关闭浏览。",
+        "off": "浏览已关闭。请选择一个配置档，或选择“无浏览配置档”以保持关闭。"
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "恢复 Emby 连接",
+        "description": "输入同一台 Emby 服务器 ({server_name}) 的地址。此条目中的设备、实体和选项将保留。",
+        "data": {
+          "host": "主机",
+          "port": "端口",
+          "ssl": "使用 HTTPS",
+          "verify_ssl": "验证 TLS 证书",
+          "api_key": "新的 API 密钥"
+        },
+        "data_description": {
+          "host": "输入不含端口或路径的主机名或 IP 地址。",
+          "api_key": "留空可保留已保存的密钥。如果更改主机、端口或 HTTPS 设置，或者关闭 HTTPS 证书验证，请重新输入密钥。"
+        }
+      },
+      "reconfigure_profile": {
+        "title": "选择浏览配置档",
+        "description": "选择 Home Assistant 用于浏览 {server_name} 的 Emby 配置档。\n\n{profile_status}",
+        "data": {
+          "user_id": "Emby 浏览配置档"
+        },
+        "data_description": {
+          "user_id": "配置档决定 Home Assistant 可以浏览哪些媒体库。如果关闭浏览，启用的发现传感器将覆盖所有 Emby 用户，但仍无法浏览媒体库。"
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -99,6 +137,12 @@
       }
     },
     "error": {
+      "replacement_key_required": "请重新输入 API 密钥以使用新的连接设置。",
+      "wrong_server": "此地址与已保存的 Emby 服务器不匹配。请检查地址后重试。设置未更改。",
+      "configuration_changed": "此表单打开时，连接或浏览配置档已更改。请检查当前设置后重试。",
+      "invalid_server_info": "Emby 返回了无效的服务器信息。请检查地址是否直接指向 Emby 服务器，以及代理是否原样转发 API 响应。",
+      "profile_no_longer_available": "此配置档已不可用。请选择其他配置档或关闭浏览。",
+      "profiles_unavailable": "无法加载 Emby 配置档。请检查连接后重试。设置未更改。",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -109,6 +153,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "已更新 Emby 连接和浏览配置档。",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"

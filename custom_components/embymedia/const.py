@@ -212,12 +212,13 @@ class EmbyServerInfo(TypedDict):
     """Type definition for /System/Info response."""
 
     Id: str
-    ServerName: str
     Version: str
-    OperatingSystem: str
-    HasPendingRestart: bool
-    IsShuttingDown: bool
-    LocalAddress: str
+    ServerName: NotRequired[str]
+    OperatingSystem: NotRequired[str]
+    HasPendingRestart: NotRequired[bool]
+    HasUpdateAvailable: NotRequired[bool]
+    IsShuttingDown: NotRequired[bool]
+    LocalAddress: NotRequired[str]
     WanAddress: NotRequired[str]
 
 

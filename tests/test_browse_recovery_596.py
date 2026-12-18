@@ -232,6 +232,94 @@ async def test_player_failed_library_request_is_not_an_empty_folder(
     assert PRIVATE not in str(error.value)
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/library",
+        "/folder/",
+        "/movieazletter/movies",
+        "/tvgenreitems/tv/",
+        "/movieyearitems/movies/2024/extra",
+        "/moviedecadeitems/movies/bad",
+        "/tvdecadeitems/tv/1990x",
+        "/madeup/id",
+        "/livetv/extra",
+    ],
+)
+async def test_invalid_source_folder_is_not_an_empty_directory(
+    hass: HomeAssistant, coordinator: MagicMock, path: str
+) -> None:
+    coordinator.client.async_get_items.reset_mock()
+    response = await _browse_ws(hass, f"/{coordinator.server_id}{path}")
+    response.send_result.assert_not_called()
+    _, code, message = response.send_error.call_args.args
+    assert code == "browse_media_failed"
+    assert "Unknown Emby media folder" in message
+    coordinator.client.async_get_items.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["/folder/123", "/musicalbum/456", "/track/789"])
+async def test_legacy_item_identifiers_remain_browsable(
+    hass: HomeAssistant, coordinator: MagicMock, path: str
+) -> None:
+    response = await _browse_ws(hass, f"/{coordinator.server_id}{path}")
+    response.send_error.assert_not_called()
+    assert response.send_result.call_args.args[1]["children"] == []
+    assert (
+        coordinator.client.async_get_items.call_args.kwargs["parent_id"] == path.rsplit("/", 1)[1]
+    )
+
+
+@pytest.mark.parametrize(
+    "content_id",
+    [
+        "moviedecadeitems:movies:bad",
+        "tvdecadeitems:tv:1991",
+        "library:",
+        "moviegenreitems:movies::extra",
+    ],
+)
+async def test_invalid_player_folder_is_not_an_empty_directory(
+    coordinator: MagicMock, content_id: str
+) -> None:
+    from homeassistant.components.media_player.errors import BrowseError
+
+    with pytest.raises(BrowseError, match="Unknown Emby media folder"):
+        await EmbyMediaPlayer(coordinator, "test-device").async_browse_media(
+            media_content_id=content_id
+        )
+    coordinator.client.async_get_items.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"Items": None}, {"Items": {}}, [], {"Items": [None]}, {"Items": []}]
+)
+@pytest.mark.parametrize("path", ["", "/movieyearitems/movies/2024", "/moviegenre/movies"])
+async def test_source_browse_validates_real_client_items_response(
+    hass: HomeAssistant, coordinator: MagicMock, body: object, path: str
+) -> None:
+    from custom_components.embymedia.api import EmbyClient
+
+    http_response = MagicMock(status=200, reason="OK")
+    http_response.json = AsyncMock(side_effect=[[PROFILE], body])
+    request = MagicMock()
+    request.__aenter__.return_value = http_response
+    session = MagicMock(closed=False)
+    session.request.return_value = request
+    coordinator.client = EmbyClient(
+        host="emby.invalid", port=8096, api_key="fixture", session=session
+    )
+    response = await _browse_ws(hass, f"/{coordinator.server_id}{path}")
+    if body == {"Items": []}:
+        response.send_error.assert_not_called()
+        assert response.send_result.call_args.args[1]["children"] == []
+    else:
+        response.send_result.assert_not_called()
+        _, code, message = response.send_error.call_args.args
+        assert code == "browse_media_failed"
+        assert "Could not browse Emby media" in message
+
+
 async def test_profile_error_is_translated_before_websocket_send(
     hass: HomeAssistant, coordinator: MagicMock
 ) -> None:
