@@ -52,7 +52,10 @@ def _coordinator(
     coordinator.get_image_url = MagicMock(return_value="http://emby/image")
     coordinator.client = MagicMock()
     coordinator.client.async_get_users = AsyncMock(
-        return_value=[{"Id": USER_A, "Name": "A"}, {"Id": USER_B, "Name": "B"}]
+        return_value=[
+            {"Id": USER_A, "Name": "A", "Policy": {"IsDisabled": False}},
+            {"Id": USER_B, "Name": "B"},
+        ]
     )
     return coordinator
 
@@ -136,7 +139,7 @@ class TestEntityBrowseProfile340:
         coordinator.client.async_get_user_views = AsyncMock(return_value=[])
 
         player = EmbyMediaPlayer(coordinator, DEVICE_ID)
-        with pytest.raises(BrowseError, match=USER_A):
+        with pytest.raises(BrowseError, match="profile is missing or disabled"):
             await player.async_browse_media()
 
         coordinator.client.async_get_user_views.assert_not_called()
@@ -197,7 +200,7 @@ class TestEntityUnscopedAndLookupFailure340:
         coordinator.client.async_get_user_views = AsyncMock()
 
         player = EmbyMediaPlayer(coordinator, DEVICE_ID)
-        with pytest.raises(BrowseError, match="No Emby user is configured"):
+        with pytest.raises(BrowseError, match="No Emby browsing profile is configured"):
             await player.async_browse_media()
 
         coordinator.client.async_get_user_views.assert_not_called()

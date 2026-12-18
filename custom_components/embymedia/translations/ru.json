@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "Профиль Emby для просмотра не настроен. Откройте Настройки → Устройства и службы → Emby Media. Откройте меню записи сервера, выберите Перенастроить и укажите доступный профиль Emby."
+    },
+    "browse_profile_unavailable": {
+      "message": "Выбранный профиль Emby отсутствует или отключён. Откройте Настройки → Устройства и службы → Emby Media. Откройте меню записи сервера, выберите Перенастроить и укажите доступный профиль Emby."
+    },
+    "browse_profile_unverified": {
+      "message": "Не удалось проверить профиль Emby. Убедитесь, что сервер Emby доступен, и повторите попытку. Это не означает, что профиль отсутствует."
+    },
+    "browse_request_failed": {
+      "message": "Не удалось просмотреть медиа Emby. Убедитесь, что сервер доступен, и повторите попытку."
+    },
+    "browse_server_unavailable": {
+      "message": "Сервер Emby недоступен. Откройте источник Emby снова."
+    },
+    "browse_unknown_folder": {
+      "message": "Неизвестная папка медиа Emby. Откройте браузер Emby снова."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

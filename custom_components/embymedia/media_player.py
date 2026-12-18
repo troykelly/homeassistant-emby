@@ -27,6 +27,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .browse import (
+    async_browse_error,
+    async_require_browse_profile,
     can_expand_emby_type,
     can_play_emby_type,
     decode_content_id,
@@ -952,8 +954,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
     async def _async_ensure_user_exists(self, user_id: str) -> None:
         """Raise BrowseError if the configured user no longer exists (issue #340).
 
-        Shared by browse, search and resolve so a deleted configured user fails
-        closed before any upstream item call.
+        Used outside browse so a deleted configured user fails closed before any
+        upstream item call.
 
         Args:
             user_id: The configured Emby user ID.
@@ -988,13 +990,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Raises:
             BrowseError: If no Emby user is configured or the configured user no longer exists.
         """
-        user_id = get_configured_user_id(self.coordinator.config_entry)
-        if user_id is None:
-            raise BrowseError(
-                "No Emby user is configured for this entry. Remove and re-add the Emby integration entry, choosing a user during setup."
-            )
-        await self._async_ensure_user_exists(user_id)
+        user_id = await async_require_browse_profile(self.coordinator, self.hass)
+        try:
+            return await self._async_browse_node(user_id, media_content_id)
+        except EmbyError as err:
+            raise await async_browse_error(self.hass, "browse_request_failed") from err
 
+    async def _async_browse_node(self, user_id: str, media_content_id: str | None) -> BrowseMedia:
+        """Dispatch a browse request with its verified profile."""
         # Root level - show libraries
         if media_content_id is None:
             return await self._async_browse_root(user_id)
@@ -1109,7 +1112,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             return await self._async_browse_tv_by_studio(user_id, ids[0], ids[1])
 
         # Default: try to browse as a library
-        raise BrowseError(f"Unknown content type: {content_type}")
+        raise await async_browse_error(self.hass, "browse_unknown_folder")
 
     async def _async_browse_root(self, user_id: str) -> BrowseMedia:
         """Browse root level - show user libraries.
@@ -2050,15 +2053,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            years = await client.async_get_years(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Movie",
-            )
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get movie years: %s", err)
-            years = []
+        years = await client.async_get_years(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Movie",
+        )
 
         for year in years:
             children.append(
@@ -2100,18 +2099,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            result = await client.async_get_items(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Movie",
-                recursive=True,
-                years=year,
-            )
-            items = result.get("Items", [])
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get movies by year %s: %s", year, err)
-            items = []
+        result = await client.async_get_items(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Movie",
+            recursive=True,
+            years=year,
+        )
+        items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))
@@ -2685,15 +2680,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            years = await client.async_get_years(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Series",
-            )
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get TV years: %s", err)
-            years = []
+        years = await client.async_get_years(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Series",
+        )
 
         for year in years:
             children.append(
@@ -2735,18 +2726,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            result = await client.async_get_items(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Series",
-                recursive=True,
-                years=year,
-            )
-            items = result.get("Items", [])
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get TV shows by year %s: %s", year, err)
-            items = []
+        result = await client.async_get_items(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Series",
+            recursive=True,
+            years=year,
+        )
+        items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))

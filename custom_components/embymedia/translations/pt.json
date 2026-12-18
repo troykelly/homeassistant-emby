@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "Não há um perfil Emby configurado para navegar. Aceda a Configurações → Dispositivos e serviços → Emby Media. Abra o menu da entrada do servidor, selecione Reconfigurar e escolha um perfil Emby disponível."
+    },
+    "browse_profile_unavailable": {
+      "message": "O perfil Emby selecionado está ausente ou desativado. Aceda a Configurações → Dispositivos e serviços → Emby Media. Abra o menu da entrada do servidor, selecione Reconfigurar e escolha um perfil Emby disponível."
+    },
+    "browse_profile_unverified": {
+      "message": "Não foi possível verificar o perfil Emby. Verifique se o servidor Emby está disponível e tente novamente. Isto não significa que o perfil esteja ausente."
+    },
+    "browse_request_failed": {
+      "message": "Não foi possível navegar nos conteúdos Emby. Verifique se o servidor está disponível e tente novamente."
+    },
+    "browse_server_unavailable": {
+      "message": "O servidor Emby está indisponível. Volte a abrir a fonte Emby."
+    },
+    "browse_unknown_folder": {
+      "message": "Pasta multimédia Emby desconhecida. Volte a abrir o navegador Emby."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

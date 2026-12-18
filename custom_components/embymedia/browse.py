@@ -2,8 +2,84 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from homeassistant.components.media_player import MediaClass
 from homeassistant.components.media_player.browse_media import SearchMediaQuery
+from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.helpers.translation import async_get_translations
+
+from .const import DOMAIN, get_configured_user_id
+from .exceptions import EmbyError
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .coordinator import EmbyDataUpdateCoordinator
+
+
+_RECONFIGURE = (
+    "Go to Settings → Devices & services → Emby Media. "
+    "Open the server entry menu, select Reconfigure, and choose an available Emby profile."
+)
+_PROFILE_UNVERIFIED = (
+    "Could not verify the Emby browsing profile. Check that the Emby server is available "
+    "and try again. This does not mean the profile is missing."
+)
+_BROWSE_ERRORS = {
+    "browse_profile_absent": f"No Emby browsing profile is configured. {_RECONFIGURE}",
+    "browse_profile_unavailable": f"The selected Emby profile is missing or disabled. {_RECONFIGURE}",
+    "browse_profile_unverified": _PROFILE_UNVERIFIED,
+    "browse_request_failed": "Could not browse Emby media. Check that the Emby server is available and try again.",
+    "browse_server_unavailable": "The Emby server is unavailable. Reopen the Emby source and try again.",
+    "browse_unknown_folder": "Unknown Emby media folder. Reopen the Emby browser and try again.",
+}
+
+
+async def async_browse_error(hass: HomeAssistant | None, key: str) -> BrowseError:
+    """Translate before sending: HA's browse commands forward only str(error)."""
+    message = _BROWSE_ERRORS[key]
+    if hass is not None:
+        translations = await async_get_translations(
+            hass, hass.config.language, "exceptions", {DOMAIN}
+        )
+        message = translations.get(f"component.{DOMAIN}.exceptions.{key}.message", message)
+    return BrowseError(message)
+
+
+async def async_require_browse_profile(
+    coordinator: EmbyDataUpdateCoordinator, hass: HomeAssistant | None
+) -> str:
+    """Verify the entry's selected, enabled profile before browsing any node.
+
+    BrowseError is handled by both HA browse WebSocket commands. Both frontends
+    render its plain message, so do not expose profile IDs or upstream exceptions.
+    """
+    user_id = get_configured_user_id(coordinator.config_entry)
+    if user_id is None:
+        raise await async_browse_error(hass, "browse_profile_absent")
+
+    try:
+        users: object = await coordinator.client.async_get_users()
+    except EmbyError as err:
+        raise await async_browse_error(hass, "browse_profile_unverified") from err
+
+    if not isinstance(users, list):
+        raise await async_browse_error(hass, "browse_profile_unverified")
+    for user in users:
+        if not isinstance(user, dict) or not isinstance(user.get("Id"), str):
+            raise await async_browse_error(hass, "browse_profile_unverified")
+        if user["Id"] != user_id:
+            continue
+        policy: object = user.get("Policy")
+        if not isinstance(policy, dict) or not isinstance(policy.get("IsDisabled"), bool):
+            raise await async_browse_error(hass, "browse_profile_unverified")
+        if not policy["IsDisabled"]:
+            return user_id
+        break
+
+    raise await async_browse_error(hass, "browse_profile_unavailable")
+
 
 # Issue #450: HA media content type -> Emby IncludeItemTypes. Conservative: a type
 # with no clear Emby equivalent is absent, so it gives no filter (no narrowing)

@@ -93,7 +93,9 @@ def _make_coordinator(entry: MockConfigEntry) -> MagicMock:
         return _page_of(start_index, limit)
 
     client = MagicMock()
-    client.async_get_users = AsyncMock(return_value=[{"Id": USER_ID, "Name": "Alice"}])
+    client.async_get_users = AsyncMock(
+        return_value=[{"Id": USER_ID, "Name": "Alice", "Policy": {"IsDisabled": False}}]
+    )
     client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
     client.async_get_playlist_items = AsyncMock(side_effect=_playlist)
     client.async_get_collection_items = AsyncMock(side_effect=_collection)

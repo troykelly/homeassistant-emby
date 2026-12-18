@@ -66,7 +66,9 @@ def _make_coordinator(
 ) -> MagicMock:
     """Coordinator stub whose client serves search hits per user id."""
     client = MagicMock()
-    client.async_get_users = AsyncMock(return_value=users)
+    client.async_get_users = AsyncMock(
+        return_value=[{**user, "Policy": {"IsDisabled": False}} for user in users]
+    )
 
     async def _search(
         user_id: str,

@@ -74,7 +74,9 @@ def _make_paged_coordinator(
 
     client = MagicMock()
     client.async_get_items = AsyncMock(side_effect=_get_items)
-    client.async_get_users = AsyncMock(return_value=[{"Id": USER_ID, "Name": "Alice"}])
+    client.async_get_users = AsyncMock(
+        return_value=[{"Id": USER_ID, "Name": "Alice", "Policy": {"IsDisabled": False}}]
+    )
 
     coordinator = MagicMock()
     coordinator.server_id = SERVER_ID

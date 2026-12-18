@@ -354,7 +354,9 @@ def scope_coordinator_to_user(
     """
     coordinator.config_entry = MagicMock()
     coordinator.config_entry.data = {CONF_USER_ID: user_id}
-    coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": user_id, "Name": "Test"}])
+    coordinator.client.async_get_users = AsyncMock(
+        return_value=[{"Id": user_id, "Name": "Test", "Policy": {"IsDisabled": False}}]
+    )
     return coordinator
 
 
