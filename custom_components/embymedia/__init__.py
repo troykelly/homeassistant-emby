@@ -23,7 +23,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 import voluptuous as vol
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
@@ -36,6 +36,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.typing import ConfigType
 
 from .api import EmbyClient
+from .artwork_policy import ARTWORK_ACCESS_SCHEMA, CONF_ARTWORK_ACCESS, store_artwork_policies
 from .const import (
     CONF_API_KEY,
     CONF_DIRECT_PLAY,
@@ -95,44 +96,51 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# YAML Configuration Schema
-CONFIG_SCHEMA: Final = vol.Schema(
+# Legacy connection settings may be imported alongside an optional artwork policy.
+_IMPORT_SCHEMA: Final = vol.Schema(
     {
-        DOMAIN: vol.Schema(
-            {
-                vol.Required(CONF_HOST): cv.string,
-                vol.Required(CONF_API_KEY): cv.string,
-                vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
-                vol.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
-                vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
-                vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
-                    cv.positive_int,
-                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
-                ),
-                vol.Optional(CONF_ENABLE_WEBSOCKET, default=DEFAULT_ENABLE_WEBSOCKET): cv.boolean,
-                vol.Optional(CONF_IGNORED_DEVICES, default=""): cv.string,
-                vol.Optional(
-                    CONF_IGNORE_WEB_PLAYERS, default=DEFAULT_IGNORE_WEB_PLAYERS
-                ): cv.boolean,
-                vol.Optional(CONF_DIRECT_PLAY, default=DEFAULT_DIRECT_PLAY): cv.boolean,
-                vol.Optional(CONF_VIDEO_CONTAINER, default=DEFAULT_VIDEO_CONTAINER): vol.In(
-                    VIDEO_CONTAINERS
-                ),
-                vol.Optional(CONF_MAX_VIDEO_BITRATE): cv.positive_int,
-                vol.Optional(CONF_MAX_AUDIO_BITRATE): cv.positive_int,
-            }
-        )
+        vol.Required(CONF_HOST): cv.string,
+        vol.Required(CONF_API_KEY): cv.string,
+        vol.Optional(CONF_PORT, default=DEFAULT_PORT): cv.port,
+        vol.Optional(CONF_SSL, default=DEFAULT_SSL): cv.boolean,
+        vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
+        vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
+            cv.positive_int,
+            vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+        ),
+        vol.Optional(CONF_ENABLE_WEBSOCKET, default=DEFAULT_ENABLE_WEBSOCKET): cv.boolean,
+        vol.Optional(CONF_IGNORED_DEVICES, default=""): cv.string,
+        vol.Optional(CONF_IGNORE_WEB_PLAYERS, default=DEFAULT_IGNORE_WEB_PLAYERS): cv.boolean,
+        vol.Optional(CONF_DIRECT_PLAY, default=DEFAULT_DIRECT_PLAY): cv.boolean,
+        vol.Optional(CONF_VIDEO_CONTAINER, default=DEFAULT_VIDEO_CONTAINER): vol.In(
+            VIDEO_CONTAINERS
+        ),
+        vol.Optional(CONF_MAX_VIDEO_BITRATE): cv.positive_int,
+        vol.Optional(CONF_MAX_AUDIO_BITRATE): cv.positive_int,
+        vol.Optional(CONF_ARTWORK_ACCESS): ARTWORK_ACCESS_SCHEMA,
     },
-    extra=vol.ALLOW_EXTRA,
 )
+_ARTWORK_ONLY_SCHEMA: Final = vol.Schema({vol.Required(CONF_ARTWORK_ACCESS): ARTWORK_ACCESS_SCHEMA})
+
+
+def _validate_yaml_config(config: object) -> dict[str, object]:
+    """Allow only artwork-only YAML to omit the required connection settings."""
+    schema = (
+        _ARTWORK_ONLY_SCHEMA
+        if isinstance(config, dict) and config.keys() == {CONF_ARTWORK_ACCESS}
+        else _IMPORT_SCHEMA
+    )
+    return cast("dict[str, object]", schema(config))
+
+
+CONFIG_SCHEMA: Final = vol.Schema({DOMAIN: _validate_yaml_config}, extra=vol.ALLOW_EXTRA)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Set up Emby integration from YAML configuration.
 
-    This function handles YAML-based configuration by triggering the
-    config flow import process, which converts YAML config to a
-    config entry.
+    Store artwork policies separately and import any legacy connection
+    settings into a config entry.
 
     Args:
         hass: Home Assistant instance.
@@ -153,7 +161,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     if DOMAIN not in config:
         return True
 
-    conf = config[DOMAIN]
+    conf = dict(config[DOMAIN])
+    if CONF_ARTWORK_ACCESS in conf:
+        store_artwork_policies(hass, conf.pop(CONF_ARTWORK_ACCESS))
+        if not conf:
+            return True
+
     _LOGGER.info(
         "Importing Emby configuration from YAML for host: %s",
         conf.get(CONF_HOST),
