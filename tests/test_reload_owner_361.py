@@ -24,7 +24,13 @@ from custom_components.embymedia import async_setup_entry, async_unload_entry
 from custom_components.embymedia.const import (
     CONF_API_KEY,
     CONF_ENABLE_WEBSOCKET,
+    CONF_IGNORED_DEVICES,
+    CONF_MAX_AUDIO_BITRATE,
+    CONF_MAX_VIDEO_BITRATE,
+    CONF_SCAN_INTERVAL,
+    CONF_USER_ID,
     DOMAIN,
+    get_configured_user_id,
 )
 from custom_components.embymedia.exceptions import EmbyAuthenticationError
 from tests.ha_test_support import MockConfigEntry
@@ -243,33 +249,111 @@ class TestAuthFailedRecovery:
 class TestOptionsEditReloadsOnce:
     """Acceptance (2): an ordinary options edit reloads exactly once."""
 
+    @pytest.mark.parametrize(
+        ("cleared_fields", "expected_bitrates"),
+        [
+            (
+                {CONF_MAX_AUDIO_BITRATE: 192000},  # Frontend omits blank fields.
+                {CONF_MAX_VIDEO_BITRATE: None, CONF_MAX_AUDIO_BITRATE: 192000},
+            ),
+            (
+                {CONF_IGNORED_DEVICES: "", CONF_MAX_VIDEO_BITRATE: None},
+                {CONF_MAX_VIDEO_BITRATE: None, CONF_MAX_AUDIO_BITRATE: None},
+            ),
+            (
+                {CONF_IGNORED_DEVICES: "", CONF_MAX_AUDIO_BITRATE: None},
+                {CONF_MAX_VIDEO_BITRATE: None, CONF_MAX_AUDIO_BITRATE: None},
+            ),
+        ],
+    )
     @pytest.mark.asyncio
     async def test_options_flow_reloads_once(
         self,
         hass: HomeAssistant,
         life: _Lifecycle,
+        cleared_fields: dict[str, int | str | None],
+        expected_bitrates: dict[str, int | None],
     ) -> None:
-        """Options flow submit: one unload, one setup, entry stays LOADED."""
-        entry = _loaded_entry()
+        """Saving edits preserves unrelated options and reloads exactly once."""
+        unrelated = {"future_option": {"enabled": True}, CONF_USER_ID: "legacy-user"}
+        entry = _loaded_entry(
+            options={
+                **unrelated,
+                CONF_ENABLE_WEBSOCKET: True,
+                CONF_SCAN_INTERVAL: 15,
+                CONF_IGNORED_DEVICES: "Browser",
+                CONF_MAX_VIDEO_BITRATE: 4000000,
+                CONF_MAX_AUDIO_BITRATE: 192000,
+            }
+        )
         entry.add_to_hass(hass)
 
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert life.setups == 1
+        assert CONF_USER_ID not in entry.data
+        assert get_configured_user_id(entry) == "legacy-user"
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
         assert result["type"] is FlowResultType.FORM
+        # Suggested values still display the current settings, but unlike
+        # defaults they are not restored by validation after a user clears them.
+        suggested_values = {
+            str(field): (field.description or {}).get("suggested_value")
+            for field in result["data_schema"].schema
+        }
+        assert suggested_values[CONF_IGNORED_DEVICES] == "Browser"
+        assert suggested_values[CONF_MAX_VIDEO_BITRATE] == 4000000
+        assert suggested_values[CONF_MAX_AUDIO_BITRATE] == 192000
+        assert CONF_USER_ID not in suggested_values
+        assert "future_option" not in suggested_values
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
-            {"scan_interval": 30, CONF_ENABLE_WEBSOCKET: True},
+            {
+                CONF_SCAN_INTERVAL: 30,
+                CONF_ENABLE_WEBSOCKET: False,
+                **cleared_fields,
+            },
         )
         await hass.async_block_till_done()
 
         assert result["type"] is FlowResultType.CREATE_ENTRY
-        assert entry.options["scan_interval"] == 30
+        assert entry.options[CONF_SCAN_INTERVAL] == 30
+        assert entry.options[CONF_ENABLE_WEBSOCKET] is False
+        assert entry.options[CONF_IGNORED_DEVICES] == ""
+        assert {key: entry.options[key] for key in expected_bitrates} == expected_bitrates
+        assert {key: entry.options.get(key) for key in unrelated} == unrelated
+        assert get_configured_user_id(entry) == "legacy-user"
         assert entry.state is ConfigEntryState.LOADED
         assert life.unloads == 1
         assert life.setups == 2
+
+    @pytest.mark.asyncio
+    async def test_cancel_options_flow_leaves_options_unchanged(
+        self,
+        hass: HomeAssistant,
+        life: _Lifecycle,
+    ) -> None:
+        """Cancel leaves the stored map intact and does not request a reload."""
+        options = {
+            CONF_USER_ID: "legacy-user",
+            "future_option": {"enabled": True},
+            CONF_MAX_AUDIO_BITRATE: 192000,
+        }
+        entry = _loaded_entry(options=options)
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["type"] is FlowResultType.FORM
+        hass.config_entries.options.async_abort(result["flow_id"])
+        await hass.async_block_till_done()
+
+        assert entry.options == options
+        assert entry.state is ConfigEntryState.LOADED
+        assert life.unloads == 0
+        assert life.setups == 1
 
 
 class TestOldSocketsClosedAcrossReload:
