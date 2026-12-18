@@ -139,8 +139,13 @@ def _parse_browsing_profiles(value: object) -> list[EmbyBrowsingProfile]:
         user_id = fields.get("Id")
         name = fields.get("Name")
         policy_value = fields.get("Policy", {})
-        if not isinstance(user_id, str) or not user_id.strip() or user_id in seen:
-            raise EmbyServerError("Invalid Emby browsing profiles: missing or duplicate user ID")
+        if (
+            not isinstance(user_id, str)
+            or not user_id
+            or user_id != user_id.strip()
+            or user_id in seen
+        ):
+            raise EmbyServerError("Invalid Emby browsing profiles: malformed or duplicate user ID")
         if not isinstance(name, str) or not name.strip():
             raise EmbyServerError("Invalid Emby browsing profiles: missing user name")
         if not isinstance(policy_value, dict):

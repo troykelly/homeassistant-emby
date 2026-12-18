@@ -416,6 +416,9 @@ async def test_initial_setup_reports_malformed_identity(hass: HomeAssistant) -> 
         [None],
         [{}],
         [{"Id": "", "Name": "Empty"}],
+        [{"Id": " user", "Name": "User"}],
+        [{"Id": "user\t", "Name": "User"}],
+        [_PROFILES[0], {"Id": "family ", "Name": "Same identity"}],
         [{"Id": "user", "Name": 4}],
         [{"Id": "user", "Name": " "}],
         [{"Id": "user", "Name": "User", "Policy": []}],
@@ -437,6 +440,7 @@ async def test_api_rejects_incomplete_profile_lists(payload: object) -> None:
     [
         ([], []),
         (_PROFILES[1:3], []),
+        ([{"Id": "user", "Name": "  User Name  "}], [("user", "  User Name  ")]),
         (_PROFILES, [("family", "Family library"), ("legacy", "Legacy active profile")]),
     ],
 )
