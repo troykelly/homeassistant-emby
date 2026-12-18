@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import voluptuous as vol
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState
 from homeassistant.setup import async_setup_component
 
 from custom_components.embymedia import CONFIG_SCHEMA, async_setup
@@ -16,6 +19,51 @@ from tests.ha_test_support import MockConfigEntry
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+
+
+@pytest.mark.parametrize("include_typo", [True, False])
+async def test_warns_only_for_unknown_ids_after_startup(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, include_typo: bool
+) -> None:
+    """Check stored and runtime IDs, even if a known entry has no runtime data."""
+    offline_id = "private-offline-server"
+    runtime_id = "private-runtime-server"
+    runtime_alias = "private-legacy-alias"
+    imported_id = "private-imported-server"
+    typo_id = "Private-offline-server"
+    MockConfigEntry(domain=DOMAIN, unique_id=offline_id).add_to_hass(hass)
+    runtime_entry = MockConfigEntry(domain=DOMAIN, unique_id=runtime_alias)
+    runtime_entry.add_to_hass(hass)
+    runtime_entry.runtime_data = SimpleNamespace(
+        session_coordinator=SimpleNamespace(server_id=runtime_id)
+    )
+    MockConfigEntry(domain="other", unique_id=typo_id).add_to_hass(hass)
+    policies = {offline_id: {}, runtime_id: {}, imported_id: {}}
+    if include_typo:
+        policies[typo_id] = {"profiles": {"private-HA": "private-Emby"}}
+        policies[runtime_alias] = {}
+    config = CONFIG_SCHEMA({DOMAIN: {"artwork_access": policies}})
+
+    with patch.object(hass, "state", CoreState.starting):
+        assert await async_setup(hass, config)
+    assert "artwork_access" not in caplog.text
+
+    # Startup imports can finish after policy loading.
+    MockConfigEntry(domain=DOMAIN, unique_id=imported_id).add_to_hass(hass)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await hass.async_block_till_done()
+    messages = [record.message for record in caplog.records if "artwork_access" in record.message]
+    if include_typo:
+        (message,) = messages
+        assert "2 artwork_access" in message
+        assert "diagnostics" in message
+        assert "restart" in message
+        assert not any(
+            identity in message for identity in (*policies, "private-HA", "private-Emby")
+        )
+        assert get_artwork_policy(hass, typo_id) is not None
+    else:
+        assert not messages
 
 
 async def test_policy_only_loads_without_import(hass: HomeAssistant) -> None:

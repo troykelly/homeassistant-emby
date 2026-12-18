@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, TypedDict
+from typing import TYPE_CHECKING, Final, TypedDict, cast
 
 import voluptuous as vol
 from homeassistant.core import callback
+from homeassistant.helpers.start import async_at_started
 from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
@@ -17,6 +19,10 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from homeassistant.core import HomeAssistant
+
+    from .const import EmbyRuntimeData
+
+_LOGGER = logging.getLogger(__name__)
 
 CONF_ARTWORK_ACCESS: Final = "artwork_access"
 _ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -73,6 +79,26 @@ def store_artwork_policies(hass: HomeAssistant, config: Mapping[str, _PolicyConf
         )
         for server_id, policy in config.items()
     }
+    if config:
+        async_at_started(hass, _warn_unmatched_artwork_policies)
+
+
+@callback
+def _warn_unmatched_artwork_policies(hass: HomeAssistant) -> None:
+    """Check for unmatched YAML keys once entries have had a chance to load."""
+    known_ids: set[str | None] = set()
+    for entry in hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+        # Prefer the ID used by the proxy; fall back to the stored ID when offline.
+        runtime = cast("EmbyRuntimeData | None", getattr(entry, "runtime_data", None))
+        known_ids.add(entry.unique_id if runtime is None else runtime.session_coordinator.server_id)
+
+    if unmatched := hass.data[_DATA_ARTWORK_POLICIES].keys() - known_ids:
+        _LOGGER.warning(
+            "%d artwork_access server ID(s) do not match any Emby Media entry; "
+            "these policies are not in effect for any known server. Check the server IDs "
+            "against your integration diagnostics, update the YAML, and restart Home Assistant.",
+            len(unmatched),
+        )
 
 
 @callback

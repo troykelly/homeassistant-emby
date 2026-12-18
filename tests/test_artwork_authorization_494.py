@@ -36,6 +36,8 @@ BASE = "https://emby.local:8920"
 SECRET = "api-secret"
 USER = {"Id": PROFILE, "Policy": {"IsDisabled": False}}
 VISIBLE = {"Items": [{"Id": ITEM, "Type": "MusicAlbum"}]}
+NAME = "Álbum & The + Mix #1"
+METADATA = {"Items": [{"Id": ITEM, "Type": "MusicAlbum", "Name": NAME}]}
 PRIVATE = "private, no-store"
 
 
@@ -130,13 +132,21 @@ async def scenario(
     )
 
     def get(url: str, **kwargs: object) -> MagicMock:
-        factory = instance.lookup if url.startswith(f"{BASE}/Users/") else instance.images
+        factory = (
+            instance.lookup
+            if url == f"{BASE}/Items" or url.startswith(f"{BASE}/Users/")
+            else instance.images
+        )
         return _context(factory(url, **kwargs))
 
     session = SimpleNamespace(get=get)
-    instance.lookup.side_effect = lambda url, **kwargs: _reply(
-        VISIBLE if url.endswith("/Items") else USER
-    )
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _reply(METADATA)
+        return _reply(VISIBLE if url.endswith("/Items") else USER)
+
+    instance.lookup.side_effect = lookup
     instance.images.return_value = _response(b"artwork")
     monkeypatch.setattr(image_proxy, "async_get_clientsession", lambda hass: session)
     yield instance
@@ -147,23 +157,43 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
     assert (await scenario.get(0)).headers["Cache-Control"] == PRIVATE
     assert (await scenario.get(0)).status == HTTPStatus.OK
     assert scenario.images.call_count == 1
-    assert scenario.lookup.call_count == 4
+    assert scenario.lookup.call_count == 6
+    metadata_call = scenario.lookup.call_args_list[-2]
+    assert metadata_call.args == (f"{BASE}/Items",)
+    assert metadata_call.kwargs["params"]["Ids"] == ITEM
     call = scenario.lookup.call_args
     assert call.args == (f"{BASE}/Users/{PROFILE}/Items",)
     params = call.kwargs["params"]
-    assert params["Ids"] == ITEM
-    assert params["Recursive"] == "true"
-    assert "MusicAlbum" in params["IncludeItemTypes"].split(",")
-    assert "Playlist" not in params["IncludeItemTypes"].split(",")
+    assert params == {
+        "Recursive": "true",
+        "IncludeItemTypes": "MusicAlbum",
+        "SearchTerm": NAME,
+        "Limit": "50",
+    }
     for lookup in scenario.lookup.call_args_list:
         assert lookup.kwargs["headers"] == {"X-Emby-Token": SECRET}
         assert lookup.kwargs["allow_redirects"] is False
         assert 0 < lookup.kwargs["timeout"].total <= 5
-    scenario.lookup.side_effect = [_reply(USER), _reply({"Items": []})]
+    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply({"Items": []})]
     denied = await scenario.get(0)
     assert denied.status == HTTPStatus.FORBIDDEN
     assert denied.headers["Cache-Control"] == PRIVATE
     assert scenario.images.call_count == 1
+
+
+async def test_direct_item_lookup_is_not_visibility(scenario: Scenario) -> None:
+    """Emby can return a restricted item through the Ids shortcut but not search."""
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _reply(METADATA)
+        if not url.endswith("/Items"):
+            return _reply(USER)
+        return _reply(VISIBLE if "Ids" in kwargs["params"] else {"Items": []})
+
+    scenario.lookup.side_effect = lookup
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    scenario.images.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -192,14 +222,37 @@ async def test_cannot_verify_enabled_profile(scenario: Scenario, profile_reply: 
         {"Items": {}},
         {"Items": [None, {"Id": "ART-1", "Type": "MusicAlbum"}]},
         {"Items": [{"Id": ITEM, "Type": "Playlist"}]},
+        {"Items": [{"Id": ITEM, "Type": "Movie"}]},
         {"Items": [{"Id": ITEM, "Type": []}]},
         {"Items": [{"Id": ITEM}]},
+        {"Items": VISIBLE["Items"] * 51},
     ],
 )
 async def test_requires_exact_visible_item(scenario: Scenario, item_reply: object) -> None:
     """Require an exact item and a type with a supported visibility query."""
-    scenario.lookup.side_effect = [_reply(USER), _reply(item_reply)]
+    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply(item_reply)]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    scenario.images.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"Items": []},
+        {"Items": METADATA["Items"] * 2},
+        {"Items": [None]},
+        {"Items": [{"Id": "ART-1", "Type": "MusicAlbum", "Name": NAME}]},
+        {"Items": [{"Id": ITEM, "Type": "Playlist", "Name": NAME}]},
+        {"Items": [{"Id": ITEM, "Type": "MusicAlbum", "Name": 123}]},
+        {"Items": [{"Id": ITEM, "Type": "MusicAlbum", "Name": " "}]},
+        {"Items": [{"Id": ITEM, "Type": "MusicAlbum", "Name": "x" * 513}]},
+    ],
+)
+async def test_requires_usable_item_metadata(scenario: Scenario, metadata: object) -> None:
+    """Missing, ambiguous and unsupported metadata cannot authorize artwork."""
+    scenario.lookup.side_effect = [_reply(USER), _reply(metadata)]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 2
     scenario.images.assert_not_called()
 
 
@@ -242,7 +295,11 @@ async def test_cache_separates_profile_viewer_and_shared(scenario: Scenario) -> 
     scenario.policy.profiles[scenario.viewers[1].user.id] = PROFILE
     assert (await scenario.get(1)).status == HTTPStatus.OK
     scenario.policy.profiles[scenario.viewers[0].user.id] = OTHER_PROFILE
-    scenario.lookup.side_effect = [_reply({**USER, "Id": OTHER_PROFILE}), _reply(VISIBLE)]
+    scenario.lookup.side_effect = [
+        _reply({**USER, "Id": OTHER_PROFILE}),
+        _reply(METADATA),
+        _reply(VISIBLE),
+    ]
     assert (await scenario.get(0)).status == HTTPStatus.OK
     assert (await scenario.get(path=scenario.signed())).status == HTTPStatus.OK
     del scenario.policy.profiles[scenario.viewers[0].user.id]
@@ -258,7 +315,7 @@ async def test_independent_shared_and_unmapped_settings(scenario: Scenario) -> N
         assert (await scenario.get(path=path, bearer="invalid")).status == HTTPStatus.FORBIDDEN
     # Core prioritizes a valid Bearer token over the signature.
     assert (await scenario.get(0, path=scenario.signed())).status == HTTPStatus.OK
-    assert scenario.lookup.call_count == 2
+    assert scenario.lookup.call_count == 3
     scenario.policy.allow_unmapped_users = False
     scenario.policy.allow_shared_urls = True
     assert (await scenario.get(1, path=scenario.signed(0))).status == HTTPStatus.FORBIDDEN
@@ -319,7 +376,7 @@ async def test_oversized_artwork_still_authorized_and_private(
     assert result.status == HTTPStatus.OK
     assert result.headers["Cache-Control"] == PRIVATE
     write.assert_awaited_once_with(b"artwork")
-    scenario.lookup.side_effect = [_reply(USER), _reply({"Items": []})]
+    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply({"Items": []})]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
     assert scenario.images.call_count == 2
     prepare.assert_awaited_once()

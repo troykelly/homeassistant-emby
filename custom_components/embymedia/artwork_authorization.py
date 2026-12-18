@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 _PROFILE_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LOOKUP_TIMEOUT: Final = aiohttp.ClientTimeout(total=3)
 _MAX_LOOKUP_BYTES: Final = 256 * 1024
+_MAX_SEARCH_RESULTS: Final = 50
+_MAX_SEARCH_NAME_LENGTH: Final = 512
 
 # Emby omits some visible types unless explicitly selected. Do not add Playlist:
 # Emby can return items outside the profile's library when it is included.
@@ -59,6 +61,12 @@ class _ItemsResponse(TypedDict):
     Items: list[object]
 
 
+class _ItemMetadata(TypedDict):
+    Id: str
+    Type: str
+    Name: str
+
+
 def _is_profile(value: object) -> TypeGuard[_ProfileResponse]:
     """Check only the fields used for artwork authorization."""
     if not isinstance(value, dict) or not isinstance(value.get("Id"), str):
@@ -70,6 +78,19 @@ def _is_profile(value: object) -> TypeGuard[_ProfileResponse]:
 def _is_items_response(value: object) -> TypeGuard[_ItemsResponse]:
     """Check the envelope, leaving each entry untrusted."""
     return isinstance(value, dict) and isinstance(value.get("Items"), list)
+
+
+def _is_item_metadata(value: object) -> TypeGuard[_ItemMetadata]:
+    """Validate the limited metadata used to construct a bounded search."""
+    if not isinstance(value, dict) or not isinstance(value.get("Id"), str):
+        return False
+    name: object = value.get("Name")
+    return (
+        isinstance(name, str)
+        and bool(name.strip())
+        and len(name) <= _MAX_SEARCH_NAME_LENGTH
+        and value.get("Type") in _VISIBLE_TYPES
+    )
 
 
 async def async_get_artwork_scope(
@@ -126,17 +147,39 @@ async def _async_item_visible(
         user = await _async_lookup(session, client, url)
         if not _is_profile(user) or user["Id"] != profile or user["Policy"]["IsDisabled"]:
             return False
+        # Emby's direct Ids lookup can bypass user library filters. Its result
+        # is only a hint for the search below and never authorization evidence.
+        metadata = await _async_lookup(
+            session, client, f"{client.base_url}/Items", {"Ids": item_id}
+        )
+        if not _is_items_response(metadata) or len(metadata["Items"]) != 1:
+            return False
+        item = metadata["Items"][0]
+        if not _is_item_metadata(item) or item["Id"] != item_id:
+            return False
+        item_type = item["Type"]
         result = await _async_lookup(
             session,
             client,
             f"{url}/Items",
-            {"Ids": item_id, "Recursive": "true", "IncludeItemTypes": ",".join(_VISIBLE_TYPES)},
+            {
+                "Recursive": "true",
+                "IncludeItemTypes": item_type,
+                "SearchTerm": item["Name"],
+                "Limit": str(_MAX_SEARCH_RESULTS),
+            },
         )
     except (ValueError, aiohttp.ClientError, OSError, RecursionError):
         return False
-    return _is_items_response(result) and any(
-        isinstance(item, dict) and item.get("Id") == item_id and item.get("Type") in _VISIBLE_TYPES
-        for item in result["Items"]
+    return (
+        _is_items_response(result)
+        and len(result["Items"]) <= _MAX_SEARCH_RESULTS
+        and any(
+            isinstance(entry, dict)
+            and entry.get("Id") == item_id
+            and entry.get("Type") == item_type
+            for entry in result["Items"]
+        )
     )
 
 
