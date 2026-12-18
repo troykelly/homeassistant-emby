@@ -923,7 +923,7 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
 
     async def async_step_init(
         self,
-        user_input: dict[str, int | bool | str] | None = None,
+        user_input: dict[str, int | bool | str | None] | None = None,
     ) -> ConfigFlowResult:
         """Manage the options.
 
@@ -933,141 +933,163 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
         Returns:
             Config flow result.
         """
+        data_schema = self._options_schema()
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            # Only this form's fields are managed here. Preserve legacy options
+            # (notably user_id) and any keys owned by other versions or flows.
+            managed_keys = {str(field) for field in data_schema.schema}
+            options = dict(self.config_entry.options)
+            options.update({key: value for key, value in user_input.items() if key in managed_keys})
+
+            # HA's frontend omits blank fields from a submission. Treat an
+            # omitted clearable field as empty rather than retaining its old value.
+            options[CONF_IGNORED_DEVICES] = user_input.get(CONF_IGNORED_DEVICES, "")
+            options[CONF_MAX_VIDEO_BITRATE] = user_input.get(CONF_MAX_VIDEO_BITRATE)
+            options[CONF_MAX_AUDIO_BITRATE] = user_input.get(CONF_MAX_AUDIO_BITRATE)
+            return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "scan_interval",
-                        default=self.config_entry.options.get(
-                            "scan_interval", DEFAULT_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+            data_schema=data_schema,
+        )
+
+    def _options_schema(self) -> vol.Schema:
+        """Build the options schema without restoring clearable settings."""
+        return vol.Schema(
+            {
+                vol.Required(
+                    "scan_interval",
+                    default=self.config_entry.options.get("scan_interval", DEFAULT_SCAN_INTERVAL),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+                ),
+                vol.Optional(
+                    CONF_ENABLE_WEBSOCKET,
+                    default=self.config_entry.options.get(
+                        CONF_ENABLE_WEBSOCKET, DEFAULT_ENABLE_WEBSOCKET
                     ),
-                    vol.Optional(
-                        CONF_ENABLE_WEBSOCKET,
-                        default=self.config_entry.options.get(
-                            CONF_ENABLE_WEBSOCKET, DEFAULT_ENABLE_WEBSOCKET
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_WEBSOCKET_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_WEBSOCKET_INTERVAL, max=MAX_WEBSOCKET_INTERVAL),
+                ): bool,
+                vol.Optional(
+                    CONF_WEBSOCKET_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
                     ),
-                    vol.Optional(
-                        CONF_IGNORED_DEVICES,
-                        default=self.config_entry.options.get(CONF_IGNORED_DEVICES, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_IGNORE_WEB_PLAYERS,
-                        default=self.config_entry.options.get(
-                            CONF_IGNORE_WEB_PLAYERS, DEFAULT_IGNORE_WEB_PLAYERS
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_DIRECT_PLAY,
-                        default=self.config_entry.options.get(
-                            CONF_DIRECT_PLAY, DEFAULT_DIRECT_PLAY
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_VIDEO_CONTAINER,
-                        default=self.config_entry.options.get(
-                            CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER
-                        ),
-                    ): vol.In(VIDEO_CONTAINERS),
-                    vol.Optional(
-                        CONF_TRANSCODING_PROFILE,
-                        default=self.config_entry.options.get(
-                            CONF_TRANSCODING_PROFILE, DEFAULT_TRANSCODING_PROFILE
-                        ),
-                    ): vol.In(TRANSCODING_PROFILES),
-                    vol.Optional(
-                        CONF_MAX_VIDEO_BITRATE,
-                        default=self.config_entry.options.get(CONF_MAX_VIDEO_BITRATE),
-                    ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
-                    vol.Optional(
-                        CONF_MAX_AUDIO_BITRATE,
-                        default=self.config_entry.options.get(CONF_MAX_AUDIO_BITRATE),
-                    ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
-                    # Phase 11: Entity name prefix toggles
-                    vol.Optional(
-                        CONF_PREFIX_MEDIA_PLAYER,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_MEDIA_PLAYER, DEFAULT_PREFIX_MEDIA_PLAYER
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_NOTIFY,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_NOTIFY, DEFAULT_PREFIX_NOTIFY
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_REMOTE,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_BUTTON,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
-                        ),
-                    ): bool,
-                    # Phase 15: Discovery sensors toggle
-                    vol.Optional(
-                        CONF_ENABLE_DISCOVERY_SENSORS,
-                        default=self.config_entry.options.get(
-                            CONF_ENABLE_DISCOVERY_SENSORS, DEFAULT_ENABLE_DISCOVERY_SENSORS
-                        ),
-                    ): bool,
-                    # Phase 15: Discovery scan interval (300-3600 seconds)
-                    vol.Optional(
-                        CONF_DISCOVERY_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_DISCOVERY_SCAN_INTERVAL, DEFAULT_DISCOVERY_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=300, max=3600),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_WEBSOCKET_INTERVAL, max=MAX_WEBSOCKET_INTERVAL),
+                ),
+                vol.Optional(
+                    CONF_IGNORED_DEVICES,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_IGNORED_DEVICES, ""),
+                    },
+                ): str,
+                vol.Optional(
+                    CONF_IGNORE_WEB_PLAYERS,
+                    default=self.config_entry.options.get(
+                        CONF_IGNORE_WEB_PLAYERS, DEFAULT_IGNORE_WEB_PLAYERS
                     ),
-                    # Efficiency: Library scan interval (1 hour to 24 hours) (#292)
-                    vol.Optional(
-                        CONF_LIBRARY_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(
-                            min=MIN_LIBRARY_SCAN_INTERVAL,
-                            max=MAX_LIBRARY_SCAN_INTERVAL,
-                        ),
+                ): bool,
+                vol.Optional(
+                    CONF_DIRECT_PLAY,
+                    default=self.config_entry.options.get(CONF_DIRECT_PLAY, DEFAULT_DIRECT_PLAY),
+                ): bool,
+                vol.Optional(
+                    CONF_VIDEO_CONTAINER,
+                    default=self.config_entry.options.get(
+                        CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER
                     ),
-                    # Efficiency: Server scan interval (5 min to 1 hour) (#292)
-                    vol.Optional(
-                        CONF_SERVER_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_SERVER_SCAN_INTERVAL, DEFAULT_SERVER_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(
-                            min=MIN_SERVER_SCAN_INTERVAL,
-                            max=MAX_SERVER_SCAN_INTERVAL,
-                        ),
+                ): vol.In(VIDEO_CONTAINERS),
+                vol.Optional(
+                    CONF_TRANSCODING_PROFILE,
+                    default=self.config_entry.options.get(
+                        CONF_TRANSCODING_PROFILE, DEFAULT_TRANSCODING_PROFILE
                     ),
-                }
-            ),
+                ): vol.In(TRANSCODING_PROFILES),
+                # Show stored caps as suggestions. A null default keeps unset
+                # fields blank and prevents validation from restoring a cleared cap.
+                vol.Optional(
+                    CONF_MAX_VIDEO_BITRATE,
+                    default=None,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_MAX_VIDEO_BITRATE),
+                    },
+                ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
+                vol.Optional(
+                    CONF_MAX_AUDIO_BITRATE,
+                    default=None,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_MAX_AUDIO_BITRATE),
+                    },
+                ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
+                # Phase 11: Entity name prefix toggles
+                vol.Optional(
+                    CONF_PREFIX_MEDIA_PLAYER,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_MEDIA_PLAYER, DEFAULT_PREFIX_MEDIA_PLAYER
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_NOTIFY,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_NOTIFY, DEFAULT_PREFIX_NOTIFY
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_REMOTE,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_BUTTON,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
+                    ),
+                ): bool,
+                # Phase 15: Discovery sensors toggle
+                vol.Optional(
+                    CONF_ENABLE_DISCOVERY_SENSORS,
+                    default=self.config_entry.options.get(
+                        CONF_ENABLE_DISCOVERY_SENSORS, DEFAULT_ENABLE_DISCOVERY_SENSORS
+                    ),
+                ): bool,
+                # Phase 15: Discovery scan interval (300-3600 seconds)
+                vol.Optional(
+                    CONF_DISCOVERY_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_DISCOVERY_SCAN_INTERVAL, DEFAULT_DISCOVERY_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=300, max=3600),
+                ),
+                # Efficiency: Library scan interval (1 hour to 24 hours) (#292)
+                vol.Optional(
+                    CONF_LIBRARY_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MIN_LIBRARY_SCAN_INTERVAL,
+                        max=MAX_LIBRARY_SCAN_INTERVAL,
+                    ),
+                ),
+                # Efficiency: Server scan interval (5 min to 1 hour) (#292)
+                vol.Optional(
+                    CONF_SERVER_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_SERVER_SCAN_INTERVAL, DEFAULT_SERVER_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MIN_SERVER_SCAN_INTERVAL,
+                        max=MAX_SERVER_SCAN_INTERVAL,
+                    ),
+                ),
+            }
         )
