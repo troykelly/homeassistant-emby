@@ -1,13 +1,13 @@
 {
   "exceptions": {
     "browse_profile_absent": {
-      "message": "尚未配置用于浏览的 Emby 用户档案。 前往 设置 → 设备与服务 → Emby Media。打开服务器条目菜单，选择重新配置，然后选择可用的 Emby 用户档案。"
+      "message": "尚未配置用于浏览的 Emby 用户档案。前往 设置 → 设备与服务 → Emby Media。在集成设置（而非媒体）中打开服务器条目菜单 → 重新配置，然后选择可用的用户档案。"
     },
     "browse_profile_unavailable": {
-      "message": "所选 Emby 用户档案不存在或已禁用。 前往 设置 → 设备与服务 → Emby Media。打开服务器条目菜单，选择重新配置，然后选择可用的 Emby 用户档案。"
+      "message": "所选 Emby 用户档案不存在或已禁用。前往 设置 → 设备与服务 → Emby Media。在集成设置（而非媒体）中打开服务器条目菜单 → 重新配置，然后选择可用的用户档案。"
     },
     "browse_profile_unverified": {
-      "message": "无法验证 Emby 用户档案。请确认 Emby 服务器可用，然后重试。这并不意味着用户档案不存在。"
+      "message": "无法验证 Emby 用户档案。该档案可能仍然存在。请检查服务器连接。返回上一级并重新打开此 Emby 服务器。"
     },
     "browse_request_failed": {
       "message": "无法浏览 Emby 媒体。请确认 Emby 服务器可用，然后重试。"

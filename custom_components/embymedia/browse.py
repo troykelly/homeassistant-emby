@@ -19,12 +19,12 @@ if TYPE_CHECKING:
 
 
 _RECONFIGURE = (
-    "Go to Settings → Devices & services → Emby Media. "
-    "Open the server entry menu, select Reconfigure, and choose an available Emby profile."
+    "Go to Settings → Devices & services → Emby Media. In integration settings, not Media, "
+    "open the server entry menu → Reconfigure and choose an available profile."
 )
 _PROFILE_UNVERIFIED = (
-    "Could not verify the Emby browsing profile. Check that the Emby server is available "
-    "and try again. This does not mean the profile is missing."
+    "Could not verify the Emby browsing profile. The profile may still exist. "
+    "Check the server connection. Go back and open this Emby server again."
 )
 _BROWSE_ERRORS = {
     "browse_profile_absent": f"No Emby browsing profile is configured. {_RECONFIGURE}",

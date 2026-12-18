@@ -1,13 +1,13 @@
 {
   "exceptions": {
     "browse_profile_absent": {
-      "message": "Non è configurato alcun profilo Emby per la navigazione. Vai a Impostazioni → Dispositivi e servizi → Emby Media. Apri il menu della voce del server, seleziona Riconfigura e scegli un profilo Emby disponibile."
+      "message": "Non è configurato alcun profilo Emby per la navigazione. Vai a Impostazioni → Dispositivi e servizi → Emby Media. Nelle impostazioni dell’integrazione, non in Media, apri il menu della voce del server → Riconfigura e scegli un profilo disponibile."
     },
     "browse_profile_unavailable": {
-      "message": "Il profilo Emby selezionato è mancante o disabilitato. Vai a Impostazioni → Dispositivi e servizi → Emby Media. Apri il menu della voce del server, seleziona Riconfigura e scegli un profilo Emby disponibile."
+      "message": "Il profilo Emby selezionato è mancante o disabilitato. Vai a Impostazioni → Dispositivi e servizi → Emby Media. Nelle impostazioni dell’integrazione, non in Media, apri il menu della voce del server → Riconfigura e scegli un profilo disponibile."
     },
     "browse_profile_unverified": {
-      "message": "Impossibile verificare il profilo Emby. Controlla che il server Emby sia disponibile e riprova. Ciò non significa che il profilo sia mancante."
+      "message": "Impossibile verificare il profilo Emby. Il profilo potrebbe ancora esistere. Controlla la connessione al server. Torna indietro e riapri questo server Emby."
     },
     "browse_request_failed": {
       "message": "Impossibile navigare nei contenuti Emby. Controlla che il server sia disponibile e riprova."

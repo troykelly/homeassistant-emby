@@ -1,13 +1,13 @@
 {
   "exceptions": {
     "browse_profile_absent": {
-      "message": "Aucun profil Emby de navigation n’est configuré. Allez dans Paramètres → Appareils et services → Emby Media. Ouvrez le menu de l’entrée du serveur, sélectionnez Reconfigurer et choisissez un profil Emby disponible."
+      "message": "Aucun profil Emby de navigation n’est configuré. Allez dans Paramètres → Appareils et services → Emby Media. Dans les paramètres de l’intégration, pas dans Médias, ouvrez le menu de l’entrée du serveur → Reconfigurer et choisissez un profil disponible."
     },
     "browse_profile_unavailable": {
-      "message": "Le profil Emby sélectionné est absent ou désactivé. Allez dans Paramètres → Appareils et services → Emby Media. Ouvrez le menu de l’entrée du serveur, sélectionnez Reconfigurer et choisissez un profil Emby disponible."
+      "message": "Le profil Emby sélectionné est absent ou désactivé. Allez dans Paramètres → Appareils et services → Emby Media. Dans les paramètres de l’intégration, pas dans Médias, ouvrez le menu de l’entrée du serveur → Reconfigurer et choisissez un profil disponible."
     },
     "browse_profile_unverified": {
-      "message": "Impossible de vérifier le profil Emby. Vérifiez que le serveur Emby est disponible et réessayez. Cela ne signifie pas que le profil est absent."
+      "message": "Impossible de vérifier le profil Emby. Le profil existe peut-être encore. Vérifiez la connexion au serveur. Revenez en arrière et ouvrez à nouveau ce serveur Emby."
     },
     "browse_request_failed": {
       "message": "Impossible de parcourir les médias Emby. Vérifiez que le serveur Emby est disponible et réessayez."

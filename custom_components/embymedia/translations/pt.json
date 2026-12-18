@@ -1,13 +1,13 @@
 {
   "exceptions": {
     "browse_profile_absent": {
-      "message": "Não há um perfil Emby configurado para navegar. Aceda a Configurações → Dispositivos e serviços → Emby Media. Abra o menu da entrada do servidor, selecione Reconfigurar e escolha um perfil Emby disponível."
+      "message": "Não há um perfil Emby configurado para navegar. Aceda a Configurações → Dispositivos e serviços → Emby Media. Nas configurações da integração, não em Mídia, abra o menu da entrada do servidor → Reconfigurar e escolha um perfil disponível."
     },
     "browse_profile_unavailable": {
-      "message": "O perfil Emby selecionado está ausente ou desativado. Aceda a Configurações → Dispositivos e serviços → Emby Media. Abra o menu da entrada do servidor, selecione Reconfigurar e escolha um perfil Emby disponível."
+      "message": "O perfil Emby selecionado está ausente ou desativado. Aceda a Configurações → Dispositivos e serviços → Emby Media. Nas configurações da integração, não em Mídia, abra o menu da entrada do servidor → Reconfigurar e escolha um perfil disponível."
     },
     "browse_profile_unverified": {
-      "message": "Não foi possível verificar o perfil Emby. Verifique se o servidor Emby está disponível e tente novamente. Isto não significa que o perfil esteja ausente."
+      "message": "Não foi possível verificar o perfil Emby. O perfil pode ainda existir. Verifique a ligação ao servidor. Volte atrás e abra novamente este servidor Emby."
     },
     "browse_request_failed": {
       "message": "Não foi possível navegar nos conteúdos Emby. Verifique se o servidor está disponível e tente novamente."

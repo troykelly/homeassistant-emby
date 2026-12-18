@@ -98,8 +98,9 @@ async def test_profile_errors_reach_native_media_browser(
         assert "Settings → Devices & services → Emby Media" in message
         assert "entry menu" in message
         assert "Reconfigure" in message
+        assert "integration settings, not Media" in message
     else:
-        assert "try again" in message
+        assert "Go back and open this Emby server again." in message
         assert "Reconfigure" not in message
     if state == "absent":
         coordinator.client.async_get_users.assert_not_called()
@@ -242,6 +243,20 @@ async def test_profile_error_is_translated_before_websocket_send(
     assert code == "browse_media_failed"
     assert "Aucun profil Emby" in message
     assert "Paramètres → Appareils et services → Emby Media" in message
+    assert "paramètres de l'intégration, pas dans Médias," in message.replace("\u2019", "'")
+
+
+async def test_transient_profile_error_gives_native_retry_action_in_french(
+    hass: HomeAssistant, coordinator: MagicMock
+) -> None:
+    """Transient errors explain how to retry within the media browser."""
+    hass.config.language = "fr"
+    coordinator.client.async_get_users.side_effect = EmbyConnectionError(PRIVATE)
+    response = await _browse_ws(hass, f"/{coordinator.server_id}")
+    _, code, message = response.send_error.call_args.args
+    assert code == "browse_media_failed"
+    assert "Revenez en arrière et ouvrez à nouveau ce serveur Emby." in message
+    assert "Reconfigurer" not in message
 
 
 async def test_non_browse_profile_lookup_contract_is_unchanged(
