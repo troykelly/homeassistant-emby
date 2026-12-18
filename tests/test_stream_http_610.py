@@ -40,6 +40,7 @@ RANGE_HEADER = {"Range": "bytes=0-1023"}
 async def test_signed_stream_route_lifecycle(
     hass: HomeAssistant,
     hass_client_no_auth: Callable[[], Awaitable[TestClient[web.Request, web.Application]]],
+    hass_access_token: str,
 ) -> None:
     """Register one authenticated route and resolve only currently loaded entries."""
     entries = [
@@ -111,6 +112,22 @@ async def test_signed_stream_route_lifecycle(
         for invalid in (unsigned, signed.replace("track-1", "track-2"), f"{signed}&Static=false"):
             async with http_client.get(invalid, headers=RANGE_HEADER) as response:
                 assert response.status == HTTPStatus.UNAUTHORIZED
+
+        bearer_headers = {**RANGE_HEADER, "Authorization": f"Bearer {hass_access_token}"}
+        arbitrary = f"{unsigned.replace('track-1', 'other-item')}?UserId=other-profile"
+        for bearer_path in (arbitrary, f"{arbitrary}&authSig=not-a-signature", signed):
+            async with http_client.get(bearer_path, headers=bearer_headers) as response:
+                assert response.status == HTTPStatus.UNAUTHORIZED
+
+        # HA also signs paths as the requesting user via auth/sign_path. That
+        # signature passes HA authentication but must not authorize an Emby stream.
+        refresh_token = hass.auth.async_validate_access_token(hass_access_token)
+        assert refresh_token is not None
+        user_signed = async_sign_path(
+            hass, arbitrary, timedelta(minutes=1), refresh_token_id=refresh_token.id
+        )
+        async with http_client.get(user_signed, headers=RANGE_HEADER) as response:
+            assert response.status == HTTPStatus.UNAUTHORIZED
         assert len(calls) == 1
 
         # Sign the extra fields with HA to exercise filtering inside the actual view.

@@ -12,7 +12,8 @@ from urllib.parse import parse_qs, urlsplit
 import aiohttp
 import pytest
 from aiohttp import web
-from homeassistant.components.http.auth import SIGN_QUERY_PARAM
+from homeassistant.components.http.auth import SIGN_QUERY_PARAM, STORAGE_KEY
+from homeassistant.components.http.const import KEY_HASS_REFRESH_TOKEN_ID
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.http import KEY_HASS, request_handler_factory
 
@@ -76,6 +77,7 @@ def _request(
     """Build a mock aiohttp request with the given query and Range header."""
     request = MagicMock(spec=web.Request)
     request.app = {KEY_HASS: hass}
+    request.get = {KEY_HASS_REFRESH_TOKEN_ID: hass.data[STORAGE_KEY]}.get
     request.query = query or {}
     request.headers = {"Range": range_header} if range_header is not None else {}
     return request
@@ -95,7 +97,7 @@ def coordinator() -> MagicMock:
 @pytest.fixture
 def _seed_content_token(hass: HomeAssistant) -> None:
     """Seed the HA content-user refresh token that async_setup_auth normally sets."""
-    hass.data["http.auth"] = "content-refresh-token-id"
+    hass.data[STORAGE_KEY] = "content-refresh-token-id"
 
 
 @pytest.fixture
@@ -179,8 +181,21 @@ class TestProxyRejectsUnsigned:
     """Unsigned requests to the stream proxy must be rejected."""
 
     def test_view_requires_auth(self) -> None:
-        """The view requires HA auth, which accepts a valid signature only."""
+        """The view uses HA authentication before its content-user check."""
         assert EmbyStreamProxyView.requires_auth is True
+
+    async def test_missing_content_user_rejected(
+        self, hass: HomeAssistant, entry: MockConfigEntry
+    ) -> None:
+        """A missing content-user token must not authorize any request."""
+        request = _request(hass)
+        del hass.data[STORAGE_KEY]
+        with patch(
+            "custom_components.embymedia.stream_proxy.async_get_clientsession"
+        ) as session_factory:
+            response = await EmbyStreamProxyView().get(request, SERVER_ID, "video", "item-1")
+        assert response.status == HTTPStatus.UNAUTHORIZED
+        session_factory.assert_not_called()
 
     async def test_unsigned_request_rejected_by_ha_http(
         self, hass: HomeAssistant, entry: MockConfigEntry

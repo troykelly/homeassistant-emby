@@ -21,6 +21,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from aiohttp import web
+from homeassistant.components.http.auth import STORAGE_KEY
+from homeassistant.components.http.const import KEY_HASS_REFRESH_TOKEN_ID
 from homeassistant.helpers.http import KEY_HASS
 
 from custom_components.embymedia import stream_proxy
@@ -38,6 +40,8 @@ def _request(hass: HomeAssistant) -> MagicMock:
     """Build a mock client request with no query and no Range header."""
     request = MagicMock(spec=web.Request)
     request.app = {KEY_HASS: hass}
+    hass.data[STORAGE_KEY] = "content-refresh-token-id"
+    request.get = {KEY_HASS_REFRESH_TOKEN_ID: hass.data[STORAGE_KEY]}.get
     request.query = {}
     request.headers = {}
     return request
