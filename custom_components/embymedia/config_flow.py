@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
+from ipaddress import IPv6Address
+from typing import cast
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -15,6 +18,14 @@ from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorType,
+)
+from homeassistant.helpers.translation import async_get_translations
 
 from .api import EmbyClient
 from .const import (
@@ -69,19 +80,35 @@ from .const import (
     MIN_WEBSOCKET_INTERVAL,
     TRANSCODING_PROFILES,
     VIDEO_CONTAINERS,
+    EmbyConfigEntry,
     EmbyConfigFlowUserInput,
     EmbyServerInfo,
     EmbyUser,
+    get_configured_user_id,
     normalize_host,
 )
 from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyError,
     EmbySSLError,
     EmbyTimeoutError,
 )
 
 _LOGGER = logging.getLogger(__name__)
+_NO_BROWSING_PROFILE = "__none__"
+_HOSTNAME = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", re.ASCII)
+
+
+def _is_reconfigure_host(host: str) -> bool:
+    """Accept hostnames and bracketed IPv6 literals, not URL authorities or paths."""
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            # URL delimiters and scoped literals are not accepted as IPv6 hosts.
+            return "%" not in host and bool(IPv6Address(host[1:-1]))
+        except ValueError:
+            return False
+    return _HOSTNAME.fullmatch(host) is not None
 
 
 def _build_user_schema(
@@ -135,6 +162,8 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._users: list[EmbyUser] | None = None
         self._client: EmbyClient | None = None
         self._selected_user_id: str = ""
+        self._reconfigure_input: EmbyConfigFlowUserInput | None = None
+        self._reconfigure_profiles: list[SelectOptionDict] = []
 
     async def async_step_user(
         self,
@@ -706,6 +735,166 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             description_placeholders={
                 "server_name": (self._reauth_entry.title if self._reauth_entry else "Emby Server"),
             },
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: EmbyConfigFlowUserInput | None = None
+    ) -> ConfigFlowResult:
+        """Validate the same server without sending a saved key to a changed origin."""
+        entry = self._get_reconfigure_entry()
+        saved_host = normalize_host(entry.data[CONF_HOST])
+        saved_port = int(entry.data.get(CONF_PORT, DEFAULT_PORT))
+        saved_ssl = entry.data.get(CONF_SSL, DEFAULT_SSL)
+        saved_verify_ssl = entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+        host, port, ssl, verify_ssl = saved_host, saved_port, saved_ssl, saved_verify_ssl
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            host = normalize_host(user_input["host"])
+            port = user_input["port"]
+            ssl = user_input["ssl"]
+            verify_ssl = user_input.get("verify_ssl", DEFAULT_VERIFY_SSL)
+            api_key = user_input.get("api_key", "").strip()
+
+            if not _is_reconfigure_host(host):
+                errors[CONF_HOST] = "invalid_host"
+            elif not api_key and (
+                (host.lower(), port, ssl) != (saved_host.lower(), saved_port, saved_ssl)
+                or (ssl and saved_verify_ssl and not verify_ssl)
+            ):
+                errors[CONF_API_KEY] = "replacement_key_required"
+            else:
+                candidate: EmbyConfigFlowUserInput = {
+                    "host": host,
+                    "port": port,
+                    "ssl": ssl,
+                    "verify_ssl": verify_ssl,
+                    "api_key": api_key or entry.data[CONF_API_KEY],
+                }
+                errors = await self._async_check_reconfigure(candidate, entry.unique_id)
+                if not errors:
+                    self._reconfigure_input = candidate
+                    return await self.async_step_reconfigure_profile()
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=host): str,
+                    vol.Required(CONF_PORT, default=port): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=65535)
+                    ),
+                    vol.Required(CONF_SSL, default=ssl): bool,
+                    vol.Required(CONF_VERIFY_SSL, default=verify_ssl): bool,
+                    vol.Optional(CONF_API_KEY): TextSelector({"type": TextSelectorType.PASSWORD}),
+                }
+            ),
+            errors=errors,
+            description_placeholders={"server_name": entry.title},
+            last_step=False,
+        )
+
+    async def _async_check_reconfigure(
+        self, candidate: EmbyConfigFlowUserInput, expected_id: str | None
+    ) -> dict[str, str]:
+        """Check authenticated identity before fetching profiles."""
+        client = EmbyClient(**candidate, session=async_get_clientsession(self.hass))
+        try:
+            info: object = await client.async_get_server_info()
+        except EmbyAuthenticationError:
+            return {CONF_API_KEY: "invalid_auth"}
+        except EmbyTimeoutError:
+            return {"base": "timeout"}
+        except EmbySSLError:
+            return {"base": "ssl_error"}
+        except EmbyError:
+            return {"base": "cannot_connect"}
+
+        if not expected_id or not isinstance(info, dict) or info.get("Id") != expected_id:
+            return {"base": "wrong_server"}
+        if not self._is_version_supported(str(info.get("Version", "0.0.0"))):
+            return {"base": "unsupported_version"}
+
+        try:
+            profiles: object = await client.async_get_users()
+        except EmbyAuthenticationError:
+            return {CONF_API_KEY: "invalid_auth"}
+        except EmbyError:
+            return {"base": "profiles_unavailable"}
+        if not isinstance(profiles, list) or not all(isinstance(user, dict) for user in profiles):
+            return {"base": "profiles_unavailable"}
+
+        self._reconfigure_profiles = []
+        for user in profiles:
+            user_id: object = user.get("Id")
+            name: object = user.get("Name")
+            policy: object = user.get("Policy", {})
+            if (
+                isinstance(user_id, str)
+                and user_id
+                and user_id != _NO_BROWSING_PROFILE
+                and isinstance(name, str)
+                and name.strip()
+                and isinstance(policy, dict)
+                and not policy.get("IsDisabled")
+                and not policy.get("IsSystemUser")
+            ):
+                self._reconfigure_profiles.append({"value": user_id, "label": name})
+        return {}
+
+    async def async_step_reconfigure_profile(
+        self, user_input: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        """Require an explicit choice when browsing is off or the old profile is stale."""
+        assert self._reconfigure_input is not None  # Only reached after verification.
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            selected = user_input[CONF_USER_ID]
+            # Empty data overrides stale IDs in existing options without changing them.
+            return self.async_update_reload_and_abort(
+                entry,
+                data_updates={
+                    **self._reconfigure_input,
+                    CONF_USER_ID: "" if selected == _NO_BROWSING_PROFILE else selected,
+                },
+            )
+
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", {DOMAIN}
+        )
+        prefix = f"component.{DOMAIN}.selector.browsing_profile.options"
+        options: list[SelectOptionDict] = [
+            {
+                "value": _NO_BROWSING_PROFILE,
+                "label": translations[f"{prefix}.{_NO_BROWSING_PROFILE}"],
+            },
+            *self._reconfigure_profiles,
+        ]
+        current = get_configured_user_id(cast("EmbyConfigEntry", entry))
+        status_prefix = f"component.{DOMAIN}.selector.browsing_profile_status.options"
+        profile_field = vol.Required(CONF_USER_ID)
+        status = ""
+        if current is None:
+            status = translations[f"{status_prefix}.off"]
+        elif any(option["value"] == current for option in self._reconfigure_profiles):
+            profile_field = vol.Required(CONF_USER_ID, default=current)
+        else:
+            status = translations[f"{status_prefix}.missing"]
+        return self.async_show_form(
+            step_id="reconfigure_profile",
+            data_schema=vol.Schema(
+                {
+                    profile_field: SelectSelector(
+                        {
+                            "options": options,
+                            "mode": SelectSelectorMode.DROPDOWN,
+                            "translation_key": "browsing_profile",
+                        }
+                    ),
+                }
+            ),
+            description_placeholders={"server_name": entry.title, "profile_status": status},
+            last_step=True,
         )
 
     @staticmethod

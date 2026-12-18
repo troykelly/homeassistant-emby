@@ -345,6 +345,7 @@ class EmbyClient:
                 url,
                 headers=headers,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=(
                     aiohttp.ClientTimeout(total=timeout) if timeout is not None else self._timeout
                 ),
@@ -356,6 +357,11 @@ class EmbyClient:
                     method,
                     endpoint,
                 )
+
+                # aiohttp does not strip the custom Emby token header on redirects.
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError("Emby API redirect refused")
 
                 if response.status in (401, 403):
                     is_error = True
@@ -527,6 +533,8 @@ class EmbyClient:
             self._server_id = str(transient.get("Id", ""))
             return transient
         response = await self._coalesced_request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
+        if not isinstance(response, dict):
+            raise EmbyServerError("Invalid Emby server information")
         # Cache server ID for later use
         self._server_id = str(response.get("Id", ""))
         return response  # type: ignore[return-value]
@@ -637,6 +645,7 @@ class EmbyClient:
                 params=params,
                 json=data,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -645,6 +654,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError("Emby API redirect refused")
 
                 if response.status in (401, 403):
                     is_error = True
@@ -720,6 +733,7 @@ class EmbyClient:
                 headers=headers,
                 json=data,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -728,6 +742,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError("Emby API redirect refused")
 
                 if response.status in (401, 403):
                     is_error = True
@@ -797,6 +815,7 @@ class EmbyClient:
                 url,
                 headers=headers,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -805,6 +824,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError("Emby API redirect refused")
 
                 if response.status in (401, 403):
                     is_error = True

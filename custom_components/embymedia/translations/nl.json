@@ -25,8 +25,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "__none__": "Geen profiel om te bladeren"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "Het vorige profiel is niet meer beschikbaar. Kies een beschikbaar profiel of schakel bladeren uit.",
+        "off": "Bladeren is uitgeschakeld. Kies een profiel of selecteer ‘Geen profiel om te bladeren’ om het uitgeschakeld te laten."
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "De Emby-verbinding herstellen",
+        "description": "Voer het adres van dezelfde Emby-server ({server_name}) in. Je apparaten, entiteiten en opties blijven in deze configuratie behouden.",
+        "data": {
+          "host": "Host",
+          "port": "Poort",
+          "ssl": "HTTPS gebruiken",
+          "verify_ssl": "TLS-certificaat verifiëren",
+          "api_key": "Nieuwe API-sleutel"
+        },
+        "data_description": {
+          "host": "Voer een hostnaam of IP-adres in zonder poort of pad.",
+          "api_key": "Laat dit veld leeg om de opgeslagen sleutel te behouden. Voer de sleutel opnieuw in bij een wijziging van host, poort of HTTPS, of als je certificaatverificatie voor HTTPS uitschakelt."
+        }
+      },
+      "reconfigure_profile": {
+        "title": "Kies een profiel om te bladeren",
+        "description": "Kies het Emby-profiel waarmee Home Assistant door {server_name} bladert.\n\n{profile_status}",
+        "data": {
+          "user_id": "Emby-profiel om te bladeren"
+        },
+        "data_description": {
+          "user_id": "Het profiel bepaalt door welke bibliotheken Home Assistant kan bladeren. Zonder profiel gebruiken ingeschakelde detectiesensoren alle Emby-gebruikers, maar blijft bladeren uitgeschakeld."
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -77,6 +115,9 @@
       }
     },
     "error": {
+      "replacement_key_required": "Voer de API-sleutel opnieuw in voor de nieuwe verbindingsinstellingen.",
+      "wrong_server": "Dit adres komt niet overeen met de opgeslagen Emby-server. Controleer het adres en probeer het opnieuw. Er zijn geen instellingen gewijzigd.",
+      "profiles_unavailable": "De Emby-profielen konden niet worden geladen. Controleer de verbinding en probeer het opnieuw. Er zijn geen instellingen gewijzigd.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -87,6 +128,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "De Emby-verbinding en het profiel om te bladeren zijn bijgewerkt.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"
