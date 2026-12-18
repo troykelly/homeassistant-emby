@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0]
+
+### Added
+- Map Home Assistant user IDs explicitly to Emby profile IDs per Emby server in YAML under `embymedia.artwork_access` ([#494](https://github.com/troykelly/homeassistant-emby/issues/494), [PR #576](https://github.com/troykelly/homeassistant-emby/pull/576)). For mapped viewers, the artwork proxy requires Emby to confirm item visibility for the mapped profile. Servers without a matching policy keep the previous behavior.
+- `allow_unmapped_users` and `allow_shared_urls` independently default to `true`. The first allows authenticated users without mappings; the second allows valid signed URLs without separate viewer authentication. Neither applies a per-profile check to those requests. For restricted artwork, set both to `false`, map authorized users, restart Home Assistant, and check the startup log for unmatched Emby server IDs. See the [configuration guide](https://github.com/troykelly/homeassistant-emby/blob/951e615/docs/CONFIGURATION.md#artwork-access-by-home-assistant-user).
+
+### Supported versions
+- Home Assistant Core 2026.8.0 is the minimum, with Python 3.14.2 or later. Core 2026.12.2 is the stable acceptance lane. Both Core versions were tested offline on `86ba780` (same source tree as merged `951e615`): 3,197 passed, 1 skipped, and 100% integration coverage per lane.
+- Core 2026.10.4 is a separate offline CI lane; Core 2026.2.3 is a historical test pin and is no longer supported.
+- Emby Server 4.9.1.90 remains the documented minimum; it was not tested for this release.
+- Emby Server 4.10.2.0 was tested live with one synthetic album on both Core acceptance lanes. All four switch combinations behaved as expected. With both switches off, only the full-access profile received artwork. See the [live source test results](https://github.com/troykelly/homeassistant-emby/issues/494#issuecomment-7826908199). These tests used loopback HTTP and did not verify the release ZIP or playback.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- This policy applies only to the integration's artwork proxy, not to direct Emby access, streams, media browsing, or entity metadata. Use HTTPS with a trusted Emby certificate. Disabling certificate verification can invalidate the profile visibility checks if the connection is intercepted.
+- The proxy denies artwork for mapped viewers if it cannot confirm an exact item ID and type in the first 50 results of a profile-scoped search. Unsupported types, missing or overlong item names, and Emby errors or timeouts can hide otherwise permitted artwork. Disabling shared URLs can also hide dashboard artwork that uses them.
+- Discovery changes are still unverified against the reporter's library (#554). There is no user-configurable request timeout, and setup still waits for required coordinator refreshes. The blank artwork preview remains unreproduced (#509).
+
 ## [0.10.0]
 
 ### Breaking changes
