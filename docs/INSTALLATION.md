@@ -89,7 +89,7 @@ config/
 
 ## Update Emby Media
 
-- **Marketplace:** Go to **Settings** → **Updates**. Select the Emby Media update, review the release notes, and install it. Restart Home Assistant to apply the update.
+- **Marketplace:** Go to **Settings** → **Updates**. Select the Emby Media update, review the release notes, and install it. Restart Home Assistant to apply the update. If the update is missing, see [Marketplace does not show a new update](#marketplace-does-not-show-a-new-update).
 - **HACS:** Open the Emby Media repository in **HACS**, download the new compatible release, and restart Home Assistant.
 - **Manual:** Back up Home Assistant. Replace only the `custom_components/embymedia/` folder with the contents of the new release ZIP. Restart Home Assistant.
 
@@ -107,6 +107,18 @@ If two Emby servers reported the same client, Home Assistant splits the shared d
 ---
 
 ## Troubleshooting Installation
+
+### Marketplace does not show a new update
+
+1. In **Settings** → **Marketplace**, find `troykelly/homeassistant-emby`. Confirm **Emby Media** is listed as an **installed** custom repository. A repository you only added, or files installed manually, do not establish a Marketplace-managed install.
+2. Check that Marketplace has a [connected GitHub account](https://www.home-assistant.io/integrations/marketplace/#connecting-your-github-account). Reconnect if Marketplace prompts you. The public catalog and installed custom repositories do not use the same refresh path.
+3. Let Home Assistant finish startup. In Core **2026.12.2**, Marketplace queues a refresh of installed custom repositories at startup when GitHub is connected, then checks in the background every **48 hours**. Other Core versions can use a different interval. A release can be public before your instance sees it.
+4. Compare the Marketplace page with the [latest stable GitHub release](https://github.com/troykelly/homeassistant-emby/releases/latest). In **Developer tools** → **States**, find the Emby Media Marketplace `update` entity and compare `installed_version`, `latest_version`, and `skipped_version`. If `latest_version` still shows an old tag, check refresh and connectivity. If a newer `latest_version` matches `skipped_version`, Home Assistant hides that update; use the `update.clear_skipped` action on that entity if you want it offered again. Check the release’s Core requirement before installing.
+5. Check **Settings** → **System** → **Repairs** and **Logs** for Marketplace, GitHub connection, or rate-limit messages. If GitHub reports a rate limit, wait for it to reset instead of repeatedly refreshing or restarting.
+
+If it stays stale, report the Core version, the repository URL and its installed status, the three version values or whether the update entity is absent or unavailable, whether GitHub is connected, and the time and time zone of the last startup or refresh. Include only relevant, redacted Repair or log excerpts. Do not share tokens, device codes, `.env`, or configuration files. Do not remove or reinstall Emby Media to diagnose a stale update. These steps apply to native Marketplace, not HACS.
+
+Maintainers can verify the public release separately with the [Marketplace release acceptance check](marketplace-release-acceptance.md).
 
 ### Integration Not Showing Up
 
