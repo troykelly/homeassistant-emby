@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from zipfile import ZipFile
 
 from homeassistant.components.marketplace.profiles import Endpoint
+from homeassistant.components.marketplace.repositories.base import Repository
 from homeassistant.components.marketplace.utils.url import RemoteFile
 from homeassistant.const import __version__ as CORE_VERSION
 
@@ -59,7 +60,7 @@ class NativeUpgradeTest(unittest.TestCase):
             {"tag_name": OLD, "draft": False, "prerelease": False},
         ]
         self.responses: dict[str, bytes] = {
-            f"{RAW}/hacs.json": b'{"zip_release": true, "filename": "embymedia.zip"}',
+            f"{RAW}/hacs.json": b'{"zip_release":true,"filename":"embymedia.zip","homeassistant":"2026.8.0"}',
             f"{RAW}/custom_components/embymedia/manifest.json": json.dumps(MANIFEST).encode(),
         }
         self.set_zip(archive(self.files))
@@ -76,9 +77,11 @@ class NativeUpgradeTest(unittest.TestCase):
         self.requests.append(url)
         return self.responses[url]
 
-    def verify(self, installed: str = OLD, expected: str = NEW) -> str:
+    def verify(
+        self, installed: str = OLD, expected: str = NEW, *, feed: bytes | None = None
+    ) -> str:
         """Run discovery and extraction with the offline HTTP transport."""
-        self.responses.setdefault(FEED, json.dumps(self.feed).encode())
+        self.responses[FEED] = json.dumps(self.feed).encode() if feed is None else feed
         return asyncio.run(check.check_upgrade(installed, expected, self.get))
 
     def test_upgrade(self) -> None:
@@ -109,7 +112,15 @@ class NativeUpgradeTest(unittest.TestCase):
     def test_no_newer_release(self) -> None:
         """Detect that native Marketplace has no newer release for this install."""
         with self.assertRaisesRegex(check.CheckError, "no update"):
-            self.verify(installed=NEW)
+            self.verify(installed=NEW, expected="v0.12.0")
+
+    def test_non_forward_version(self) -> None:
+        """Reject equal or reversed tags independently of native update semantics."""
+        for installed, expected in ((NEW, NEW), (NEW, OLD)):
+            with self.subTest(installed=installed, expected=expected):
+                with self.assertRaisesRegex(check.CheckError, "newer than"):
+                    self.verify(installed=installed, expected=expected)
+                self.assertEqual(self.requests, [])
 
     def test_wrong_selected_release(self) -> None:
         """Do not accept a different version when maintainers expect a specific tag."""
@@ -118,10 +129,16 @@ class NativeUpgradeTest(unittest.TestCase):
 
     def test_invalid_feed(self) -> None:
         """Reject bad feed shapes before using them as release metadata."""
-        for payload in (b"{}", b"[1]", b'[{"tag_name":4}]', b"not JSON"):
+        for payload in (
+            b"{}",
+            b"[1]",
+            b'[{"tag_name":4}]',
+            b"not JSON",
+            b'[{"tag_name":"v1.0.0","draft":0,"prerelease":false}]',
+            b'[{"tag_name":"v1.0.0","draft":false,"prerelease":"false"}]',
+        ):
             with self.subTest(payload=payload), self.assertRaisesRegex(check.CheckError, "feed"):
-                self.responses[FEED] = payload
-                self.verify()
+                self.verify(feed=payload)
 
     def test_bad_repository_manifest(self) -> None:
         """Require ZIP metadata and compatibility with this Core version."""
@@ -131,6 +148,20 @@ class NativeUpgradeTest(unittest.TestCase):
             (b'{"zip_release":false,"filename":"embymedia.zip"}', "embymedia.zip"),
             (b'{"zip_release":true,"filename":"other.zip"}', "embymedia.zip"),
             (
+                b'{"zip_release":"true","filename":"embymedia.zip","homeassistant":"2026.8.0"}',
+                "zip_release",
+            ),
+            (b'{"zip_release":true,"filename":123,"homeassistant":"2026.8.0"}', "embymedia.zip"),
+            (b'{"zip_release":true,"filename":"embymedia.zip"}', "homeassistant"),
+            (
+                b'{"zip_release":true,"filename":"embymedia.zip","homeassistant":null}',
+                "homeassistant",
+            ),
+            (
+                b'{"zip_release":true,"filename":"embymedia.zip","homeassistant":"not a version"}',
+                "homeassistant",
+            ),
+            (
                 b'{"zip_release":true,"filename":"embymedia.zip","homeassistant":"2099.1.0"}',
                 "requires Core",
             ),
@@ -138,13 +169,48 @@ class NativeUpgradeTest(unittest.TestCase):
             with self.subTest(payload=payload), self.assertRaisesRegex(check.CheckError, message):
                 self.responses[url] = payload
                 self.verify()
+            self.assertNotIn(ASSET, self.requests)
+
+    def test_unexpected_native_release_request(self) -> None:
+        """A changed native discovery request must not receive the scripted feed."""
+        native = Repository.get_releases
+
+        async def request(repo: Repository, prerelease: bool, returnlimit: int) -> object:
+            if wrong_repository:
+                repo.data.full_name = "other/repository"
+                return await native(repo, prerelease=prerelease, returnlimit=returnlimit)
+            response = await repo.marketplace.async_github_api_method(
+                method=object(), repository=REPO
+            )
+            return response.data
+
+        for wrong_repository, message in ((True, "repository"), (False, "API method")):
+            with (
+                self.subTest(wrong_repository=wrong_repository),
+                patch.object(Repository, "get_releases", request),
+                self.assertRaisesRegex(check.CheckError, message),
+            ):
+                self.verify()
+        self.assertNotIn(ASSET, self.requests)
+
+    def test_premature_native_download(self) -> None:
+        """Reject an otherwise correct request before asset metadata is checked."""
+
+        async def request(repo: Repository) -> None:
+            await repo.marketplace.async_download_file(RemoteFile(Endpoint.GITHUB, ASSET_PATH))
+
+        with (
+            patch.object(Repository, "_async_update_releases", request),
+            self.assertRaisesRegex(check.CheckError, "before its asset metadata"),
+        ):
+            self.verify()
+        self.assertNotIn(ASSET, self.requests)
 
     def test_missing_or_ambiguous_asset(self) -> None:
         """Require exactly one published asset of the declared name."""
         for assets in ([], None, [self.asset, self.asset]):
             with self.subTest(assets=assets), self.assertRaisesRegex(check.CheckError, "asset"):
                 self.target["assets"] = assets
-                self.responses.pop(FEED, None)
                 self.verify()
 
     def test_bad_asset_metadata(self) -> None:
@@ -157,10 +223,12 @@ class NativeUpgradeTest(unittest.TestCase):
             ("digest", None),
             ("digest", "sha256:123"),
         ):
-            with self.subTest(key=key, value=value), patch.dict(self.asset, {key: value}):
-                self.responses.pop(FEED, None)
-                with self.assertRaisesRegex(check.CheckError, "asset"):
-                    self.verify()
+            with (
+                self.subTest(key=key, value=value),
+                patch.dict(self.asset, {key: value}),
+                self.assertRaisesRegex(check.CheckError, "asset"),
+            ):
+                self.verify()
             self.assertNotIn(ASSET, self.requests)
 
     def test_unexpected_native_remote(self) -> None:
@@ -197,7 +265,6 @@ class NativeUpgradeTest(unittest.TestCase):
                 patch("tempfile.tempdir", scratch),
             ):
                 self.set_zip(payload)
-                self.responses.pop(FEED, None)
                 with self.assertRaisesRegex(check.CheckError, "extract"):
                     self.verify()
                 self.assertEqual(list(Path(scratch).iterdir()), [])
@@ -223,7 +290,6 @@ class NativeUpgradeTest(unittest.TestCase):
         ):
             with self.subTest(files=files), self.assertRaisesRegex(check.CheckError, message):
                 self.set_zip(archive(files))
-                self.responses.pop(FEED, None)
                 self.verify()
 
 

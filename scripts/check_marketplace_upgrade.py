@@ -12,7 +12,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -34,12 +34,29 @@ GITHUB = "https://github.com"
 FEED = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 JSON_LIMIT = 4 * 1024 * 1024
 STABLE_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+CORE_FLOOR = re.compile(r"[0-9]{4}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 type Get = Callable[[str, int], bytes]
 
 
 class CheckError(Exception):
     """The public release did not pass acceptance."""
+
+
+class ReleaseData(TypedDict):
+    """Published release metadata, with assets validated only for the selected tag."""
+
+    tag_name: str
+    draft: bool
+    prerelease: bool
+    assets: object
+
+
+class ReleaseAsset(TypedDict):
+    """The checked public download metadata for the selected ZIP."""
+
+    size: int
+    digest: str
 
 
 def public_get(url: str, limit: int) -> bytes:
@@ -73,33 +90,56 @@ def _object(data: bytes, label: str) -> dict[str, object]:
     return value
 
 
-def _release_feed(get: Get) -> list[dict[str, object]]:
+def _release_feed(get: Get) -> list[ReleaseData]:
     """Read the public release feed in the order returned by GitHub."""
     feed = _json(get(FEED, JSON_LIMIT), "release feed")
-    if not isinstance(feed, list) or not all(
-        isinstance(item, dict)
-        and isinstance(item.get("tag_name"), str)
-        and isinstance(item.get("draft"), bool)
-        and isinstance(item.get("prerelease"), bool)
-        for item in feed
-    ):
+    if not isinstance(feed, list):
         raise CheckError("Invalid public release feed")
-    return feed
+    releases: list[ReleaseData] = []
+    for item in feed:
+        match item:
+            case {"tag_name": str(tag), "draft": bool(draft), "prerelease": bool(prerelease)}:
+                releases.append(
+                    ReleaseData(
+                        tag_name=tag, draft=draft, prerelease=prerelease, assets=item.get("assets")
+                    )
+                )
+            case _:
+                raise CheckError("Invalid record in public release feed")
+    return releases
+
+
+def _repository_manifest(data: bytes) -> RepositoryManifest:
+    """Validate the project-owned fields before Core applies its compatibility rules."""
+    metadata = _object(data, "tagged hacs.json")
+    if metadata.get("zip_release") is not True or metadata.get("filename") != ZIP_NAME:
+        raise CheckError(f"Tagged hacs.json must set zip_release to true and name {ZIP_NAME}")
+    floor = metadata.get("homeassistant")
+    if not isinstance(floor, str) or CORE_FLOOR.fullmatch(floor) is None:
+        raise CheckError("Tagged hacs.json must declare a stable homeassistant floor (YYYY.M.P)")
+    return RepositoryManifest.from_dict(metadata)
+
+
+def _extracted_manifest(root: Path) -> dict[str, object]:
+    """Read the integration manifest from the expected flat ZIP layout."""
+    manifest = root / "manifest.json"
+    if not manifest.is_file() or not (root / "__init__.py").is_file():
+        raise CheckError("Missing manifest.json or __init__.py at the archive root")
+    return _object(manifest.read_bytes(), "extracted manifest")
 
 
 class PublicMarketplace:
-    """Supply only the release API and scratch download services Core calls."""
+    """Supply get_releases' API and download_zip_files' executor and file services."""
 
     version = AwesomeVersion(CORE_VERSION)
     githubapi = SimpleNamespace(repos=SimpleNamespace(releases=SimpleNamespace(list=object())))
 
-    def __init__(self, get: Get, feed: list[dict[str, object]], expected: str) -> None:
+    def __init__(self, get: Get, feed: list[ReleaseData], expected: str) -> None:
         """Keep public HTTP transport separate from the native repository."""
         self.get = get
         self.feed = feed
         self.path = f"{REPO}/releases/download/{expected}/{ZIP_NAME}"
-        self.size = 0
-        self.digest = ""
+        self.asset: ReleaseAsset | None = None
         self.hass = SimpleNamespace(async_add_executor_job=self._executor_job)
 
     @staticmethod
@@ -111,14 +151,24 @@ class PublicMarketplace:
 
     async def async_github_api_method(self, *, method: object, repository: str) -> SimpleNamespace:
         """Pass release objects to native get_releases; keep digest metadata separately."""
+        if repository != REPO:
+            raise CheckError(f"Unexpected Marketplace repository: {repository}")
+        if method is not self.githubapi.repos.releases.list:
+            raise CheckError("Unexpected Marketplace API method for release discovery")
         return SimpleNamespace(
             data=[
-                GitHubReleaseModel({key: row[key] for key in ("tag_name", "draft", "prerelease")})
+                GitHubReleaseModel(
+                    {
+                        "tag_name": row["tag_name"],
+                        "draft": row["draft"],
+                        "prerelease": row["prerelease"],
+                    }
+                )
                 for row in self.feed
             ]
         )
 
-    def require_asset(self, expected: str) -> None:
+    def require_asset(self, expected: str) -> ReleaseAsset:
         """Require the expected public ZIP URL, size and SHA-256 metadata."""
         matches = [
             asset
@@ -126,7 +176,7 @@ class PublicMarketplace:
             if row["tag_name"] == expected
             and not row["draft"]
             and not row["prerelease"]
-            and isinstance(assets := row.get("assets"), list)
+            and isinstance(assets := row["assets"], list)
             for asset in assets
             if isinstance(asset, dict) and asset.get("name") == ZIP_NAME
         ]
@@ -140,8 +190,8 @@ class PublicMarketplace:
             raise CheckError(f"Invalid public asset size for {expected}")
         if not isinstance(digest, str) or DIGEST.fullmatch(digest) is None:
             raise CheckError(f"Missing or invalid public asset SHA-256 for {expected}")
-        self.size = size
-        self.digest = digest
+        self.asset = ReleaseAsset(size=size, digest=digest)
+        return self.asset
 
     async def async_download_file(self, remote: RemoteFile) -> bytes:
         """Validate the native endpoint and path, then verify bytes before extraction."""
@@ -149,8 +199,11 @@ class PublicMarketplace:
             raise CheckError(
                 f"Marketplace requested an unexpected asset: {remote.endpoint}/{remote.path}"
             )
-        data = await asyncio.to_thread(self.get, f"{GITHUB}/{remote.path}", self.size)
-        if len(data) != self.size or f"sha256:{hashlib.sha256(data).hexdigest()}" != self.digest:
+        if self.asset is None:
+            raise CheckError("Marketplace requested the ZIP before its asset metadata was verified")
+        size, digest = self.asset["size"], self.asset["digest"]
+        data = await asyncio.to_thread(self.get, f"{GITHUB}/{remote.path}", size)
+        if len(data) != size or f"sha256:{hashlib.sha256(data).hexdigest()}" != digest:
             raise CheckError(f"Public asset integrity check failed for {remote.path}")
         return data
 
@@ -165,6 +218,8 @@ async def check_upgrade(installed: str, expected: str, get: Get = public_get) ->
     """Run native discovery, selection and ZIP download with older installed state."""
     if not all(STABLE_TAG.fullmatch(tag) for tag in (installed, expected)):
         raise CheckError("Use stable tags in vMAJOR.MINOR.PATCH format")
+    if AwesomeVersion(expected[1:]) <= AwesomeVersion(installed[1:]):
+        raise CheckError("The expected release must be newer than the installed release")
     feed = await asyncio.to_thread(_release_feed, get)
     transport = PublicMarketplace(get, feed, expected)
     repo = Repository(cast("MarketplaceManager", transport))
@@ -187,14 +242,12 @@ async def check_upgrade(installed: str, expected: str, get: Get = public_get) ->
 
     raw = f"https://raw.githubusercontent.com/{REPO}/{selected}"
     metadata = await asyncio.to_thread(get, f"{raw}/hacs.json", JSON_LIMIT)
-    repo.repository_manifest = RepositoryManifest.from_dict(_object(metadata, "tagged hacs.json"))
-    if not repo.repository_manifest.zip_release or repo.repository_manifest.filename != ZIP_NAME:
-        raise CheckError(f"Tagged hacs.json must declare ZIP release asset {ZIP_NAME}")
+    repo.repository_manifest = _repository_manifest(metadata)
     if not repo.can_install:
         raise CheckError(
             f"Release {selected} requires Core {repo.repository_manifest.homeassistant}"
         )
-    transport.require_asset(selected)
+    asset = transport.require_asset(selected)
 
     repo.ref = f"tags/{selected}"
     with TemporaryDirectory(prefix="embymedia-marketplace-") as directory:
@@ -205,11 +258,7 @@ async def check_upgrade(installed: str, expected: str, get: Get = public_get) ->
                 error.translation_key or str(error) for error in repo.validate.errors
             )
             raise CheckError(f"Marketplace could not extract {ZIP_NAME}: {errors}")
-        root = Path(directory)
-        manifest = root / "manifest.json"
-        if not manifest.is_file() or not (root / "__init__.py").is_file():
-            raise CheckError("Missing manifest.json or __init__.py at the archive root")
-        extracted = _object(manifest.read_bytes(), "extracted manifest")
+        extracted = await asyncio.to_thread(_extracted_manifest, Path(directory))
     if (extracted.get("domain"), extracted.get("version")) != (DOMAIN, selected[1:]):
         raise CheckError(f"Unexpected extracted manifest domain/version for {selected}")
     tagged = await asyncio.to_thread(
@@ -219,7 +268,7 @@ async def check_upgrade(installed: str, expected: str, get: Get = public_get) ->
         raise CheckError(f"Extracted and tagged manifest mismatch for {selected}")
     return (
         f"PASS Core {CORE_VERSION}: {REPO} {installed} -> {selected}; "
-        f"{GITHUB}/{transport.path}; {transport.digest}; extracted manifest matches tag"
+        f"{GITHUB}/{transport.path}; {asset['digest']}; extracted manifest matches tag"
     )
 
 
