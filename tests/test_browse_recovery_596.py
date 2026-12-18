@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.media_source.const import DATA_MEDIA_SOURCE_PLATFORMS
 from homeassistant.components.media_source.http import websocket_browse_media
 from homeassistant.core import HomeAssistant
+from homeassistant.setup import async_setup_component
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
@@ -19,6 +19,7 @@ PRIVATE = "private credential and upstream URL"
 VIEWS = [{"Id": "movies", "Name": "Movies", "CollectionType": "movies"}]
 PROFILE = {"Id": USER_A, "Policy": {"IsDisabled": False}}
 OTHER = {"Id": USER_B, "Policy": {"IsDisabled": False}}
+MALFORMED = [None, {"Id": ""}, {"Id": USER_B, "Policy": {"IsDisabled": "false"}}]
 
 
 @pytest.fixture
@@ -41,13 +42,13 @@ def coordinator(hass: HomeAssistant) -> MagicMock:
 
 async def _browse_ws(hass: HomeAssistant, identifier: str = "") -> MagicMock:
     """Exercise the actual HA Media Source browse command and its error mapping."""
-    hass.config.components.add("media_source")
+    hass.config.components.add(DOMAIN)
+    assert await async_setup_component(hass, "media_source", {})
+    await hass.async_block_till_done()
     connection = MagicMock()
-    platforms = MagicMock(async_get_platform=AsyncMock(return_value=EmbyMediaSource(hass)))
-    with patch.dict(hass.data, {DATA_MEDIA_SOURCE_PLATFORMS: platforms}):
-        await websocket_browse_media.__wrapped__(
-            hass, connection, {"id": 1, "media_content_id": f"media-source://{DOMAIN}{identifier}"}
-        )
+    await websocket_browse_media.__wrapped__(
+        hass, connection, {"id": 1, "media_content_id": f"media-source://{DOMAIN}{identifier}"}
+    )
     return connection
 
 
@@ -144,6 +145,45 @@ async def test_headless_browse_through_category_to_playable_or_empty(
     ]
     assert coordinator.client.async_get_users.await_count == 4
     coordinator.get_session.assert_not_called()
+
+
+@pytest.mark.parametrize("profiles", [[*MALFORMED, PROFILE], [PROFILE, *MALFORMED]])
+async def test_browse_accepts_exact_enabled_profile_regardless_of_other_rows(
+    hass: HomeAssistant, coordinator: MagicMock, profiles: list[object]
+) -> None:
+    """Only the verified configured profile can provide library contents."""
+    coordinator.client.async_get_users.return_value = profiles
+    response = await _browse_ws(hass, f"/{coordinator.server_id}")
+    response.send_error.assert_not_called()
+    assert [child["title"] for child in response.send_result.call_args.args[1]["children"]] == [
+        "Movies"
+    ]
+    coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
+
+
+@pytest.mark.parametrize(
+    "profiles",
+    [
+        [OTHER, None],
+        [OTHER, {"Id": "", "Policy": {"IsDisabled": False}}],
+        [{"Id": USER_B, "Policy": {"IsDisabled": "false"}}],
+        [PROFILE, {"Id": USER_A}],
+        [{"Id": USER_A}, PROFILE],
+        [PROFILE, {"Id": USER_A, "Policy": {"IsDisabled": True}}],
+        [{"Id": USER_A, "Policy": {"IsDisabled": True}}, PROFILE],
+    ],
+)
+async def test_browse_fails_closed_when_malformed_data_leaves_profile_unverified(
+    hass: HomeAssistant, coordinator: MagicMock, profiles: list[object]
+) -> None:
+    """Do not infer deletion or browse with a corrupt or conflicting exact match."""
+    coordinator.client.async_get_users.return_value = profiles
+    response = await _browse_ws(hass, f"/{coordinator.server_id}")
+    response.send_result.assert_not_called()
+    _, code, message = response.send_error.call_args.args
+    assert code == "browse_media_failed"
+    assert "Could not verify the Emby browsing profile" in message
+    coordinator.client.async_get_user_views.assert_not_called()
 
 
 async def test_disabled_profile_is_also_rejected_by_player_browse(

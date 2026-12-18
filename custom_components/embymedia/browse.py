@@ -66,18 +66,33 @@ async def async_require_browse_profile(
 
     if not isinstance(users, list):
         raise await async_browse_error(hass, "browse_profile_unverified")
-    for user in users:
-        if not isinstance(user, dict) or not isinstance(user.get("Id"), str):
-            raise await async_browse_error(hass, "browse_profile_unverified")
-        if user["Id"] != user_id:
-            continue
-        policy: object = user.get("Policy")
-        if not isinstance(policy, dict) or not isinstance(policy.get("IsDisabled"), bool):
-            raise await async_browse_error(hass, "browse_profile_unverified")
-        if not policy["IsDisabled"]:
-            return user_id
-        break
 
+    malformed = False
+    selected_disabled: bool | None = None
+    for user in users:
+        record_id: object = user.get("Id") if isinstance(user, dict) else None
+        if not isinstance(record_id, str) or not record_id.strip():
+            malformed = True
+            continue
+
+        policy: object = user.get("Policy")
+        disabled: object = policy.get("IsDisabled") if isinstance(policy, dict) else None
+        if not isinstance(disabled, bool):
+            if record_id == user_id:
+                raise await async_browse_error(hass, "browse_profile_unverified")
+            malformed = True
+            continue
+
+        if record_id != user_id:
+            continue
+        if selected_disabled is not None and selected_disabled != disabled:
+            raise await async_browse_error(hass, "browse_profile_unverified")
+        selected_disabled = disabled
+
+    if selected_disabled is False:
+        return user_id
+    if selected_disabled is None and malformed:
+        raise await async_browse_error(hass, "browse_profile_unverified")
     raise await async_browse_error(hass, "browse_profile_unavailable")
 
 

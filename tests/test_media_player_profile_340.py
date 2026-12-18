@@ -135,7 +135,9 @@ class TestEntityBrowseProfile340:
         from homeassistant.components.media_player import BrowseError
 
         coordinator = _coordinator({CONF_USER_ID: USER_A}, {}, _session_b_first())
-        coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": USER_B, "Name": "B"}])
+        coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": USER_B, "Name": "B", "Policy": {"IsDisabled": False}}]
+        )
         coordinator.client.async_get_user_views = AsyncMock(return_value=[])
 
         player = EmbyMediaPlayer(coordinator, DEVICE_ID)
