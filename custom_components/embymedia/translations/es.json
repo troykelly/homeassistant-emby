@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "No hay ningún perfil Emby configurado para explorar. Ve a Configuración → Dispositivos y servicios → Emby Media. En la configuración de la integración, no en Navegador de medios, abre el menú de la entrada del servidor → Reconfigurar y elige un perfil disponible."
+    },
+    "browse_profile_unavailable": {
+      "message": "El perfil Emby seleccionado no existe o está desactivado. Ve a Configuración → Dispositivos y servicios → Emby Media. En la configuración de la integración, no en Navegador de medios, abre el menú de la entrada del servidor → Reconfigurar y elige un perfil disponible."
+    },
+    "browse_profile_unverified": {
+      "message": "No se pudo verificar el perfil Emby. Es posible que aún exista. Comprueba la conexión con el servidor. Vuelve atrás y abre de nuevo este servidor Emby."
+    },
+    "browse_request_failed": {
+      "message": "No se pudieron explorar los medios de Emby. Comprueba que el servidor esté disponible e inténtalo de nuevo."
+    },
+    "browse_server_unavailable": {
+      "message": "El servidor Emby no está disponible. Vuelve a abrir la fuente Emby."
+    },
+    "browse_unknown_folder": {
+      "message": "Carpeta multimedia Emby desconocida. Vuelve a abrir el explorador Emby."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

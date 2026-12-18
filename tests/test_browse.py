@@ -11,6 +11,7 @@ from homeassistant.components.media_player import (
     MediaType,
 )
 from homeassistant.components.media_player.browse_media import BrowseMedia
+from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.browse import (
@@ -206,7 +207,9 @@ def mock_coordinator_for_browse(hass: HomeAssistant) -> MagicMock:
 
     # Mock the client
     client = MagicMock()
-    client.async_get_users = AsyncMock(return_value=[{"Id": "user-xyz-789", "Name": "Test"}])
+    client.async_get_users = AsyncMock(
+        return_value=[{"Id": "user-xyz-789", "Name": "Test", "Policy": {"IsDisabled": False}}]
+    )
     client.async_get_user_views = AsyncMock()
     client.async_get_items = AsyncMock()
     client.async_get_seasons = AsyncMock()
@@ -430,8 +433,6 @@ class TestBrowseMediaErrors:
         mock_session_with_user: MagicMock,
     ) -> None:
         """Test browsing unknown content type raises error."""
-        from homeassistant.components.media_player.errors import BrowseError
-
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
@@ -442,7 +443,7 @@ class TestBrowseMediaErrors:
                 media_content_type=MediaType.VIDEO,
                 media_content_id="unknown:xyz",
             )
-        assert "Unknown content type" in str(exc_info.value)
+        assert "Unknown Emby media folder" in str(exc_info.value)
 
 
 class TestBrowseMediaThumbnails:
@@ -2172,13 +2173,13 @@ class TestMovieLibraryBrowsing:
         assert call_kwargs.get("years") == "2024"
 
     @pytest.mark.asyncio
-    async def test_browse_movie_years_api_error_returns_empty(
+    async def test_browse_movie_years_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test browsing movie years returns empty list when API fails."""
+        """Show a browse error instead of an empty folder."""
         from custom_components.embymedia.exceptions import EmbyServerError
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
@@ -2189,24 +2190,20 @@ class TestMovieLibraryBrowsing:
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
-        result = await player.async_browse_media(
-            media_content_type=MediaType.VIDEO,
-            media_content_id="movieyear:lib-movies",
-        )
-
-        # Should return empty children instead of raising an error
-        assert isinstance(result, BrowseMedia)
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await player.async_browse_media(
+                media_content_type=MediaType.VIDEO,
+                media_content_id="movieyear:lib-movies",
+            )
 
     @pytest.mark.asyncio
-    async def test_browse_movies_by_year_api_error_returns_empty(
+    async def test_browse_movies_by_year_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test browsing movies by year returns empty list when API fails."""
+        """Show a browse error instead of an empty folder."""
         from custom_components.embymedia.exceptions import EmbyServerError
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
@@ -2217,15 +2214,11 @@ class TestMovieLibraryBrowsing:
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
-        result = await player.async_browse_media(
-            media_content_type=MediaType.VIDEO,
-            media_content_id="movieyearitems:lib-movies:2024",
-        )
-
-        # Should return empty children instead of raising an error
-        assert isinstance(result, BrowseMedia)
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await player.async_browse_media(
+                media_content_type=MediaType.VIDEO,
+                media_content_id="movieyearitems:lib-movies:2024",
+            )
 
     @pytest.mark.asyncio
     async def test_browse_movie_decades_shows_decades(
@@ -2565,13 +2558,13 @@ class TestTVShowLibraryBrowsing:
         assert len(result.children) == 1
 
     @pytest.mark.asyncio
-    async def test_browse_tv_years_api_error_returns_empty(
+    async def test_browse_tv_years_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test browsing TV years returns empty list when API fails."""
+        """Show a browse error instead of an empty folder."""
         from custom_components.embymedia.exceptions import EmbyServerError
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
@@ -2582,24 +2575,20 @@ class TestTVShowLibraryBrowsing:
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
-        result = await player.async_browse_media(
-            media_content_type=MediaType.TVSHOW,
-            media_content_id="tvyear:lib-tv",
-        )
-
-        # Should return empty children instead of raising an error
-        assert isinstance(result, BrowseMedia)
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await player.async_browse_media(
+                media_content_type=MediaType.TVSHOW,
+                media_content_id="tvyear:lib-tv",
+            )
 
     @pytest.mark.asyncio
-    async def test_browse_tv_by_year_api_error_returns_empty(
+    async def test_browse_tv_by_year_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test browsing TV shows by year returns empty list when API fails."""
+        """Show a browse error instead of an empty folder."""
         from custom_components.embymedia.exceptions import EmbyServerError
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
@@ -2610,15 +2599,11 @@ class TestTVShowLibraryBrowsing:
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
-        result = await player.async_browse_media(
-            media_content_type=MediaType.TVSHOW,
-            media_content_id="tvyearitems:lib-tv:2024",
-        )
-
-        # Should return empty children instead of raising an error
-        assert isinstance(result, BrowseMedia)
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await player.async_browse_media(
+                media_content_type=MediaType.TVSHOW,
+                media_content_id="tvyearitems:lib-tv:2024",
+            )
 
     @pytest.mark.asyncio
     async def test_browse_tv_decades_shows_decades(
