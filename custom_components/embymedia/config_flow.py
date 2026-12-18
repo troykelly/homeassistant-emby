@@ -96,7 +96,7 @@ from .exceptions import (
 )
 
 _LOGGER = logging.getLogger(__name__)
-_NO_BROWSING_PROFILE = "__none__"
+_NO_BROWSING_PROFILE = "browsing_off"
 _HOSTNAME = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", re.ASCII)
 
 

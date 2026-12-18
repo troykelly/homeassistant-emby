@@ -28,7 +28,7 @@
   "selector": {
     "browsing_profile": {
       "options": {
-        "__none__": "无浏览配置档"
+        "browsing_off": "无浏览配置档"
       }
     },
     "browsing_profile_status": {

@@ -67,7 +67,7 @@ def _check_password(result: ConfigFlowResult) -> None:
     assert "secret" not in str(result)
 
 
-@pytest.mark.parametrize("chosen", ["family", "__none__"])
+@pytest.mark.parametrize("chosen", ["family", "browsing_off"])
 async def test_preserve_entry_and_legacy_options(
     hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock, chosen: str
 ) -> None:
@@ -82,7 +82,7 @@ async def test_preserve_entry_and_legacy_options(
     field, selector = next(iter(result["data_schema"].schema.items()))
     assert field.default is vol.UNDEFINED
     assert selector.config["options"] == [
-        {"value": "__none__", "label": "No browsing profile"},
+        {"value": "browsing_off", "label": "No browsing profile"},
         *(
             [
                 {"value": "family", "label": "Family library"},
@@ -308,6 +308,6 @@ def test_reconfigure_translations_have_matching_keys() -> None:
         for error in ("replacement_key_required", "wrong_server", "profiles_unavailable"):
             assert config["error"][error]
         assert config["abort"]["reconfigure_successful"]
-        assert translations["selector"]["browsing_profile"]["options"]["__none__"]
+        assert translations["selector"]["browsing_profile"]["options"]["browsing_off"]
         for key in ("missing", "off"):
             assert translations["selector"]["browsing_profile_status"]["options"][key]

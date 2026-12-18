@@ -28,7 +28,7 @@
   "selector": {
     "browsing_profile": {
       "options": {
-        "__none__": "Без профиля для просмотра"
+        "browsing_off": "Без профиля для просмотра"
       }
     },
     "browsing_profile_status": {

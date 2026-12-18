@@ -28,7 +28,7 @@
   "selector": {
     "browsing_profile": {
       "options": {
-        "__none__": "Sem perfil de navegação"
+        "browsing_off": "Sem perfil de navegação"
       }
     },
     "browsing_profile_status": {
