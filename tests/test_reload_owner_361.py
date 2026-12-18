@@ -11,16 +11,15 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from contextlib import ExitStack
-from typing import Any
+from typing import Any, TypedDict
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import voluptuous_serialize
 from homeassistant import config_entries
+from homeassistant.components.config.config_entries import OptionManagerFlowIndexView
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from homeassistant.helpers.config_validation import custom_serializer
 
 from custom_components.embymedia import async_setup_entry, async_unload_entry
 from custom_components.embymedia.const import (
@@ -248,6 +247,30 @@ class TestAuthFailedRecovery:
         assert life.unloads == unloads_before_recovery
 
 
+class _SerializedField(TypedDict, total=False):
+    """Options API field properties used by the regression checks."""
+
+    name: str
+    type: str
+    optional: bool
+    valueMin: int
+    default: object
+    description: dict[str, object]
+
+
+async def _get_serialized_options_fields(
+    hass: HomeAssistant, entry: MockConfigEntry
+) -> dict[str, _SerializedField]:
+    """Use the installed Core version's options API serialization path."""
+    manager = hass.config_entries.options
+    result = await manager.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.FORM
+    view = OptionManagerFlowIndexView(manager)
+    # Stop before HTTP transport; Core chooses the serializer for this version.
+    fields: list[_SerializedField] = view._prepare_result_json(result)["data_schema"]
+    return {field["name"]: field for field in fields}
+
+
 class TestOptionsEditReloadsOnce:
     """Acceptance (2): an ordinary options edit reloads exactly once."""
 
@@ -266,14 +289,7 @@ class TestOptionsEditReloadsOnce:
         entry = _loaded_entry(options={CONF_SCAN_INTERVAL: 15, **stored_bitrates})
         entry.add_to_hass(hass)
 
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        assert result["type"] is FlowResultType.FORM
-        fields = {
-            field["name"]: field
-            for field in voluptuous_serialize.convert(
-                result["data_schema"], custom_serializer=custom_serializer
-            )
-        }
+        fields = await _get_serialized_options_fields(hass, entry)
         for key in (CONF_MAX_VIDEO_BITRATE, CONF_MAX_AUDIO_BITRATE):
             assert fields[key]["type"] == "integer"
             assert fields[key]["optional"] is True
@@ -291,14 +307,7 @@ class TestOptionsEditReloadsOnce:
         entry = _loaded_entry(options=bitrates)
         entry.add_to_hass(hass)
 
-        result = await hass.config_entries.options.async_init(entry.entry_id)
-        assert result["type"] is FlowResultType.FORM
-        fields = {
-            field["name"]: field
-            for field in voluptuous_serialize.convert(
-                result["data_schema"], custom_serializer=custom_serializer
-            )
-        }
+        fields = await _get_serialized_options_fields(hass, entry)
         for key, value in bitrates.items():
             assert fields[key]["description"]["suggested_value"] == value
             assert fields[key]["default"] is None
