@@ -12,7 +12,7 @@ from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.embymedia.api import EmbyClient
+from custom_components.embymedia.api import EmbyBrowsingProfile, EmbyClient
 from custom_components.embymedia.const import DOMAIN, get_configured_user_id
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
@@ -28,8 +28,6 @@ _PROFILES = [
     {"Id": "family", "Name": "Family library", "Policy": {"IsDisabled": False}},
     {"Id": "disabled", "Name": "Disabled profile", "Policy": {"IsDisabled": True}},
     {"Id": "system", "Name": "System profile", "Policy": {"IsSystemUser": True}},
-    {"Id": "", "Name": "Missing ID"},
-    {"Id": "unnamed", "Name": ""},
     {"Id": "legacy", "Name": "Legacy active profile"},
 ]
 
@@ -72,7 +70,14 @@ async def test_preserve_entry_and_legacy_options(
     hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock, chosen: str
 ) -> None:
     """Replace a stale legacy profile or explicitly turn browsing off in place."""
-    mock_emby_client.async_get_users.return_value = _PROFILES if chosen == "family" else []
+    mock_emby_client.async_get_browsing_profiles.return_value = (
+        [
+            EmbyBrowsingProfile("family", "Family library"),
+            EmbyBrowsingProfile("legacy", "Legacy active profile"),
+        ]
+        if chosen == "family"
+        else []
+    )
     original_options = dict(entry.options)
     original_id = entry.entry_id
     flow = await _start(hass, entry)
@@ -161,12 +166,14 @@ async def test_wrong_server_can_correct_address_and_key(
             EmbyAuthenticationError("server rejected key"),
             mock_server_info,
         ]
-        client.async_get_users.return_value = _PROFILES
+        client.async_get_browsing_profiles.return_value = [
+            EmbyBrowsingProfile("family", "Family library")
+        ]
         for errors in ({"base": "wrong_server"}, {"api_key": "invalid_auth"}):
             result = await hass.config_entries.flow.async_configure(flow["flow_id"], attempted)
             assert result["step_id"] == "reconfigure"
             assert result["errors"] == errors
-            client.async_get_users.assert_not_awaited()
+            client.async_get_browsing_profiles.assert_not_awaited()
             _check_password(result)
             assert entry.data["api_key"] == "saved-secret"
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], attempted)
@@ -206,7 +213,7 @@ async def test_connection_failure_keeps_saved_entry(
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
     assert result["errors"] == {"base": reason}
     assert entry.data["api_key"] == "saved-secret"
-    mock_emby_client.async_get_users.assert_not_awaited()
+    mock_emby_client.async_get_browsing_profiles.assert_not_awaited()
 
 
 async def test_profile_lookup_failure_then_retry(
@@ -214,10 +221,10 @@ async def test_profile_lookup_failure_then_retry(
 ) -> None:
     """Do not treat a failed or malformed lookup as an empty profile list."""
     hass.config_entries.async_update_entry(entry, options={"scan_interval": 30})
-    mock_emby_client.async_get_users.side_effect = [
+    mock_emby_client.async_get_browsing_profiles.side_effect = [
         EmbyConnectionError("lookup failed"),
-        {},
-        [None],
+        EmbyServerError("malformed profiles"),
+        [EmbyBrowsingProfile("browsing_off", "Reserved ID")],
         [],
     ]
     flow = await _start(hass, entry)
@@ -232,16 +239,15 @@ async def test_profile_lookup_failure_then_retry(
     assert next(iter(result["data_schema"].schema)).default is vol.UNDEFINED
 
 
-@pytest.mark.parametrize("info", [{"Id": ""}, {"Id": None}, {}, []])
 async def test_unverified_server_blocks_profile_selection(
-    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock, info: object
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
 ) -> None:
-    """Reject an invalid identity response before loading profiles."""
-    mock_emby_client.async_get_server_info.return_value = info
+    """Reject an entry whose original server identity cannot be established."""
+    hass.config_entries.async_update_entry(entry, unique_id=None)
     flow = await _start(hass, entry)
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
     assert result["errors"] == {"base": "wrong_server"}
-    mock_emby_client.async_get_users.assert_not_awaited()
+    mock_emby_client.async_get_browsing_profiles.assert_not_awaited()
 
 
 async def test_ipv6_connection_still_checks_version_and_profile_access(
@@ -255,7 +261,9 @@ async def test_ipv6_connection_still_checks_version_and_profile_access(
         {**mock_server_info, "Version": "4.8.0.0"},
         mock_server_info,
     ]
-    mock_emby_client.async_get_users.side_effect = EmbyAuthenticationError("lookup denied")
+    mock_emby_client.async_get_browsing_profiles.side_effect = EmbyAuthenticationError(
+        "lookup denied"
+    )
     flow = await _start(hass, entry)
     attempted = {**_CONNECTION, "host": "[2001:db8::10]", "api_key": "typed-secret"}
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], attempted)
@@ -274,7 +282,7 @@ async def test_api_refuses_redirect_even_with_success_payload(method: str) -> No
     http = getattr(session, "post" if method == "post_json" else method)
     http.return_value.__aenter__.return_value = response
     client = EmbyClient("emby.local", 443, "dummy", ssl=True, session=session)
-    with pytest.raises(EmbyConnectionError, match="redirect"):
+    with pytest.raises(EmbyConnectionError, match="redirect refused; use the final Emby endpoint"):
         if method == "request":
             await client.async_validate_connection()
         else:
@@ -283,15 +291,132 @@ async def test_api_refuses_redirect_even_with_success_payload(method: str) -> No
     response.json.assert_not_awaited()
 
 
-async def test_api_rejects_non_object_server_info() -> None:
-    """A valid JSON document of the wrong shape cannot verify the Emby server."""
+def _client_for_response(payload: object) -> tuple[EmbyClient, MagicMock]:
     session = MagicMock(closed=False)
     response = MagicMock(status=200)
-    response.json = AsyncMock(return_value=[])
+    response.json = AsyncMock(return_value=payload)
     session.request.return_value.__aenter__.return_value = response
-    client = EmbyClient("emby.local", 443, "dummy", ssl=True, session=session)
+    return EmbyClient("emby.local", 443, "dummy", ssl=True, session=session), session
+
+
+@pytest.mark.parametrize("through_validation", [False, True])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        {},
+        {"Id": 123, "Version": "4.10"},
+        {"Id": " ", "Version": "4.10"},
+        {"Id": "server", "Version": False},
+        {"Id": "server", "Version": "4.10", "HasPendingRestart": "false"},
+    ],
+)
+async def test_api_rejects_malformed_server_info(payload: object, through_validation: bool) -> None:
+    """Reject malformed identity both before cache insertion and on a direct read."""
+    client, _ = _client_for_response(payload)
     with pytest.raises(EmbyServerError, match="server information"):
-        await client.async_get_server_info()
+        if through_validation:
+            await client.async_validate_connection()
+        else:
+            await client.async_get_server_info()
+    assert client.server_id is None
+
+
+async def test_api_preserves_server_metadata() -> None:
+    """Keep optional and future metadata without requiring all server fields."""
+    payload = {"Id": "server", "Version": "4.10", "HasUpdateAvailable": True, "FutureField": [1, 2]}
+    client, session = _client_for_response(payload)
+    await client.async_validate_connection()
+    assert await client.async_get_server_info() == payload
+    session.request.assert_called_once()
+    assert client.server_id == "server"
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        [None],
+        [{}],
+        [{"Id": "", "Name": "Empty"}],
+        [{"Id": "user", "Name": 4}],
+        [{"Id": "user", "Name": " "}],
+        [{"Id": "user", "Name": "User", "Policy": []}],
+        [{"Id": "user", "Name": "User", "Policy": {"IsDisabled": "false"}}],
+        [{"Id": "user", "Name": "User", "Policy": {"IsSystemUser": 1}}],
+        [_PROFILES[0], {}],
+        [_PROFILES[0], _PROFILES[0]],
+    ],
+)
+async def test_api_rejects_incomplete_profile_lists(payload: object) -> None:
+    """Fail closed on any malformed or duplicate record; never show a partial list."""
+    client, _ = _client_for_response(payload)
+    with pytest.raises(EmbyServerError, match="browsing profiles"):
+        await client.async_get_browsing_profiles()
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        ([], []),
+        (_PROFILES[1:3], []),
+        (_PROFILES, [("family", "Family library"), ("legacy", "Legacy active profile")]),
+    ],
+)
+async def test_api_returns_valid_profiles(payload: object, expected: list[tuple[str, str]]) -> None:
+    """Filter valid disabled/system records without changing the general users API."""
+    client, _ = _client_for_response(payload)
+    assert [
+        (record.user_id, record.name) for record in await client.async_get_browsing_profiles()
+    ] == expected
+    assert await client.async_get_users() == payload
+
+
+async def test_concurrent_key_rotation_requires_revalidation(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
+) -> None:
+    """Do not overwrite a concurrent reauth when the profile choice is submitted."""
+    mock_emby_client.async_get_browsing_profiles.return_value = []
+    flow = await _start(hass, entry)
+    result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
+    assert result["step_id"] == "reconfigure_profile"
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "api_key": "rotated-secret"})
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_entry:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {"user_id": "browsing_off"}
+        )
+    reload_entry.assert_not_called()
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "configuration_changed"}
+    _check_password(result)
+    assert entry.data["api_key"] == "rotated-secret"
+    assert get_configured_user_id(entry) == "deleted"
+
+
+@pytest.mark.parametrize(
+    ("language", "translations_missing"), [("en", True), ("unsupported", False)]
+)
+async def test_profile_copy_has_english_fallback(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_emby_client: MagicMock,
+    language: str,
+    translations_missing: bool,
+) -> None:
+    """Render readable profile labels if HA has no requested translation."""
+    hass.config.language = language
+    mock_emby_client.async_get_browsing_profiles.return_value = []
+    flow = await _start(hass, entry)
+    if translations_missing:
+        with patch(
+            "custom_components.embymedia.config_flow.async_get_translations", return_value={}
+        ):
+            result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
+    else:
+        result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
+    selector = next(iter(result["data_schema"].schema.values()))
+    assert selector.config["options"][0]["label"] == "No browsing profile"
+    assert "no longer available" in result["description_placeholders"]["profile_status"]
 
 
 def test_reconfigure_translations_have_matching_keys() -> None:
@@ -305,7 +430,12 @@ def test_reconfigure_translations_have_matching_keys() -> None:
             assert "{server_name}" in text["description"]
             assert text["title"] and text["data"] and text["data_description"]
         assert "{profile_status}" in config["step"]["reconfigure_profile"]["description"]
-        for error in ("replacement_key_required", "wrong_server", "profiles_unavailable"):
+        for error in (
+            "replacement_key_required",
+            "wrong_server",
+            "profiles_unavailable",
+            "configuration_changed",
+        ):
             assert config["error"][error]
         assert config["abort"]["reconfigure_successful"]
         assert translations["selector"]["browsing_profile"]["options"]["browsing_off"]

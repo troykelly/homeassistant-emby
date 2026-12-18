@@ -117,6 +117,7 @@
     "error": {
       "replacement_key_required": "Reinserisci la chiave API per usare le nuove impostazioni di connessione.",
       "wrong_server": "L’indirizzo non corrisponde al server Emby salvato. Controlla l’indirizzo e riprova. Nessuna impostazione è stata modificata.",
+      "configuration_changed": "La connessione o il profilo di navigazione è cambiato mentre questo modulo era aperto. Controlla le impostazioni attuali e riprova.",
       "profiles_unavailable": "Impossibile caricare i profili Emby. Controlla la connessione e riprova. Nessuna impostazione è stata modificata.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",

@@ -117,6 +117,7 @@
     "error": {
       "replacement_key_required": "Voer de API-sleutel opnieuw in voor de nieuwe verbindingsinstellingen.",
       "wrong_server": "Dit adres komt niet overeen met de opgeslagen Emby-server. Controleer het adres en probeer het opnieuw. Er zijn geen instellingen gewijzigd.",
+      "configuration_changed": "De verbinding of het bladerprofiel is gewijzigd terwijl dit formulier open was. Controleer de huidige instellingen en probeer het opnieuw.",
       "profiles_unavailable": "De Emby-profielen konden niet worden geladen. Controleer de verbinding en probeer het opnieuw. Er zijn geen instellingen gewijzigd.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",

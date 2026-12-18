@@ -117,6 +117,7 @@
     "error": {
       "replacement_key_required": "请重新输入 API 密钥以使用新的连接设置。",
       "wrong_server": "此地址与已保存的 Emby 服务器不匹配。请检查地址后重试。设置未更改。",
+      "configuration_changed": "此表单打开时，连接或浏览配置档已更改。请检查当前设置后重试。",
       "profiles_unavailable": "无法加载 Emby 配置档。请检查连接后重试。设置未更改。",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
