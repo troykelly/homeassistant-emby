@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-18
+
+### Supported versions
+- Home Assistant Core 2026.8.0 is the minimum, with Python 3.14.2 or later. The full offline integration suite passed on this Core version. The artwork fix was also tested on the stable acceptance lane, Core 2026.12.2.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested in a disposable setup. All 13 of 13 browser artwork samples decoded fully on each Core version above. This was a source test of the artwork fix; the v0.11.1 release was not installed.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Home Assistant Media can show an empty Emby server with no explanation when no Emby browsing user is selected. In the test setup, selecting a named Emby profile showed the libraries ([#596](https://github.com/troykelly/homeassistant-emby/issues/596)).
+- The `#` filter can include titles that start with a letter. Player browsing can also stop at the first 100 results ([#597](https://github.com/troykelly/homeassistant-emby/issues/597)).
+- Signed audio requests to the Home Assistant stream proxy returned HTTP 404 on both tested Core versions. The `UserId` URL change below does not repair that proxy failure ([#610](https://github.com/troykelly/homeassistant-emby/issues/610)).
+
+### Fixed
+- Discovery and media browse artwork now read the complete Emby image response within the existing size limit. A short network read no longer causes the integration to serve or cache a partial image ([#580](https://github.com/troykelly/homeassistant-emby/issues/580), [PR #606](https://github.com/troykelly/homeassistant-emby/pull/606)).
+- Signed media source audio URLs omit `UserId` when no Emby user ID is available, rather than sending an empty value. URLs still include the ID when one is available ([#581](https://github.com/troykelly/homeassistant-emby/issues/581), [PR #607](https://github.com/troykelly/homeassistant-emby/pull/607)).
+
+### Upgrade notes
+- If the browser still shows an older, locally cached broken image after the upgrade, hard reload the Home Assistant tab to request the artwork again. This patch fixes truncated artwork, not general media browsing.
+
+### Release verification
+- Add a maintainer check that uses native Home Assistant Marketplace to verify upgrade availability and ZIP extraction after publication ([#579](https://github.com/troykelly/homeassistant-emby/issues/579), [PR #605](https://github.com/troykelly/homeassistant-emby/pull/605)). This does not change the integration or verify delivery of v0.11.1 before publication.
+
 ## [0.11.0]
 
 ### Added
@@ -809,7 +832,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.21...v0.10.0
 [0.9.7]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.6...v0.9.7
