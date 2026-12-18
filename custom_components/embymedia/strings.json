@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "No Emby browsing profile is configured. Go to Settings → Devices & services → Emby Media. In integration settings, not Media, open the server entry menu → Reconfigure and choose an available profile."
+    },
+    "browse_profile_unavailable": {
+      "message": "The selected Emby profile is missing or disabled. Go to Settings → Devices & services → Emby Media. In integration settings, not Media, open the server entry menu → Reconfigure and choose an available profile."
+    },
+    "browse_profile_unverified": {
+      "message": "Could not verify the Emby browsing profile. The profile may still exist. Check the server connection. Go back and open this Emby server again."
+    },
+    "browse_request_failed": {
+      "message": "Could not browse Emby media. Check that the Emby server is available and try again."
+    },
+    "browse_server_unavailable": {
+      "message": "The Emby server is unavailable. Reopen the Emby source and try again."
+    },
+    "browse_unknown_folder": {
+      "message": "Unknown Emby media folder. Reopen the Emby browser and try again."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

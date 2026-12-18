@@ -18,6 +18,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.components.media_source import BrowseMediaSource, MediaSourceItem
 from homeassistant.core import HomeAssistant
 
@@ -72,7 +73,9 @@ def _make_coordinator(
 ) -> MagicMock:
     """Build a coordinator whose client serves playlist and collection items."""
     client = MagicMock()
-    client.async_get_users = AsyncMock(return_value=[{"Id": USER_ID, "Name": "Alice"}])
+    client.async_get_users = AsyncMock(
+        return_value=[{"Id": USER_ID, "Name": "Alice", "Policy": {"IsDisabled": False}}]
+    )
     client.async_get_items = AsyncMock(return_value={"Items": [], "TotalRecordCount": 0})
     client.async_get_playlist_items = AsyncMock(return_value=playlist_items or [])
     client.async_get_collection_items = AsyncMock(return_value=collection_items or [])
@@ -187,11 +190,11 @@ class TestNavigateIntoCollection354:
 
 
 class TestContainerLookupFailure354:
-    """A failed container lookup shows no dead child tiles and does not raise."""
+    """A failed container lookup raises instead of appearing empty."""
 
     @pytest.mark.asyncio
-    async def test_failed_playlist_lookup_has_no_child_tiles(self, hass: HomeAssistant) -> None:
-        """An EmbyError while loading a playlist yields an empty container."""
+    async def test_failed_playlist_lookup_raises_browse_error(self, hass: HomeAssistant) -> None:
+        """Report the failed request instead of an empty container."""
         from custom_components.embymedia.exceptions import EmbyConnectionError
 
         coordinator = _make_coordinator(_make_entry(hass))
@@ -199,13 +202,12 @@ class TestContainerLookupFailure354:
             side_effect=EmbyConnectionError("boom")
         )
 
-        children = await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
-
-        assert children == []
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await _browse(hass, f"{SERVER_ID}/playlist/{PLAYLIST_ID}")
 
     @pytest.mark.asyncio
-    async def test_failed_collection_lookup_has_no_child_tiles(self, hass: HomeAssistant) -> None:
-        """An EmbyError while loading a collection yields an empty container."""
+    async def test_failed_collection_lookup_raises_browse_error(self, hass: HomeAssistant) -> None:
+        """Report the failed request instead of an empty container."""
         from custom_components.embymedia.exceptions import EmbyConnectionError
 
         coordinator = _make_coordinator(_make_entry(hass))
@@ -213,9 +215,8 @@ class TestContainerLookupFailure354:
             side_effect=EmbyConnectionError("boom")
         )
 
-        children = await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
-
-        assert children == []
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await _browse(hass, f"{SERVER_ID}/collection/{COLLECTION_ID}")
 
 
 class TestMixedMediaFlags354:

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import parse_qsl, urlsplit
 
 import pytest
+from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.components.media_source import Unresolvable
 from homeassistant.core import HomeAssistant
 
@@ -623,14 +624,14 @@ class TestBrowseLibraryAndItem:
         hass: HomeAssistant,
     ) -> None:
         """Test browsing unknown server raises error."""
-        from homeassistant.components.media_source import MediaSourceItem, Unresolvable
+        from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
 
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, "unknown-server", None)
 
-        with pytest.raises(Unresolvable):
+        with pytest.raises(BrowseError, match="server is unavailable"):
             await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
@@ -640,7 +641,7 @@ class TestBrowseLibraryAndItem:
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
     ) -> None:
-        """Test browsing when no user ID is available."""
+        """Show a browse error with guidance: no emby browsing profile."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
@@ -662,12 +663,8 @@ class TestBrowseLibraryAndItem:
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, mock_server_info["Id"], None)
 
-        result = await media_source.async_browse_media(item)
-
-        # Should return empty children when no user ID available
-        assert result is not None
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="No Emby browsing profile"):
+            await media_source.async_browse_media(item)
 
 
 class TestItemToBrowseMediaSource:
@@ -1134,14 +1131,14 @@ class TestMovieLibraryBrowsingMediaSource:
         )
 
     @pytest.mark.asyncio
-    async def test_browse_movie_years_api_error_returns_empty(
+    async def test_browse_movie_years_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing movie years returns empty list when API fails."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyServerError
@@ -1159,21 +1156,18 @@ class TestMovieLibraryBrowsingMediaSource:
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, f"{mock_server_info['Id']}/movieyear/lib-movies", None)
 
-        result = await media_source.async_browse_media(item)
-
-        # Should return empty children instead of raising an error
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
-    async def test_browse_movies_by_year_api_error_returns_empty(
+    async def test_browse_movies_by_year_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing movies by year returns empty list when API fails."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyServerError
@@ -1193,11 +1187,8 @@ class TestMovieLibraryBrowsingMediaSource:
             hass, DOMAIN, f"{mock_server_info['Id']}/movieyearitems/lib-movies/2024", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        # Should return empty children instead of raising an error
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_movie_decades(
@@ -1567,14 +1558,14 @@ class TestTVLibraryBrowsingMediaSource:
         )
 
     @pytest.mark.asyncio
-    async def test_browse_tv_years_api_error_returns_empty(
+    async def test_browse_tv_years_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing TV years returns empty list when API fails."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyServerError
@@ -1592,21 +1583,18 @@ class TestTVLibraryBrowsingMediaSource:
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, f"{mock_server_info['Id']}/tvyear/lib-tv", None)
 
-        result = await media_source.async_browse_media(item)
-
-        # Should return empty children instead of raising an error
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
-    async def test_browse_tv_by_year_api_error_returns_empty(
+    async def test_browse_tv_by_year_api_error_raises_browse_error(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing TV shows by year returns empty list when API fails."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyServerError
@@ -1626,11 +1614,8 @@ class TestTVLibraryBrowsingMediaSource:
             hass, DOMAIN, f"{mock_server_info['Id']}/tvyearitems/lib-tv/2024", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        # Should return empty children instead of raising an error
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_tv_decades(
@@ -2345,7 +2330,7 @@ class TestMediaSourceMusicBrowsing:
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
     ) -> None:
-        """Test artists browsing with no user_id returns empty."""
+        """Show a browse error with guidance: no emby browsing profile."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
@@ -2367,10 +2352,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicartistletter/lib-music/A", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="No Emby browsing profile"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_artists_by_letter_api_error(
@@ -2380,7 +2363,7 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing artists by letter handles API errors gracefully."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyError
@@ -2400,10 +2383,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicartistletter/lib-music/A", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_albums_by_letter_api_error(
@@ -2413,7 +2394,7 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing albums by letter handles API errors gracefully."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyError
@@ -2433,10 +2414,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicalbumletter/lib-music/B", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_albums_by_hash_letter(
@@ -2488,7 +2467,7 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing music genres handles API errors gracefully."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyError
@@ -2508,10 +2487,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicgenres/lib-music", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_music_genre_items_api_error(
@@ -2521,7 +2498,7 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing music genre items handles API errors gracefully."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyError
@@ -2541,10 +2518,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicgenreitems/lib-music/g1", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
     @pytest.mark.asyncio
     async def test_browse_music_playlists_api_error(
@@ -2554,7 +2529,7 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing music playlists handles API errors gracefully."""
+        """Show a browse error with guidance: could not browse emby media."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.exceptions import EmbyError
@@ -2574,10 +2549,8 @@ class TestMediaSourceMusicBrowsing:
             hass, DOMAIN, f"{mock_server_info['Id']}/musicplaylists/lib-music", None
         )
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="Could not browse Emby media"):
+            await media_source.async_browse_media(item)
 
 
 class TestMediaSourceLibraryTypeRouting:
@@ -2710,7 +2683,7 @@ class TestBrowseArtistAlbums:
         mock_config_entry: MockConfigEntry,
         mock_server_info: dict[str, Any],
     ) -> None:
-        """Test browsing artist with no user_id returns empty."""
+        """Show a browse error with guidance: no emby browsing profile."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
@@ -2730,7 +2703,5 @@ class TestBrowseArtistAlbums:
         media_source = EmbyMediaSource(hass)
         item = MediaSourceItem(hass, DOMAIN, f"{mock_server_info['Id']}/artist/artist-abba", None)
 
-        result = await media_source.async_browse_media(item)
-
-        assert result.children is not None
-        assert len(result.children) == 0
+        with pytest.raises(BrowseError, match="No Emby browsing profile"):
+            await media_source.async_browse_media(item)

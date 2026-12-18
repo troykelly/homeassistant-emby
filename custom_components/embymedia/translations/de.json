@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "Es ist kein Emby-Profil zum Durchsuchen konfiguriert. Gehe zu Einstellungen → Geräte & Dienste → Emby Media. Öffne in den Integrationseinstellungen, nicht unter Medien, das Menü des Servereintrags → Neu konfigurieren und wähle ein verfügbares Profil."
+    },
+    "browse_profile_unavailable": {
+      "message": "Das ausgewählte Emby-Profil fehlt oder ist deaktiviert. Gehe zu Einstellungen → Geräte & Dienste → Emby Media. Öffne in den Integrationseinstellungen, nicht unter Medien, das Menü des Servereintrags → Neu konfigurieren und wähle ein verfügbares Profil."
+    },
+    "browse_profile_unverified": {
+      "message": "Das Emby-Profil konnte nicht überprüft werden. Es kann weiterhin vorhanden sein. Prüfe die Serververbindung. Gehe zurück und öffne diesen Emby-Server erneut."
+    },
+    "browse_request_failed": {
+      "message": "Emby-Medien konnten nicht durchsucht werden. Prüfe, ob der Emby-Server verfügbar ist, und versuche es erneut."
+    },
+    "browse_server_unavailable": {
+      "message": "Der Emby-Server ist nicht verfügbar. Öffne die Emby-Quelle erneut."
+    },
+    "browse_unknown_folder": {
+      "message": "Unbekannter Emby-Medienordner. Öffne den Emby-Medienbrowser erneut."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

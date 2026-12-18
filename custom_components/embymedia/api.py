@@ -91,6 +91,14 @@ COUNT_FALLBACK_MAX_PAGES = 200
 __version__ = "0.5.1"
 
 
+def _require_item_list(response: object) -> list[dict[str, object]]:
+    """Validate the QueryResult envelope; only an explicit empty array is empty."""
+    items: object = response.get("Items") if isinstance(response, dict) else None
+    if not isinstance(items, list) or any(not isinstance(row, dict) for row in items):
+        raise EmbyServerError("Invalid Emby item-list response")
+    return items
+
+
 def _parse_server_info(value: object) -> EmbyServerInfo:
     """Validate identity and known metadata without losing additional wire fields."""
     if not isinstance(value, dict):
@@ -1236,7 +1244,7 @@ class EmbyClient:
         """
         endpoint = f"/Users/{user_id}/Views"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyLibraryItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyLibraryItem] = cast("list[EmbyLibraryItem]", _require_item_list(response))
         return items
 
     async def async_get_items(
@@ -1302,7 +1310,8 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        return response  # type: ignore[return-value]
+        _require_item_list(response)
+        return cast("EmbyItemsResponse", response)
 
     async def async_get_seasons(
         self,
@@ -1324,7 +1333,7 @@ class EmbyClient:
         """
         endpoint = f"/Shows/{series_id}/Seasons?UserId={user_id}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_get_episodes(
@@ -1351,7 +1360,7 @@ class EmbyClient:
         if season_id:
             endpoint += f"&SeasonId={season_id}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_get_artist_albums(
@@ -1379,7 +1388,7 @@ class EmbyClient:
             f"SortBy=SortName&SortOrder=Ascending&Recursive=true"
         )
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_get_album_tracks(
@@ -1407,7 +1416,7 @@ class EmbyClient:
             f"SortBy=SortName&SortOrder=Ascending"
         )
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_get_music_genres(
@@ -1435,7 +1444,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/MusicGenres?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_search_items(
@@ -1524,7 +1533,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Genres?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
 
         # Cache the result
         self._browse_cache.set(cache_key, items)
@@ -1567,7 +1576,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Studios?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
 
         # Cache the result
         self._browse_cache.set(cache_key, items)
@@ -1651,7 +1660,7 @@ class EmbyClient:
             # A server error or malformed response may be transient.
             return None
 
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items or None
 
     def _years_scope_key(
@@ -1736,8 +1745,7 @@ class EmbyClient:
             endpoint = f"/Users/{user_id}/Items?{query_string}"
             response = await self._request(HTTP_GET, endpoint)
 
-            response_dict = cast(dict[str, list[dict[str, int | str]]], response)
-            rows = response_dict.get("Items", [])
+            rows = _require_item_list(response)
             for item in rows:
                 year = item.get("ProductionYear")
                 if year and isinstance(year, int):
@@ -1797,7 +1805,7 @@ class EmbyClient:
         if limit is not None:
             endpoint += f"&Limit={limit}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     # =========================================================================
@@ -1985,7 +1993,7 @@ class EmbyClient:
         if limit is not None:
             endpoint += f"&Limit={limit}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     async def async_get_live_tv_channels(
@@ -2006,7 +2014,7 @@ class EmbyClient:
         """
         endpoint = f"/LiveTv/Channels?UserId={user_id}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     # =========================================================================
@@ -3242,9 +3250,11 @@ class EmbyClient:
         endpoint = f"/Persons?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
 
+        _require_item_list(response)
+
         # Cache the result
         self._browse_cache.set(cache_key, response)
-        return response  # type: ignore[return-value]
+        return cast("EmbyPersonsResponse", response)
 
     async def async_get_person_items(
         self,
@@ -3281,7 +3291,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     # =========================================================================
@@ -3328,7 +3338,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Tags?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyTag] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyTag] = cast("list[EmbyTag]", _require_item_list(response))
 
         # Cache the result
         self._browse_cache.set(cache_key, items)
@@ -3373,7 +3383,7 @@ class EmbyClient:
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
         response = await self._request(HTTP_GET, endpoint)
-        items: list[EmbyBrowseItem] = response.get("Items", [])  # type: ignore[assignment]
+        items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
 
     # =========================================================================

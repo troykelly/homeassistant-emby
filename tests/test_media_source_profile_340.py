@@ -11,7 +11,8 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from homeassistant.components.media_source import MediaSourceItem, Unresolvable
+from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
@@ -78,7 +79,9 @@ def _make_coordinator(
         return views_by_user.get(user_id, [])
 
     client.async_get_user_views = AsyncMock(side_effect=_views)
-    client.async_get_users = AsyncMock(return_value=users)
+    client.async_get_users = AsyncMock(
+        return_value=[{**user, "Policy": {"IsDisabled": False}} for user in users]
+    )
 
     coordinator = MagicMock()
     coordinator.server_id = SERVER_ID
@@ -166,11 +169,11 @@ class TestProfileScopedBrowse340:
         )
 
         media_source = EmbyMediaSource(hass)
-        with pytest.raises(Unresolvable) as excinfo:
+        with pytest.raises(BrowseError, match="profile is missing or disabled") as excinfo:
             await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
 
         coordinator.client.async_get_user_views.assert_not_called()
-        assert USER_A in str(excinfo.value)
+        assert USER_A not in str(excinfo.value)
 
     @pytest.mark.asyncio
     async def test_unscoped_entry_does_not_use_session_user(self, hass: HomeAssistant) -> None:
@@ -186,22 +189,20 @@ class TestProfileScopedBrowse340:
         )
 
         media_source = EmbyMediaSource(hass)
-        result = await media_source.async_browse_media(
-            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
-        )
+        with pytest.raises(BrowseError, match="No Emby browsing profile"):
+            await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
 
         coordinator.client.async_get_user_views.assert_not_called()
-        assert result.children == []
 
 
 class TestConfiguredUserVerification340:
     """Verifying the configured user fails closed, never falling back."""
 
     @pytest.mark.asyncio
-    async def test_user_lookup_error_is_unresolvable_not_fallback(
+    async def test_user_lookup_error_raises_browse_error_without_fallback(
         self, hass: HomeAssistant
     ) -> None:
-        """An error verifying A raises Unresolvable and never browses B."""
+        """An error verifying A raises BrowseError and never browses B."""
         from custom_components.embymedia.exceptions import EmbyConnectionError
         from custom_components.embymedia.media_source import EmbyMediaSource
 
@@ -215,7 +216,7 @@ class TestConfiguredUserVerification340:
         coordinator.client.async_get_users = AsyncMock(side_effect=EmbyConnectionError("down"))
 
         media_source = EmbyMediaSource(hass)
-        with pytest.raises(Unresolvable, match="Could not verify"):
+        with pytest.raises(BrowseError, match="Could not verify"):
             await media_source.async_browse_media(MediaSourceItem(hass, DOMAIN, SERVER_ID, None))
 
         coordinator.client.async_get_user_views.assert_not_called()
@@ -375,7 +376,9 @@ class TestArtworkScoped401:
         )
 
         media_source = EmbyMediaSource(hass)
-        result = await media_source._async_browse_server(coordinator)
+        result = await media_source.async_browse_media(
+            MediaSourceItem(hass, DOMAIN, SERVER_ID, None)
+        )
 
         coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
         assert [child.title for child in result.children] == ["A Movies"]

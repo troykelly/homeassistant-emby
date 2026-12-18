@@ -27,12 +27,15 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .browse import (
+    async_browse_error,
+    async_require_browse_profile,
     can_expand_emby_type,
     can_play_emby_type,
     decode_content_id,
     emby_type_to_media_class,
     emby_types_for_search,
     encode_content_id,
+    is_browse_decade,
 )
 from .entity import EmbyEntity
 from .exceptions import EmbyError
@@ -952,8 +955,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
     async def _async_ensure_user_exists(self, user_id: str) -> None:
         """Raise BrowseError if the configured user no longer exists (issue #340).
 
-        Shared by browse, search and resolve so a deleted configured user fails
-        closed before any upstream item call.
+        Used outside browse so a deleted configured user fails closed before any
+        upstream item call.
 
         Args:
             user_id: The configured Emby user ID.
@@ -986,130 +989,133 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             BrowseMedia object with browsable content.
 
         Raises:
-            BrowseError: If no Emby user is configured or the configured user no longer exists.
+            BrowseError: If the configured profile is absent, disabled or unverifiable,
+                the folder is invalid, or the upstream request fails.
         """
-        user_id = get_configured_user_id(self.coordinator.config_entry)
-        if user_id is None:
-            raise BrowseError(
-                "No Emby user is configured for this entry. Remove and re-add the Emby integration entry, choosing a user during setup."
-            )
-        await self._async_ensure_user_exists(user_id)
+        user_id = await async_require_browse_profile(self.coordinator, self.hass)
+        try:
+            return await self._async_browse_node(user_id, media_content_id)
+        except EmbyError as err:
+            raise await async_browse_error(self.hass, "browse_request_failed") from err
 
+    async def _async_browse_node(self, user_id: str, media_content_id: str | None) -> BrowseMedia:
+        """Dispatch a browse request with its verified profile."""
         # Root level - show libraries
         if media_content_id is None:
             return await self._async_browse_root(user_id)
 
         # Parse the content ID to determine what to browse
         content_type, ids = decode_content_id(media_content_id)
+        # Older Live TV identifiers used a trailing delimiter with no ID.
+        if content_type == "livetv" and ids in ([], [""]):
+            return await self._async_browse_livetv(user_id)
+        if any(not value.strip() for value in ids):
+            raise await async_browse_error(self.hass, "browse_unknown_folder")
 
-        if content_type == "library" and ids:
+        if content_type == "library" and len(ids) == 1:
             return await self._async_browse_library(user_id, ids[0])
 
-        if content_type == "musiclibrary" and ids:
+        if content_type == "musiclibrary" and len(ids) == 1:
             return await self._async_browse_music_library(user_id, ids[0])
 
-        if content_type == "musicartists" and ids:
+        if content_type == "musicartists" and len(ids) == 1:
             return await self._async_browse_music_artists(user_id, ids[0])
 
-        if content_type == "musicartistletter" and len(ids) >= 2:
+        if content_type == "musicartistletter" and len(ids) == 2:
             return await self._async_browse_artists_by_letter(user_id, ids[0], ids[1])
 
-        if content_type == "musicalbums" and ids:
+        if content_type == "musicalbums" and len(ids) == 1:
             return await self._async_browse_music_albums(user_id, ids[0])
 
-        if content_type == "musicalbumletter" and len(ids) >= 2:
+        if content_type == "musicalbumletter" and len(ids) == 2:
             return await self._async_browse_albums_by_letter(user_id, ids[0], ids[1])
 
-        if content_type == "musicgenres" and ids:
+        if content_type == "musicgenres" and len(ids) == 1:
             return await self._async_browse_music_genres(user_id, ids[0])
 
-        if content_type == "musicgenre" and len(ids) >= 2:
+        if content_type == "musicgenre" and len(ids) == 2:
             return await self._async_browse_genre_items(user_id, ids[0], ids[1])
 
-        if content_type == "musicplaylists" and ids:
+        if content_type == "musicplaylists" and len(ids) == 1:
             return await self._async_browse_music_playlists(user_id, ids[0])
 
-        if content_type == "series" and ids:
+        if content_type == "series" and len(ids) == 1:
             return await self._async_browse_series(user_id, ids[0])
 
-        if content_type == "season" and len(ids) >= 2:
+        if content_type == "season" and len(ids) == 2:
             return await self._async_browse_season(user_id, ids[0], ids[1])
 
-        if content_type == "artist" and ids:
+        if content_type == "artist" and len(ids) == 1:
             return await self._async_browse_artist(user_id, ids[0])
 
-        if content_type == "album" and ids:
+        if content_type == "album" and len(ids) == 1:
             return await self._async_browse_album(user_id, ids[0])
 
-        if content_type == "playlist" and ids:
+        if content_type == "playlist" and len(ids) == 1:
             return await self._async_browse_playlist(user_id, ids[0])
 
-        if content_type == "collection" and ids:
+        if content_type == "collection" and len(ids) == 1:
             return await self._async_browse_collection(user_id, ids[0])
 
-        if content_type == "livetv":
-            return await self._async_browse_livetv(user_id)
-
         # Movie library routing
-        if content_type == "movielibrary" and ids:
+        if content_type == "movielibrary" and len(ids) == 1:
             return await self._async_browse_movie_library(user_id, ids[0])
-        if content_type == "movieaz" and ids:
+        if content_type == "movieaz" and len(ids) == 1:
             return await self._async_browse_movie_az(user_id, ids[0])
-        if content_type == "movieazletter" and len(ids) >= 2:
+        if content_type == "movieazletter" and len(ids) == 2:
             return await self._async_browse_movies_by_letter(user_id, ids[0], ids[1])
-        if content_type == "movieyear" and ids:
+        if content_type == "movieyear" and len(ids) == 1:
             return await self._async_browse_movie_years(user_id, ids[0])
-        if content_type == "movieyearitems" and len(ids) >= 2:
+        if content_type == "movieyearitems" and len(ids) == 2:
             return await self._async_browse_movies_by_year(user_id, ids[0], ids[1])
-        if content_type == "moviedecade" and ids:
+        if content_type == "moviedecade" and len(ids) == 1:
             return await self._async_browse_movie_decades(user_id, ids[0])
-        if content_type == "moviedecadeitems" and len(ids) >= 2:
+        if content_type == "moviedecadeitems" and len(ids) == 2 and is_browse_decade(ids[1]):
             return await self._async_browse_movies_by_decade(user_id, ids[0], ids[1])
-        if content_type == "moviegenre" and ids:
+        if content_type == "moviegenre" and len(ids) == 1:
             return await self._async_browse_movie_genres(user_id, ids[0])
-        if content_type == "moviegenreitems" and len(ids) >= 2:
+        if content_type == "moviegenreitems" and len(ids) == 2:
             return await self._async_browse_movies_by_genre(user_id, ids[0], ids[1])
-        if content_type == "moviecollection" and ids:
+        if content_type == "moviecollection" and len(ids) == 1:
             return await self._async_browse_movie_collections(user_id, ids[0])
-        if content_type == "moviestudio" and ids:
+        if content_type == "moviestudio" and len(ids) == 1:
             return await self._async_browse_movie_studios(user_id, ids[0])
-        if content_type == "moviestudioitems" and len(ids) >= 2:
+        if content_type == "moviestudioitems" and len(ids) == 2:
             return await self._async_browse_movies_by_studio(user_id, ids[0], ids[1])
-        if content_type == "moviepeople" and ids:
+        if content_type == "moviepeople" and len(ids) == 1:
             return await self._async_browse_movie_people(user_id, ids[0])
-        if content_type == "person" and len(ids) >= 2:
+        if content_type == "person" and len(ids) == 2:
             return await self._async_browse_person(user_id, ids[1], ids[0])
-        if content_type == "movietags" and ids:
+        if content_type == "movietags" and len(ids) == 1:
             return await self._async_browse_movie_tags(user_id, ids[0])
-        if content_type == "movietag" and len(ids) >= 2:
+        if content_type == "movietag" and len(ids) == 2:
             return await self._async_browse_movies_by_tag(user_id, ids[0], ids[1])
 
         # TV library routing
-        if content_type == "tvlibrary" and ids:
+        if content_type == "tvlibrary" and len(ids) == 1:
             return await self._async_browse_tv_library(user_id, ids[0])
-        if content_type == "tvaz" and ids:
+        if content_type == "tvaz" and len(ids) == 1:
             return await self._async_browse_tv_az(user_id, ids[0])
-        if content_type == "tvazletter" and len(ids) >= 2:
+        if content_type == "tvazletter" and len(ids) == 2:
             return await self._async_browse_tv_by_letter(user_id, ids[0], ids[1])
-        if content_type == "tvyear" and ids:
+        if content_type == "tvyear" and len(ids) == 1:
             return await self._async_browse_tv_years(user_id, ids[0])
-        if content_type == "tvyearitems" and len(ids) >= 2:
+        if content_type == "tvyearitems" and len(ids) == 2:
             return await self._async_browse_tv_by_year(user_id, ids[0], ids[1])
-        if content_type == "tvdecade" and ids:
+        if content_type == "tvdecade" and len(ids) == 1:
             return await self._async_browse_tv_decades(user_id, ids[0])
-        if content_type == "tvdecadeitems" and len(ids) >= 2:
+        if content_type == "tvdecadeitems" and len(ids) == 2 and is_browse_decade(ids[1]):
             return await self._async_browse_tv_by_decade(user_id, ids[0], ids[1])
-        if content_type == "tvgenre" and ids:
+        if content_type == "tvgenre" and len(ids) == 1:
             return await self._async_browse_tv_genres(user_id, ids[0])
-        if content_type == "tvgenreitems" and len(ids) >= 2:
+        if content_type == "tvgenreitems" and len(ids) == 2:
             return await self._async_browse_tv_by_genre(user_id, ids[0], ids[1])
-        if content_type == "tvstudio" and ids:
+        if content_type == "tvstudio" and len(ids) == 1:
             return await self._async_browse_tv_studios(user_id, ids[0])
-        if content_type == "tvstudioitems" and len(ids) >= 2:
+        if content_type == "tvstudioitems" and len(ids) == 2:
             return await self._async_browse_tv_by_studio(user_id, ids[0], ids[1])
 
-        # Default: try to browse as a library
-        raise BrowseError(f"Unknown content type: {content_type}")
+        raise await async_browse_error(self.hass, "browse_unknown_folder")
 
     async def _async_browse_root(self, user_id: str) -> BrowseMedia:
         """Browse root level - show user libraries.
@@ -2050,15 +2056,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            years = await client.async_get_years(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Movie",
-            )
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get movie years: %s", err)
-            years = []
+        years = await client.async_get_years(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Movie",
+        )
 
         for year in years:
             children.append(
@@ -2100,18 +2102,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            result = await client.async_get_items(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Movie",
-                recursive=True,
-                years=year,
-            )
-            items = result.get("Items", [])
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get movies by year %s: %s", year, err)
-            items = []
+        result = await client.async_get_items(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Movie",
+            recursive=True,
+            years=year,
+        )
+        items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))
@@ -2685,15 +2683,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            years = await client.async_get_years(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Series",
-            )
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get TV years: %s", err)
-            years = []
+        years = await client.async_get_years(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Series",
+        )
 
         for year in years:
             children.append(
@@ -2735,18 +2729,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         children: list[BrowseMedia] = []
-        try:
-            result = await client.async_get_items(
-                user_id,
-                parent_id=library_id,
-                include_item_types="Series",
-                recursive=True,
-                years=year,
-            )
-            items = result.get("Items", [])
-        except EmbyError as err:
-            _LOGGER.debug("Failed to get TV shows by year %s: %s", year, err)
-            items = []
+        result = await client.async_get_items(
+            user_id,
+            parent_id=library_id,
+            include_item_types="Series",
+            recursive=True,
+            years=year,
+        )
+        items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))

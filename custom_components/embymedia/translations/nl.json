@@ -1,5 +1,23 @@
 {
   "exceptions": {
+    "browse_profile_absent": {
+      "message": "Er is geen Emby-profiel ingesteld om te bladeren. Ga naar Instellingen → Apparaten en diensten → Emby Media. Open in de integratie-instellingen, niet bij Media, het menu van de serververmelding → Herconfigureer en kies een beschikbaar profiel."
+    },
+    "browse_profile_unavailable": {
+      "message": "Het geselecteerde Emby-profiel ontbreekt of is uitgeschakeld. Ga naar Instellingen → Apparaten en diensten → Emby Media. Open in de integratie-instellingen, niet bij Media, het menu van de serververmelding → Herconfigureer en kies een beschikbaar profiel."
+    },
+    "browse_profile_unverified": {
+      "message": "Het Emby-profiel kon niet worden geverifieerd. Het profiel bestaat mogelijk nog. Controleer de serververbinding. Ga terug en open deze Emby-server opnieuw."
+    },
+    "browse_request_failed": {
+      "message": "Kan niet door Emby-media bladeren. Controleer of de server beschikbaar is en probeer het opnieuw."
+    },
+    "browse_server_unavailable": {
+      "message": "De Emby-server is niet beschikbaar. Open de Emby-bron opnieuw."
+    },
+    "browse_unknown_folder": {
+      "message": "Onbekende Emby-mediamap. Open de Emby-browser opnieuw."
+    },
     "connection_failed": {
       "message": "Failed to connect to Emby server at {host}:{port}. Please check that the server is running and the host/port are correct."
     },

@@ -2,8 +2,131 @@
 
 from __future__ import annotations
 
+import re
+from typing import TYPE_CHECKING, Literal, TypedDict
+
 from homeassistant.components.media_player import MediaClass
 from homeassistant.components.media_player.browse_media import SearchMediaQuery
+from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.helpers.translation import async_get_translations
+
+from .const import DOMAIN, get_configured_user_id
+from .exceptions import EmbyError
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .coordinator import EmbyDataUpdateCoordinator
+
+
+_RECONFIGURE = (
+    "Go to Settings → Devices & services → Emby Media. In integration settings, not Media, "
+    "open the server entry menu → Reconfigure and choose an available profile."
+)
+_PROFILE_UNVERIFIED = (
+    "Could not verify the Emby browsing profile. The profile may still exist. "
+    "Check the server connection. Go back and open this Emby server again."
+)
+type BrowseErrorKey = Literal[
+    "browse_profile_absent",
+    "browse_profile_unavailable",
+    "browse_profile_unverified",
+    "browse_request_failed",
+    "browse_server_unavailable",
+    "browse_unknown_folder",
+]
+
+_BROWSE_ERRORS: dict[BrowseErrorKey, str] = {
+    "browse_profile_absent": f"No Emby browsing profile is configured. {_RECONFIGURE}",
+    "browse_profile_unavailable": f"The selected Emby profile is missing or disabled. {_RECONFIGURE}",
+    "browse_profile_unverified": _PROFILE_UNVERIFIED,
+    "browse_request_failed": "Could not browse Emby media. Check that the Emby server is available and try again.",
+    "browse_server_unavailable": "The Emby server is unavailable. Reopen the Emby source and try again.",
+    "browse_unknown_folder": "Unknown Emby media folder. Reopen the Emby browser and try again.",
+}
+
+
+async def async_browse_error(hass: HomeAssistant | None, key: BrowseErrorKey) -> BrowseError:
+    """Translate before sending: HA's browse commands forward only str(error)."""
+    message = _BROWSE_ERRORS[key]
+    if hass is not None:
+        translations = await async_get_translations(
+            hass, hass.config.language, "exceptions", {DOMAIN}
+        )
+        message = translations.get(f"component.{DOMAIN}.exceptions.{key}.message", message)
+    return BrowseError(message)
+
+
+class _BrowsePolicy(TypedDict):
+    IsDisabled: bool
+
+
+class _BrowseProfile(TypedDict):
+    Id: str
+    Policy: _BrowsePolicy
+
+
+def _parse_browse_policy(record_id: str, policy: object) -> _BrowseProfile | None:
+    """Build a typed profile only from an identified record with a boolean policy."""
+    disabled: object = policy.get("IsDisabled") if isinstance(policy, dict) else None
+    if not isinstance(disabled, bool):
+        return None
+    return {"Id": record_id, "Policy": {"IsDisabled": disabled}}
+
+
+def is_browse_decade(value: str, *, suffix: str = "") -> bool:
+    """Check the emitted numeric player or suffixed source decade identifier."""
+    return re.fullmatch(r"[0-9]{3}0" + re.escape(suffix), value) is not None
+
+
+async def async_require_browse_profile(
+    coordinator: EmbyDataUpdateCoordinator, hass: HomeAssistant | None
+) -> str:
+    """Verify the entry's selected, enabled profile before browsing any node.
+
+    BrowseError is handled by both HA browse WebSocket commands. Both frontends
+    render its plain message, so do not expose profile IDs or upstream exceptions.
+    """
+    user_id = get_configured_user_id(coordinator.config_entry)
+    if user_id is None:
+        raise await async_browse_error(hass, "browse_profile_absent")
+
+    try:
+        users: object = await coordinator.client.async_get_users()
+    except EmbyError as err:
+        raise await async_browse_error(hass, "browse_profile_unverified") from err
+
+    if not isinstance(users, list):
+        raise await async_browse_error(hass, "browse_profile_unverified")
+
+    malformed = False
+    selected_disabled: bool | None = None
+    for user in users:
+        record_id: object = user.get("Id") if isinstance(user, dict) else None
+        if not isinstance(record_id, str) or not record_id.strip():
+            malformed = True
+            continue
+
+        profile = _parse_browse_policy(record_id, user.get("Policy"))
+        if profile is None:
+            if record_id == user_id:
+                raise await async_browse_error(hass, "browse_profile_unverified")
+            malformed = True
+            continue
+
+        if profile["Id"] != user_id:
+            continue
+        disabled = profile["Policy"]["IsDisabled"]
+        if selected_disabled is not None and selected_disabled != disabled:
+            raise await async_browse_error(hass, "browse_profile_unverified")
+        selected_disabled = disabled
+
+    if selected_disabled is False:
+        return user_id
+    if selected_disabled is None and malformed:
+        raise await async_browse_error(hass, "browse_profile_unverified")
+    raise await async_browse_error(hass, "browse_profile_unavailable")
+
 
 # Issue #450: HA media content type -> Emby IncludeItemTypes. Conservative: a type
 # with no clear Emby equivalent is absent, so it gives no filter (no narrowing)
