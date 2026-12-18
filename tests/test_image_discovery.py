@@ -593,3 +593,4 @@ class TestDiscoveryImageFetchAuth:
         assert "api_key" not in url
         assert "super-secret-key" not in url
         assert kwargs["headers"]["X-Emby-Token"] == "super-secret-key"
+        assert kwargs["allow_redirects"] is False

@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import logging
+import re
+from ipaddress import IPv6Address
+from typing import cast
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -15,6 +18,14 @@ from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorType,
+)
+from homeassistant.helpers.translation import async_get_translations
 
 from .api import EmbyClient
 from .const import (
@@ -69,19 +80,50 @@ from .const import (
     MIN_WEBSOCKET_INTERVAL,
     TRANSCODING_PROFILES,
     VIDEO_CONTAINERS,
+    EmbyConfigEntry,
     EmbyConfigFlowUserInput,
     EmbyServerInfo,
     EmbyUser,
+    get_configured_user_id,
     normalize_host,
 )
 from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyError,
+    EmbyInvalidServerInfoError,
     EmbySSLError,
     EmbyTimeoutError,
 )
 
 _LOGGER = logging.getLogger(__name__)
+_NO_BROWSING_PROFILE = "browsing_off"
+_HOSTNAME = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", re.ASCII)
+_RECONFIGURE_FIELDS = (CONF_HOST, CONF_PORT, CONF_SSL, CONF_VERIFY_SSL, CONF_API_KEY)
+_PROFILE_STATUS_FALLBACKS = {
+    "missing": "The previous profile is no longer available. Choose an available profile or turn browsing off.",
+    "off": "Browsing is off. Choose a profile or select No browsing profile to keep it off.",
+}
+
+
+def _reconfigure_snapshot(entry: ConfigEntry[object]) -> tuple[object, ...]:
+    """Track the values being replaced, while allowing unrelated edits."""
+    return (
+        entry.unique_id,
+        *(entry.data.get(key) for key in _RECONFIGURE_FIELDS),
+        get_configured_user_id(cast("EmbyConfigEntry", entry)),
+    )
+
+
+def _is_reconfigure_host(host: str) -> bool:
+    """Accept hostnames and bracketed IPv6 literals, not URL authorities or paths."""
+    if host.startswith("[") and host.endswith("]"):
+        try:
+            # URL delimiters and scoped literals are not accepted as IPv6 hosts.
+            return "%" not in host and bool(IPv6Address(host[1:-1]))
+        except ValueError:
+            return False
+    return _HOSTNAME.fullmatch(host) is not None
 
 
 def _build_user_schema(
@@ -135,6 +177,9 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._users: list[EmbyUser] | None = None
         self._client: EmbyClient | None = None
         self._selected_user_id: str = ""
+        self._reconfigure_input: EmbyConfigFlowUserInput | None = None
+        self._reconfigure_original: tuple[object, ...] = ()
+        self._reconfigure_profiles: list[SelectOptionDict] = []
 
     async def async_step_user(
         self,
@@ -559,6 +604,8 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             errors["base"] = "cannot_connect"
         except EmbyAuthenticationError:
             errors["base"] = "invalid_auth"
+        except EmbyInvalidServerInfoError:
+            errors["base"] = "invalid_server_info"
         except AbortFlow:
             # Re-raise AbortFlow exceptions (e.g., already_configured)
             raise
@@ -708,6 +755,202 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             },
         )
 
+    async def async_step_reconfigure(
+        self,
+        user_input: EmbyConfigFlowUserInput | None = None,
+        *,
+        prior_errors: dict[str, str] | None = None,
+    ) -> ConfigFlowResult:
+        """Validate the same server without sending a saved key to a changed origin."""
+        entry = self._get_reconfigure_entry()
+        saved_host = normalize_host(entry.data[CONF_HOST])
+        saved_port = int(entry.data.get(CONF_PORT, DEFAULT_PORT))
+        saved_ssl = entry.data.get(CONF_SSL, DEFAULT_SSL)
+        saved_verify_ssl = entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+        host, port, ssl, verify_ssl = saved_host, saved_port, saved_ssl, saved_verify_ssl
+        errors = prior_errors or {}
+
+        if user_input is not None:
+            host = user_input["host"].strip()
+            port = user_input["port"]
+            ssl = user_input["ssl"]
+            verify_ssl = user_input.get("verify_ssl", DEFAULT_VERIFY_SSL)
+            api_key = user_input.get("api_key", "").strip()
+
+            if not _is_reconfigure_host(host):
+                errors[CONF_HOST] = "invalid_host"
+            elif not api_key and (
+                (host.lower(), port, ssl) != (saved_host.lower(), saved_port, saved_ssl)
+                or (ssl and saved_verify_ssl and not verify_ssl)
+            ):
+                errors[CONF_API_KEY] = "replacement_key_required"
+            else:
+                candidate: EmbyConfigFlowUserInput = {
+                    "host": host,
+                    "port": port,
+                    "ssl": ssl,
+                    "verify_ssl": verify_ssl,
+                    "api_key": api_key or entry.data[CONF_API_KEY],
+                }
+                original = _reconfigure_snapshot(entry)
+                errors = await self._async_check_reconfigure(candidate, entry.unique_id)
+                if not errors:
+                    self._reconfigure_input = candidate
+                    self._reconfigure_original = original
+                    return await self.async_step_reconfigure_profile()
+
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_HOST, default=host): str,
+                    vol.Required(CONF_PORT, default=port): vol.All(
+                        vol.Coerce(int), vol.Range(min=1, max=65535)
+                    ),
+                    vol.Required(CONF_SSL, default=ssl): bool,
+                    vol.Required(CONF_VERIFY_SSL, default=verify_ssl): bool,
+                    vol.Optional(CONF_API_KEY): TextSelector({"type": TextSelectorType.PASSWORD}),
+                }
+            ),
+            errors=errors,
+            description_placeholders={"server_name": entry.title},
+            last_step=False,
+        )
+
+    async def _async_check_reconfigure(
+        self, candidate: EmbyConfigFlowUserInput, expected_id: str | None
+    ) -> dict[str, str]:
+        """Check authenticated identity before fetching profiles."""
+        client = EmbyClient(**candidate, session=async_get_clientsession(self.hass))
+        errors = await self._async_validate_reconfigure_connection(client, expected_id)
+        if errors:
+            return errors
+        return await self._async_refresh_reconfigure_profiles(client)
+
+    async def _async_validate_reconfigure_connection(
+        self, client: EmbyClient, expected_id: str | None
+    ) -> dict[str, str]:
+        """Verify the connection still reaches the original authenticated server."""
+        try:
+            info = await client.async_get_server_info()
+        except EmbyAuthenticationError:
+            return {CONF_API_KEY: "invalid_auth"}
+        except EmbyTimeoutError:
+            return {"base": "timeout"}
+        except EmbySSLError:
+            return {"base": "ssl_error"}
+        except EmbyInvalidServerInfoError:
+            return {"base": "invalid_server_info"}
+        except EmbyError:
+            return {"base": "cannot_connect"}
+
+        if info["Id"] != expected_id:
+            return {"base": "wrong_server"}
+        if not self._is_version_supported(info["Version"]):
+            return {"base": "unsupported_version"}
+        return {}
+
+    async def _async_refresh_reconfigure_profiles(self, client: EmbyClient) -> dict[str, str]:
+        """Update the available choices only after a successful profile lookup."""
+        try:
+            profiles = await client.async_get_browsing_profiles()
+        except EmbyAuthenticationError:
+            return {CONF_API_KEY: "invalid_auth"}
+        except EmbyError:
+            return {"base": "profiles_unavailable"}
+        if any(profile.user_id == _NO_BROWSING_PROFILE for profile in profiles):
+            return {"base": "profiles_unavailable"}
+
+        self._reconfigure_profiles = [
+            {"value": profile.user_id, "label": profile.name} for profile in profiles
+        ]
+        return {}
+
+    async def async_step_reconfigure_profile(
+        self, user_input: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        """Require an explicit choice when browsing is off or the old profile is stale."""
+        assert self._reconfigure_input is not None  # Only reached after verification.
+        entry = self._get_reconfigure_entry()
+        if _reconfigure_snapshot(entry) != self._reconfigure_original:
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            selected = user_input[CONF_USER_ID]
+            client = EmbyClient(
+                **self._reconfigure_input, session=async_get_clientsession(self.hass)
+            )
+            refresh_errors = await self._async_validate_reconfigure_connection(
+                client, entry.unique_id
+            )
+            if not refresh_errors and selected != _NO_BROWSING_PROFILE:
+                refresh_errors = await self._async_refresh_reconfigure_profiles(client)
+                if not any(option["value"] == selected for option in self._reconfigure_profiles):
+                    errors[CONF_USER_ID] = "profile_no_longer_available"
+            entry = self._get_reconfigure_entry()
+            if _reconfigure_snapshot(entry) != self._reconfigure_original:
+                return await self._async_restart_reconfigure({"base": "configuration_changed"})
+            if refresh_errors:
+                return await self._async_restart_reconfigure(refresh_errors)
+            if not errors:
+                # Empty data overrides stale IDs in existing options without changing them.
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        **self._reconfigure_input,
+                        CONF_USER_ID: "" if selected == _NO_BROWSING_PROFILE else selected,
+                    },
+                )
+
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", {DOMAIN}
+        )
+        prefix = f"component.{DOMAIN}.selector.browsing_profile.options"
+        options: list[SelectOptionDict] = [
+            {
+                "value": _NO_BROWSING_PROFILE,
+                "label": translations.get(
+                    f"{prefix}.{_NO_BROWSING_PROFILE}", "No browsing profile"
+                ),
+            },
+            *self._reconfigure_profiles,
+        ]
+        current = get_configured_user_id(cast("EmbyConfigEntry", entry))
+        status_prefix = f"component.{DOMAIN}.selector.browsing_profile_status.options"
+        profile_field = vol.Required(CONF_USER_ID)
+        status = ""
+        if current is None:
+            status = translations.get(f"{status_prefix}.off", _PROFILE_STATUS_FALLBACKS["off"])
+        elif any(option["value"] == current for option in self._reconfigure_profiles):
+            profile_field = vol.Required(CONF_USER_ID, default=current)
+        else:
+            status = translations.get(
+                f"{status_prefix}.missing", _PROFILE_STATUS_FALLBACKS["missing"]
+            )
+        return self.async_show_form(
+            step_id="reconfigure_profile",
+            data_schema=vol.Schema(
+                {
+                    profile_field: SelectSelector(
+                        {
+                            "options": options,
+                            "mode": SelectSelectorMode.DROPDOWN,
+                            "translation_key": "browsing_profile",
+                        }
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders={"server_name": entry.title, "profile_status": status},
+            last_step=True,
+        )
+
+    async def _async_restart_reconfigure(self, errors: dict[str, str]) -> ConfigFlowResult:
+        """Discard stale credentials and present the current connection settings."""
+        self._reconfigure_input = None
+        self._reconfigure_profiles = []
+        return await self.async_step_reconfigure(prior_errors=errors)
+
     @staticmethod
     @callback
     def async_get_options_flow(
@@ -734,7 +977,7 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
 
     async def async_step_init(
         self,
-        user_input: dict[str, int | bool | str] | None = None,
+        user_input: dict[str, int | bool | str | None] | None = None,
     ) -> ConfigFlowResult:
         """Manage the options.
 
@@ -744,141 +987,163 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
         Returns:
             Config flow result.
         """
+        data_schema = self._options_schema()
         if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
+            # Only this form's fields are managed here. Preserve legacy options
+            # (notably user_id) and any keys owned by other versions or flows.
+            managed_keys = {str(field) for field in data_schema.schema}
+            options = dict(self.config_entry.options)
+            options.update({key: value for key, value in user_input.items() if key in managed_keys})
+
+            # HA's frontend omits blank fields from a submission. Treat an
+            # omitted clearable field as empty rather than retaining its old value.
+            options[CONF_IGNORED_DEVICES] = user_input.get(CONF_IGNORED_DEVICES, "")
+            options[CONF_MAX_VIDEO_BITRATE] = user_input.get(CONF_MAX_VIDEO_BITRATE)
+            options[CONF_MAX_AUDIO_BITRATE] = user_input.get(CONF_MAX_AUDIO_BITRATE)
+            return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema(
-                {
-                    vol.Required(
-                        "scan_interval",
-                        default=self.config_entry.options.get(
-                            "scan_interval", DEFAULT_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+            data_schema=data_schema,
+        )
+
+    def _options_schema(self) -> vol.Schema:
+        """Build the options schema without restoring clearable settings."""
+        return vol.Schema(
+            {
+                vol.Required(
+                    "scan_interval",
+                    default=self.config_entry.options.get("scan_interval", DEFAULT_SCAN_INTERVAL),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL),
+                ),
+                vol.Optional(
+                    CONF_ENABLE_WEBSOCKET,
+                    default=self.config_entry.options.get(
+                        CONF_ENABLE_WEBSOCKET, DEFAULT_ENABLE_WEBSOCKET
                     ),
-                    vol.Optional(
-                        CONF_ENABLE_WEBSOCKET,
-                        default=self.config_entry.options.get(
-                            CONF_ENABLE_WEBSOCKET, DEFAULT_ENABLE_WEBSOCKET
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_WEBSOCKET_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=MIN_WEBSOCKET_INTERVAL, max=MAX_WEBSOCKET_INTERVAL),
+                ): bool,
+                vol.Optional(
+                    CONF_WEBSOCKET_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
                     ),
-                    vol.Optional(
-                        CONF_IGNORED_DEVICES,
-                        default=self.config_entry.options.get(CONF_IGNORED_DEVICES, ""),
-                    ): str,
-                    vol.Optional(
-                        CONF_IGNORE_WEB_PLAYERS,
-                        default=self.config_entry.options.get(
-                            CONF_IGNORE_WEB_PLAYERS, DEFAULT_IGNORE_WEB_PLAYERS
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_DIRECT_PLAY,
-                        default=self.config_entry.options.get(
-                            CONF_DIRECT_PLAY, DEFAULT_DIRECT_PLAY
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_VIDEO_CONTAINER,
-                        default=self.config_entry.options.get(
-                            CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER
-                        ),
-                    ): vol.In(VIDEO_CONTAINERS),
-                    vol.Optional(
-                        CONF_TRANSCODING_PROFILE,
-                        default=self.config_entry.options.get(
-                            CONF_TRANSCODING_PROFILE, DEFAULT_TRANSCODING_PROFILE
-                        ),
-                    ): vol.In(TRANSCODING_PROFILES),
-                    vol.Optional(
-                        CONF_MAX_VIDEO_BITRATE,
-                        default=self.config_entry.options.get(CONF_MAX_VIDEO_BITRATE),
-                    ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
-                    vol.Optional(
-                        CONF_MAX_AUDIO_BITRATE,
-                        default=self.config_entry.options.get(CONF_MAX_AUDIO_BITRATE),
-                    ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
-                    # Phase 11: Entity name prefix toggles
-                    vol.Optional(
-                        CONF_PREFIX_MEDIA_PLAYER,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_MEDIA_PLAYER, DEFAULT_PREFIX_MEDIA_PLAYER
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_NOTIFY,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_NOTIFY, DEFAULT_PREFIX_NOTIFY
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_REMOTE,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE
-                        ),
-                    ): bool,
-                    vol.Optional(
-                        CONF_PREFIX_BUTTON,
-                        default=self.config_entry.options.get(
-                            CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
-                        ),
-                    ): bool,
-                    # Phase 15: Discovery sensors toggle
-                    vol.Optional(
-                        CONF_ENABLE_DISCOVERY_SENSORS,
-                        default=self.config_entry.options.get(
-                            CONF_ENABLE_DISCOVERY_SENSORS, DEFAULT_ENABLE_DISCOVERY_SENSORS
-                        ),
-                    ): bool,
-                    # Phase 15: Discovery scan interval (300-3600 seconds)
-                    vol.Optional(
-                        CONF_DISCOVERY_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_DISCOVERY_SCAN_INTERVAL, DEFAULT_DISCOVERY_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(min=300, max=3600),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=MIN_WEBSOCKET_INTERVAL, max=MAX_WEBSOCKET_INTERVAL),
+                ),
+                vol.Optional(
+                    CONF_IGNORED_DEVICES,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_IGNORED_DEVICES, ""),
+                    },
+                ): str,
+                vol.Optional(
+                    CONF_IGNORE_WEB_PLAYERS,
+                    default=self.config_entry.options.get(
+                        CONF_IGNORE_WEB_PLAYERS, DEFAULT_IGNORE_WEB_PLAYERS
                     ),
-                    # Efficiency: Library scan interval (1 hour to 24 hours) (#292)
-                    vol.Optional(
-                        CONF_LIBRARY_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(
-                            min=MIN_LIBRARY_SCAN_INTERVAL,
-                            max=MAX_LIBRARY_SCAN_INTERVAL,
-                        ),
+                ): bool,
+                vol.Optional(
+                    CONF_DIRECT_PLAY,
+                    default=self.config_entry.options.get(CONF_DIRECT_PLAY, DEFAULT_DIRECT_PLAY),
+                ): bool,
+                vol.Optional(
+                    CONF_VIDEO_CONTAINER,
+                    default=self.config_entry.options.get(
+                        CONF_VIDEO_CONTAINER, DEFAULT_VIDEO_CONTAINER
                     ),
-                    # Efficiency: Server scan interval (5 min to 1 hour) (#292)
-                    vol.Optional(
-                        CONF_SERVER_SCAN_INTERVAL,
-                        default=self.config_entry.options.get(
-                            CONF_SERVER_SCAN_INTERVAL, DEFAULT_SERVER_SCAN_INTERVAL
-                        ),
-                    ): vol.All(
-                        vol.Coerce(int),
-                        vol.Range(
-                            min=MIN_SERVER_SCAN_INTERVAL,
-                            max=MAX_SERVER_SCAN_INTERVAL,
-                        ),
+                ): vol.In(VIDEO_CONTAINERS),
+                vol.Optional(
+                    CONF_TRANSCODING_PROFILE,
+                    default=self.config_entry.options.get(
+                        CONF_TRANSCODING_PROFILE, DEFAULT_TRANSCODING_PROFILE
                     ),
-                }
-            ),
+                ): vol.In(TRANSCODING_PROFILES),
+                # Show stored caps as suggestions. A null default keeps unset
+                # fields blank and prevents validation from restoring a cleared cap.
+                vol.Optional(
+                    CONF_MAX_VIDEO_BITRATE,
+                    default=None,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_MAX_VIDEO_BITRATE),
+                    },
+                ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
+                vol.Optional(
+                    CONF_MAX_AUDIO_BITRATE,
+                    default=None,
+                    description={
+                        "suggested_value": self.config_entry.options.get(CONF_MAX_AUDIO_BITRATE),
+                    },
+                ): vol.Any(None, vol.All(vol.Coerce(int), vol.Range(min=1))),
+                # Phase 11: Entity name prefix toggles
+                vol.Optional(
+                    CONF_PREFIX_MEDIA_PLAYER,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_MEDIA_PLAYER, DEFAULT_PREFIX_MEDIA_PLAYER
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_NOTIFY,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_NOTIFY, DEFAULT_PREFIX_NOTIFY
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_REMOTE,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_REMOTE, DEFAULT_PREFIX_REMOTE
+                    ),
+                ): bool,
+                vol.Optional(
+                    CONF_PREFIX_BUTTON,
+                    default=self.config_entry.options.get(
+                        CONF_PREFIX_BUTTON, DEFAULT_PREFIX_BUTTON
+                    ),
+                ): bool,
+                # Phase 15: Discovery sensors toggle
+                vol.Optional(
+                    CONF_ENABLE_DISCOVERY_SENSORS,
+                    default=self.config_entry.options.get(
+                        CONF_ENABLE_DISCOVERY_SENSORS, DEFAULT_ENABLE_DISCOVERY_SENSORS
+                    ),
+                ): bool,
+                # Phase 15: Discovery scan interval (300-3600 seconds)
+                vol.Optional(
+                    CONF_DISCOVERY_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_DISCOVERY_SCAN_INTERVAL, DEFAULT_DISCOVERY_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(min=300, max=3600),
+                ),
+                # Efficiency: Library scan interval (1 hour to 24 hours) (#292)
+                vol.Optional(
+                    CONF_LIBRARY_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_LIBRARY_SCAN_INTERVAL, DEFAULT_LIBRARY_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MIN_LIBRARY_SCAN_INTERVAL,
+                        max=MAX_LIBRARY_SCAN_INTERVAL,
+                    ),
+                ),
+                # Efficiency: Server scan interval (5 min to 1 hour) (#292)
+                vol.Optional(
+                    CONF_SERVER_SCAN_INTERVAL,
+                    default=self.config_entry.options.get(
+                        CONF_SERVER_SCAN_INTERVAL, DEFAULT_SERVER_SCAN_INTERVAL
+                    ),
+                ): vol.All(
+                    vol.Coerce(int),
+                    vol.Range(
+                        min=MIN_SERVER_SCAN_INTERVAL,
+                        max=MAX_SERVER_SCAN_INTERVAL,
+                    ),
+                ),
+            }
         )

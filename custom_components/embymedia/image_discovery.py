@@ -206,7 +206,9 @@ class EmbyDiscoveryImageBase(
         headers = {HEADER_AUTHORIZATION: self.coordinator.client.api_key}
         # #375: artwork keeps its own explicit limit, never the shared session's.
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT)
-        async with session.get(image_url, headers=headers, timeout=timeout) as response:
+        async with session.get(
+            image_url, headers=headers, timeout=timeout, allow_redirects=False
+        ) as response:
             content_type = response.headers.get("Content-Type", "image/jpeg")
             if response.status != HTTPStatus.OK:
                 # Error body is never relayed; read at most a small prefix.

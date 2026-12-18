@@ -9,15 +9,16 @@ from __future__ import annotations
 import asyncio
 import uuid
 from base64 import b64decode
-from contextlib import ExitStack
 from http import HTTPStatus
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
+from urllib.parse import urlencode
 
 import pytest
 from aiohttp import ClientPayloadError, StreamReader, web
 from aiohttp.base_protocol import BaseProtocol
+from aiohttp.test_utils import make_mocked_request
 
 from custom_components.embymedia import image_discovery, image_proxy
 from custom_components.embymedia.const import DOMAIN
@@ -176,12 +177,6 @@ def _proxy_view(hass: HomeAssistant, entry: MockConfigEntry) -> EmbyImageProxyVi
     return view
 
 
-def _request(query: dict[str, str]) -> MagicMock:
-    request = MagicMock(spec=web.Request)
-    request.query = query
-    return request
-
-
 ARTWORK_QUERY = {"maxWidth": "300", "maxHeight": "450", "tag": "tag-1"}
 
 
@@ -215,10 +210,6 @@ class ProxyResult:
         return self.sink.body
 
 
-async def _noop(*args: object, **kwargs: object) -> None:
-    return None
-
-
 async def _get_artwork(
     view: EmbyImageProxyView,
     entry: MockConfigEntry,
@@ -226,19 +217,23 @@ async def _get_artwork(
 ) -> ProxyResult:
     sink = _Sink()
 
-    async def _write(self: web.StreamResponse, data: bytes) -> None:
+    async def _write(data: bytes) -> None:
         sink.body += data
 
-    with ExitStack() as stack:
-        stack.enter_context(patch.object(web.StreamResponse, "prepare", new=_noop))
-        stack.enter_context(patch.object(web.StreamResponse, "write", new=_write))
-        stack.enter_context(patch.object(web.StreamResponse, "write_eof", new=_noop))
-        response = await view.get(
-            _request(ARTWORK_QUERY if query is None else query),
-            server_id=str(entry.unique_id),
-            item_id="item-456",
-            image_type="Primary",
-        )
+    # Give each concurrent request its own writer instead of patching the
+    # global StreamResponse methods in overlapping contexts.
+    request = make_mocked_request(
+        "GET", f"/?{urlencode(ARTWORK_QUERY if query is None else query)}"
+    )
+    write_mock = request.writer.write
+    assert isinstance(write_mock, Mock)
+    write_mock.side_effect = _write
+    response = await view.get(
+        request,
+        server_id=str(entry.unique_id),
+        item_id="item-456",
+        image_type="Primary",
+    )
     return ProxyResult(response, sink)
 
 

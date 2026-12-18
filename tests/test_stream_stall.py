@@ -21,6 +21,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 from aiohttp import web
+from homeassistant.components.http.auth import STORAGE_KEY
+from homeassistant.components.http.const import KEY_HASS_REFRESH_TOKEN_ID
+from homeassistant.helpers.http import KEY_HASS
 
 from custom_components.embymedia import stream_proxy
 from custom_components.embymedia.stream_proxy import EmbyStreamProxyView
@@ -33,21 +36,23 @@ if TYPE_CHECKING:
 SERVER_ID = "server-123"
 
 
-def _request() -> MagicMock:
+def _request(hass: HomeAssistant) -> MagicMock:
     """Build a mock client request with no query and no Range header."""
     request = MagicMock(spec=web.Request)
+    request.app = {KEY_HASS: hass}
+    hass.data[STORAGE_KEY] = "content-refresh-token-id"
+    request.get = {KEY_HASS_REFRESH_TOKEN_ID: hass.data[STORAGE_KEY]}.get
     request.query = {}
     request.headers = {}
     return request
 
 
-def _view(hass: HomeAssistant) -> EmbyStreamProxyView:
+def _view() -> EmbyStreamProxyView:
     """Return a proxy view bound to a mock coordinator."""
     coordinator = MagicMock()
     coordinator.client.base_url = "http://emby.local:8096"
     coordinator.client.api_key = "super-secret-key"
     view = EmbyStreamProxyView()
-    view.hass = hass
     view._find_coordinator = MagicMock(return_value=coordinator)  # type: ignore[method-assign]
     return view
 
@@ -87,7 +92,7 @@ class TestStreamTimeoutConfig:
             patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
             patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
         ):
-            await _view(hass).get(_request(), SERVER_ID, "video", "item-1")
+            await _view().get(_request(hass), SERVER_ID, "video", "item-1")
 
         _, kwargs = session.get.call_args
         timeout = kwargs["timeout"]
@@ -117,7 +122,7 @@ class TestStreamTimeoutErrorMapping:
             patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
             patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
         ):
-            result = await _view(hass).get(_request(), SERVER_ID, "video", "item-1")
+            result = await _view().get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.BAD_GATEWAY
 
     async def test_plain_timeout_maps_to_504_before_body(self, hass: HomeAssistant) -> None:
@@ -128,5 +133,5 @@ class TestStreamTimeoutErrorMapping:
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await _view(hass).get(_request(), SERVER_ID, "video", "item-1")
+            result = await _view().get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.GATEWAY_TIMEOUT
