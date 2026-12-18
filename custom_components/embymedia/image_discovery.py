@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
 from .coordinator_discovery import EmbyDiscoveryCoordinator
+from .image_body import async_read_image_body
 from .image_cache import (
     ARTWORK_CACHE_MAX_ENTRY_BYTES,
     ArtworkKey,
@@ -211,9 +212,7 @@ class EmbyDiscoveryImageBase(
                 # Error body is never relayed; read at most a small prefix.
                 await response.content.read(ERROR_BODY_READ_LIMIT)
                 return ArtworkOutcome(status=response.status, content_type=content_type)
-            body = await response.content.read(ARTWORK_CACHE_MAX_ENTRY_BYTES + 1)
-            if len(body) > ARTWORK_CACHE_MAX_ENTRY_BYTES:
-                return ArtworkOutcome(status=response.status, content_type=content_type)
+            body = await async_read_image_body(response.content, ARTWORK_CACHE_MAX_ENTRY_BYTES)
             return ArtworkOutcome(status=response.status, content_type=content_type, body=body)
 
     def _handle_coordinator_update(self) -> None:

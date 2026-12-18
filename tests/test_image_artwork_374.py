@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from base64 import b64decode
 from contextlib import ExitStack
 from http import HTTPStatus
 from types import SimpleNamespace
@@ -15,8 +16,10 @@ from typing import TYPE_CHECKING, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
-from aiohttp import web
+from aiohttp import ClientPayloadError, StreamReader, web
+from aiohttp.base_protocol import BaseProtocol
 
+from custom_components.embymedia import image_discovery, image_proxy
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.coordinator_discovery import (
     EmbyDiscoveryCoordinator,
@@ -42,6 +45,32 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 MIB = 1024 * 1024
+
+# A 32x48 JPEG with a color gradient. Split within the compressed scan data.
+_JPEG = b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIs"
+    "IxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy"
+    "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAwACADASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAA"
+    "AAUG/8QAFhAAAwAAAAAAAAAAAAAAAAAAABRh/8QAFgEBAQEAAAAAAAAAAAAAAAAAAAUH/8QAFhEBAQEAAAAAAAAA"
+    "AAAAAAAAABMU/9oADAMBAAIRAxEAPwDHrQLQsLQLQi3ajoR1oFoWFoFoLmhXWgWhYWgWhHug6EdaBaFhaBaC5oWF"
+    "oFoV1oFoSLoOhIWgWhXWgWguaH//2Q=="
+)
+_JPEG_SPLIT = len(_JPEG) - 24
+
+
+class _ObservedReader(StreamReader):
+    """A real aiohttp payload reader that reports when a prefix has been read."""
+
+    def __init__(self) -> None:
+        super().__init__(MagicMock(spec=BaseProtocol, connected=True), limit=65536)
+        self.prefix_read = asyncio.Event()
+        self.bytes_read = 0
+
+    async def read(self, n: int = -1) -> bytes:
+        data = await super().read(n)
+        self.bytes_read += len(data)
+        self.prefix_read.set()
+        return data
 
 
 class _Stream:
@@ -410,6 +439,151 @@ def _discovery_coordinator(config_entry: MagicMock, user_id: str) -> MagicMock:
         suggestions=[],
     )
     return coord
+
+
+@pytest.fixture(params=["proxy", "discovery"])
+def split_artwork(
+    request: pytest.FixtureRequest, hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Callable[[], Awaitable[ProxyResult | bytes | None]], MagicMock]:
+    """Route requests through the real artwork caller, replacing only its session."""
+    session = MagicMock()
+    if request.param == "proxy":
+        entry = _entry()
+        view = _proxy_view(hass, entry)
+        monkeypatch.setattr(image_proxy, "async_get_clientsession", lambda _hass: session)
+
+        async def fetch() -> ProxyResult:
+            return await _get_artwork(view, entry)
+
+        return fetch, session
+
+    coordinator = _discovery_coordinator(MagicMock(entry_id="split-image"), "user-A")
+    image = EmbyNextUpImage(hass, coordinator, "Emby Server")
+    monkeypatch.setattr(image_discovery, "async_get_clientsession", lambda _hass: session)
+    return image.async_image, session
+
+
+def _add_streams(session: MagicMock, *streams: StreamReader, declared: int | None = None) -> None:
+    headers = {"Content-Type": "image/jpeg"}
+    if declared is not None:
+        headers["Content-Length"] = str(declared)
+    session.get.return_value.__aenter__.side_effect = [
+        SimpleNamespace(status=HTTPStatus.OK, headers=headers, content=stream) for stream in streams
+    ]
+
+
+def _assert_jpeg(result: ProxyResult | bytes | None) -> None:
+    if isinstance(result, ProxyResult):
+        assert result.status == HTTPStatus.OK
+        assert result.headers["Cache-Control"] == "private, max-age=31536000"
+        assert result.body == _JPEG
+    else:
+        assert result == _JPEG
+
+
+@pytest.mark.parametrize("declared", [None, len(_JPEG)], ids=["no-length", "known-length"])
+async def test_split_jpeg_waiters_cache_complete_image(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    split_artwork: tuple[Callable[[], Awaitable[ProxyResult | bytes | None]], MagicMock],
+    declared: int | None,
+) -> None:
+    """Return and cache the whole split JPEG, including a body exactly at the cap."""
+    fetch, session = split_artwork
+    monkeypatch.setattr(image_proxy, "ARTWORK_CACHE_MAX_ENTRY_BYTES", len(_JPEG))
+    monkeypatch.setattr(image_discovery, "ARTWORK_CACHE_MAX_ENTRY_BYTES", len(_JPEG))
+    reader = _ObservedReader()
+    reader.feed_data(_JPEG[:_JPEG_SPLIT])
+    _add_streams(session, reader, declared=declared)
+
+    first = asyncio.create_task(fetch())
+    second = asyncio.create_task(fetch())
+    try:
+        await asyncio.wait_for(reader.prefix_read.wait(), 2)
+        assert len(get_artwork_cache(hass)) == 0
+        reader.prefix_read.clear()
+        reader.feed_data(_JPEG[_JPEG_SPLIT:])
+        await asyncio.wait_for(reader.prefix_read.wait(), 2)
+        assert reader.bytes_read == len(_JPEG)
+        assert not first.done() and not second.done()
+        assert len(get_artwork_cache(hass)) == 0
+    finally:
+        reader.feed_eof()
+
+    for result in await asyncio.gather(first, second):
+        _assert_jpeg(result)
+    _assert_jpeg(await fetch())
+    assert session.get.call_count == 1
+    assert get_artwork_cache(hass).total_bytes == len(_JPEG)
+
+
+@pytest.mark.parametrize("error", [ClientPayloadError, TimeoutError])
+async def test_split_jpeg_interruption_is_not_cached(
+    hass: HomeAssistant,
+    split_artwork: tuple[Callable[[], Awaitable[ProxyResult | bytes | None]], MagicMock],
+    error: type[Exception],
+) -> None:
+    """An exception after a prefix must discard it; retry can cache the full JPEG."""
+    fetch, session = split_artwork
+    broken = _ObservedReader()
+    broken.feed_data(_JPEG[:_JPEG_SPLIT])
+    retry = _ObservedReader()
+    retry.feed_data(_JPEG)
+    retry.feed_eof()
+    _add_streams(session, broken, retry, declared=len(_JPEG))
+
+    task = asyncio.create_task(fetch())
+    await asyncio.wait_for(broken.prefix_read.wait(), 2)
+    broken.set_exception(error("body interrupted"))
+    result = await task
+    if isinstance(result, ProxyResult):
+        status = HTTPStatus.GATEWAY_TIMEOUT if error is TimeoutError else HTTPStatus.BAD_GATEWAY
+        assert result.status == status
+        assert result.headers["Cache-Control"] == "no-store"
+        assert _JPEG[:_JPEG_SPLIT] not in result.body
+    else:
+        assert result is None
+    assert len(get_artwork_cache(hass)) == 0
+    _assert_jpeg(await fetch())
+    _assert_jpeg(await fetch())
+    assert session.get.call_count == 2
+
+
+async def test_split_jpeg_over_cap_stops_at_cap_plus_one(
+    hass: HomeAssistant,
+    monkeypatch: pytest.MonkeyPatch,
+    split_artwork: tuple[Callable[[], Awaitable[ProxyResult | bytes | None]], MagicMock],
+) -> None:
+    """Stop an oversized probe without EOF; only the proxy streams a fresh full body."""
+    fetch, session = split_artwork
+    limit = len(_JPEG) - 4
+    monkeypatch.setattr(image_proxy, "ARTWORK_CACHE_MAX_ENTRY_BYTES", limit)
+    monkeypatch.setattr(image_discovery, "ARTWORK_CACHE_MAX_ENTRY_BYTES", limit)
+    probe = _ObservedReader()
+    probe.feed_data(_JPEG[:_JPEG_SPLIT])
+    fallback = _ObservedReader()
+    fallback.feed_data(_JPEG)
+    fallback.feed_eof()
+    _add_streams(session, probe, fallback)
+
+    async with asyncio.timeout(2):
+        task = asyncio.create_task(fetch())
+        try:
+            await probe.prefix_read.wait()
+            probe.feed_data(_JPEG[_JPEG_SPLIT:])
+            result = await task
+        finally:
+            probe.feed_eof()
+
+    if isinstance(result, ProxyResult):
+        assert not isinstance(result.response, web.Response)
+        _assert_jpeg(result)
+        assert session.get.call_count == 2
+    else:
+        assert result is None
+        assert session.get.call_count == 1
+    assert probe.bytes_read == limit + 1
+    assert len(get_artwork_cache(hass)) == 0
 
 
 class TestDiscoveryArtworkReuse:

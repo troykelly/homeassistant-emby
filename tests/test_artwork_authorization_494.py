@@ -88,7 +88,14 @@ class Scenario:
 
 def _response(body: bytes, status: int = HTTPStatus.OK) -> MagicMock:
     response = MagicMock(status=status, headers={"Content-Type": "image/jpeg"})
-    response.content.read = AsyncMock(return_value=body)
+    remaining = body
+
+    async def read(size: int) -> bytes:
+        nonlocal remaining
+        chunk, remaining = remaining[:size], remaining[size:]
+        return chunk
+
+    response.content.read = AsyncMock(side_effect=read)
 
     async def iter_chunked(size: int) -> AsyncIterator[bytes]:
         for pos in range(0, len(body), size):
@@ -147,7 +154,7 @@ async def scenario(
         return _reply(VISIBLE if url.endswith("/Items") else USER)
 
     instance.lookup.side_effect = lookup
-    instance.images.return_value = _response(b"artwork")
+    instance.images.side_effect = lambda *_args, **_kwargs: _response(b"artwork")
     monkeypatch.setattr(image_proxy, "async_get_clientsession", lambda hass: session)
     yield instance
 
@@ -326,6 +333,7 @@ async def test_independent_shared_and_unmapped_settings(scenario: Scenario) -> N
 
 
 async def test_configured_proxy_errors_are_private(scenario: Scenario) -> None:
+    scenario.images.side_effect = None
     scenario.images.return_value = _response(b"upstream secret", HTTPStatus.NOT_FOUND)
     result = await scenario.get(0)
     assert isinstance(result, web.Response)

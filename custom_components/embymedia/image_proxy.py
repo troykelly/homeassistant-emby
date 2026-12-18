@@ -30,6 +30,7 @@ from homeassistant.helpers.http import KEY_HASS
 from .artwork_authorization import async_get_artwork_scope
 from .artwork_policy import get_artwork_policy
 from .const import DOMAIN, HEADER_AUTHORIZATION
+from .image_body import async_read_image_body
 from .image_cache import (
     ARTWORK_CACHE_MAX_ENTRY_BYTES,
     ArtworkKey,
@@ -357,8 +358,8 @@ class EmbyImageProxyView(HomeAssistantView):
             and int(declared) > ARTWORK_CACHE_MAX_ENTRY_BYTES
         ):
             return ArtworkOutcome(status=HTTPStatus.OK, content_type=content_type, oversized=True)
-        body = await response.content.read(ARTWORK_CACHE_MAX_ENTRY_BYTES + 1)
-        if len(body) > ARTWORK_CACHE_MAX_ENTRY_BYTES:
+        body = await async_read_image_body(response.content, ARTWORK_CACHE_MAX_ENTRY_BYTES)
+        if body is None:
             return ArtworkOutcome(status=HTTPStatus.OK, content_type=content_type, oversized=True)
         return ArtworkOutcome(
             status=HTTPStatus.OK,

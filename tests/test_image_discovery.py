@@ -360,9 +360,8 @@ class TestAsyncImage:
         mock_response = AsyncMock()
         mock_response.status = 200
         mock_response.headers = {"Content-Type": "image/png"}
-        # #374: the success body is read through a bounded content.read(n).
         mock_response.content = MagicMock()
-        mock_response.content.read = AsyncMock(return_value=b"fake image data")
+        mock_response.content.read = AsyncMock(side_effect=[b"fake image data", b""])
 
         mock_session = MagicMock()
         mock_context = AsyncMock()
@@ -575,7 +574,8 @@ class TestDiscoveryImageFetchAuth:
         mock_response = AsyncMock()
         mock_response.status = 200
         mock_response.headers = {"Content-Type": "image/png"}
-        mock_response.read = AsyncMock(return_value=b"x")
+        mock_response.content = MagicMock()
+        mock_response.content.read = AsyncMock(side_effect=[b"x", b""])
         mock_context = AsyncMock()
         mock_context.__aenter__ = AsyncMock(return_value=mock_response)
         mock_context.__aexit__ = AsyncMock(return_value=None)

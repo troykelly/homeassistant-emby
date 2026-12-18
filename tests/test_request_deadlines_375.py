@@ -438,9 +438,8 @@ class TestStreamingAndArtworkKeepOwnDeadline:
         response = MagicMock()
         response.status = 200
         response.headers = {"Content-Type": "image/png"}
-        # #374: the success body is read through a bounded content.read(n).
         response.content = MagicMock()
-        response.content.read = AsyncMock(return_value=b"x")
+        response.content.read = AsyncMock(side_effect=[b"x", b""])
         context = MagicMock()
         context.__aenter__ = AsyncMock(return_value=response)
         context.__aexit__ = AsyncMock(return_value=None)
