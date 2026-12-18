@@ -25,8 +25,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "browsing_off": "Aucun profil de navigation"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "Le profil précédent n’est plus disponible. Choisissez un profil disponible ou désactivez la navigation.",
+        "off": "La navigation est désactivée. Choisissez un profil ou « Aucun profil de navigation » pour la laisser désactivée."
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "Rétablir la connexion à Emby",
+        "description": "Saisissez l’adresse du même serveur Emby ({server_name}). Vos appareils, entités et options restent dans cette entrée.",
+        "data": {
+          "host": "Hôte",
+          "port": "Port",
+          "ssl": "Utiliser HTTPS",
+          "verify_ssl": "Vérifier le certificat TLS",
+          "api_key": "Nouvelle clé API"
+        },
+        "data_description": {
+          "host": "Saisissez un nom d’hôte ou une adresse IP sans port ni chemin.",
+          "api_key": "Laissez ce champ vide pour conserver la clé enregistrée. Saisissez de nouveau la clé si vous modifiez l’hôte, le port ou HTTPS, ou si vous désactivez la vérification du certificat pour HTTPS."
+        }
+      },
+      "reconfigure_profile": {
+        "title": "Choisir un profil de navigation",
+        "description": "Choisissez le profil Emby que Home Assistant utilisera pour parcourir {server_name}.\n\n{profile_status}",
+        "data": {
+          "user_id": "Profil de navigation Emby"
+        },
+        "data_description": {
+          "user_id": "Le profil détermine les bibliothèques que Home Assistant peut parcourir. Sans profil, les capteurs de découverte activés couvrent tous les utilisateurs Emby, mais la navigation reste désactivée."
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -77,6 +115,12 @@
       }
     },
     "error": {
+      "replacement_key_required": "Saisissez de nouveau la clé API pour utiliser les nouveaux paramètres de connexion.",
+      "wrong_server": "Cette adresse ne correspond pas au serveur Emby enregistré. Vérifiez l’adresse et réessayez. Aucun paramètre n’a été modifié.",
+      "configuration_changed": "La connexion ou le profil de navigation a changé pendant que ce formulaire était ouvert. Vérifiez les paramètres actuels et réessayez.",
+      "invalid_server_info": "Emby a renvoyé des informations serveur non valides. Vérifiez que l’adresse pointe directement vers votre serveur Emby et que le proxy, le cas échéant, transmet la réponse de l’API sans la modifier.",
+      "profile_no_longer_available": "Ce profil n’est plus disponible. Choisissez un autre profil ou désactivez la navigation.",
+      "profiles_unavailable": "Impossible de charger les profils Emby. Vérifiez la connexion et réessayez. Aucun paramètre n’a été modifié.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -87,6 +131,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "La connexion à Emby et le profil de navigation ont été mis à jour.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"

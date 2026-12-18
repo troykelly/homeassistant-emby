@@ -105,6 +105,10 @@ class EmbyServerError(EmbyError):
         super().__init__(message, translation_key="server_error")
 
 
+class EmbyInvalidServerInfoError(EmbyServerError):
+    """The authenticated server information does not match the API contract."""
+
+
 class EmbyTimeoutError(EmbyConnectionError):
     """Exception raised when a request times out.
 

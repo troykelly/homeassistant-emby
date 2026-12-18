@@ -25,8 +25,46 @@
       "message": "WebSocket authentication failed. Please check your API key."
     }
   },
+  "selector": {
+    "browsing_profile": {
+      "options": {
+        "browsing_off": "Kein Profil zum Durchsuchen"
+      }
+    },
+    "browsing_profile_status": {
+      "options": {
+        "missing": "Das bisherige Profil ist nicht mehr verfügbar. Wähle ein verfügbares Profil oder schalte das Durchsuchen aus.",
+        "off": "Das Durchsuchen ist ausgeschaltet. Wähle ein Profil oder „Kein Profil zum Durchsuchen“, um es ausgeschaltet zu lassen."
+      }
+    }
+  },
   "config": {
     "step": {
+      "reconfigure": {
+        "title": "Emby-Verbindung wiederherstellen",
+        "description": "Gib die Adresse desselben Emby-Servers ({server_name}) ein. Deine Geräte, Entitäten und Optionen bleiben in diesem Eintrag erhalten.",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "ssl": "HTTPS verwenden",
+          "verify_ssl": "TLS-Zertifikat prüfen",
+          "api_key": "Neuer API-Schlüssel"
+        },
+        "data_description": {
+          "host": "Gib einen Hostnamen oder eine IP-Adresse ohne Port oder Pfad ein.",
+          "api_key": "Lass das Feld leer, um den gespeicherten Schlüssel zu behalten. Gib den Schlüssel erneut ein, wenn du Host, Port oder HTTPS änderst oder die Zertifikatsprüfung für HTTPS deaktivierst."
+        }
+      },
+      "reconfigure_profile": {
+        "title": "Profil zum Durchsuchen auswählen",
+        "description": "Wähle das Emby-Profil, mit dem Home Assistant {server_name} durchsucht.\n\n{profile_status}",
+        "data": {
+          "user_id": "Emby-Profil zum Durchsuchen"
+        },
+        "data_description": {
+          "user_id": "Das Profil bestimmt, welche Bibliotheken Home Assistant durchsuchen kann. Ohne Profil erfassen aktivierte Erkennungssensoren alle Emby-Benutzer, aber die Bibliotheken lassen sich nicht durchsuchen."
+        }
+      },
       "user": {
         "title": "Connect to Emby Server",
         "description": "Enter your Emby server connection details.",
@@ -77,6 +115,12 @@
       }
     },
     "error": {
+      "replacement_key_required": "Gib den API-Schlüssel für die neuen Verbindungseinstellungen erneut ein.",
+      "wrong_server": "Diese Adresse gehört nicht zum gespeicherten Emby-Server. Prüfe die Adresse und versuche es erneut. Es wurden keine Einstellungen geändert.",
+      "configuration_changed": "Die Verbindung oder das Profil zum Durchsuchen wurde geändert, während dieses Formular geöffnet war. Prüfe die aktuellen Einstellungen und versuche es erneut.",
+      "invalid_server_info": "Emby hat ungültige Serverinformationen zurückgegeben. Prüfe, ob die Adresse direkt auf deinen Emby-Server verweist und ein etwaiger Proxy die API-Antwort unverändert weiterleitet.",
+      "profile_no_longer_available": "Dieses Profil ist nicht mehr verfügbar. Wähle ein anderes Profil oder schalte das Durchsuchen aus.",
+      "profiles_unavailable": "Die Emby-Profile konnten nicht geladen werden. Prüfe die Verbindung und versuche es erneut. Es wurden keine Einstellungen geändert.",
       "cannot_connect": "Failed to connect to Emby server. Please check the host and port.",
       "invalid_auth": "Invalid API key. Please check your API key in Emby Dashboard > Advanced > API Keys.",
       "invalid_host": "Invalid hostname or IP address",
@@ -87,6 +131,7 @@
       "unknown": "An unexpected error occurred. Please check the logs for details."
     },
     "abort": {
+      "reconfigure_successful": "Emby-Verbindung und Profil zum Durchsuchen wurden aktualisiert.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
       "unsupported_version": "This Emby server version is not supported"

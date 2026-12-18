@@ -31,6 +31,7 @@ from custom_components.embymedia.const import (
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyServerError,
 )
 from tests.ha_test_support import MockConfigEntry
 
@@ -392,19 +393,25 @@ class TestSetupEntry:
             assert call_kwargs["scan_interval"] == DEFAULT_SCAN_INTERVAL
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "error",
+        [
+            EmbyConnectionError("Connection refused"),
+            EmbyServerError("Invalid Emby server information"),
+        ],
+    )
     async def test_setup_entry_connection_failure(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
+        error: Exception,
     ) -> None:
         """Test setup raises ConfigEntryNotReady on connection failure."""
         mock_config_entry.add_to_hass(hass)
 
         with patch("custom_components.embymedia.EmbyClient", autospec=True) as mock_client_class:
             client = mock_client_class.return_value
-            client.async_validate_connection = AsyncMock(
-                side_effect=EmbyConnectionError("Connection refused")
-            )
+            client.async_validate_connection = AsyncMock(side_effect=error)
 
             result = await hass.config_entries.async_setup(mock_config_entry.entry_id)
 

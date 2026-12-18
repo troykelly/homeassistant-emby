@@ -75,6 +75,28 @@ Verify SSL: ☑
 </tr>
 </table>
 
+### Recover an existing connection
+
+Go to **Settings → Devices & services → Emby Media**, open the server entry's
+three-dot menu, and select **Reconfigure**. Update the address or API key, then
+choose an Emby browsing profile (or **No browsing profile** to keep library
+browsing off). This updates the existing entry for the **same Emby server** and
+keeps its devices, entities and other options. If Home Assistant cannot verify
+the original server identity, it will not replace the entry; add a different
+server as a separate integration entry.
+
+Use the final Emby API endpoint directly. Enter only the hostname or IP in
+**Host** (for IPv6, use brackets, such as `[2001:db8::1]`); set the port and
+HTTPS separately. For example, if a reverse proxy redirects HTTP to HTTPS,
+enter its HTTPS hostname and port (often `443`) and enable **Use HTTPS**. Enter
+the API key again when changing the host, port or HTTPS setting, or when turning
+off certificate verification for HTTPS.
+
+The integration does not follow HTTP redirects for Emby API or artwork
+requests, so it cannot forward the Emby API key to an unintended destination.
+If a proxy redirects individual API or artwork paths, configure it to serve or
+proxy those paths directly without a redirect.
+
 ---
 
 ## Options (Post-Setup)

@@ -80,6 +80,7 @@ from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
     EmbyError,
+    EmbyServerError,
     EmbyWebSocketError,
 )
 from .families import (
@@ -342,7 +343,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         raise ConfigEntryAuthFailed(
             f"Invalid API key for Emby server at {entry.data[CONF_HOST]}"
         ) from err
-    except EmbyConnectionError as err:
+    except (EmbyConnectionError, EmbyServerError) as err:
         raise ConfigEntryNotReady(
             f"Unable to connect to Emby server at {entry.data[CONF_HOST]}: {err}"
         ) from err

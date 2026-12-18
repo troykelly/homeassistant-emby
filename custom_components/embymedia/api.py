@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast
 
 import aiohttp
@@ -31,6 +32,7 @@ from .const import (
 from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidServerInfoError,
     EmbyNotFoundError,
     EmbyServerError,
     EmbySSLError,
@@ -70,6 +72,7 @@ if TYPE_CHECKING:
     )
 
 _LOGGER = logging.getLogger(__name__)
+_REDIRECT_REFUSED = "Emby API redirect refused; use the final Emby endpoint directly"
 
 # Years fallback paging (#370). Each page requests only ProductionYear, so a
 # response carries at most YEARS_FALLBACK_PAGE_SIZE rows. The page cap bounds a
@@ -86,6 +89,76 @@ COUNT_FALLBACK_MAX_PAGES = 200
 
 # Version for User-Agent header
 __version__ = "0.5.1"
+
+
+def _parse_server_info(value: object) -> EmbyServerInfo:
+    """Validate identity and known metadata without losing additional wire fields."""
+    if not isinstance(value, dict):
+        raise EmbyInvalidServerInfoError("Invalid Emby server information: expected an object")
+    fields: dict[str, object] = dict(value)
+    for key in ("Id", "Version"):
+        field = fields.get(key)
+        if not isinstance(field, str) or not field or field != field.strip():
+            raise EmbyInvalidServerInfoError(f"Invalid Emby server information: {key}")
+    for key, field_type in (
+        ("ServerName", str),
+        ("OperatingSystem", str),
+        ("LocalAddress", str),
+        ("WanAddress", str),
+        ("HasPendingRestart", bool),
+        ("HasUpdateAvailable", bool),
+        ("IsShuttingDown", bool),
+    ):
+        if fields.get(key) is None:
+            fields.pop(key, None)
+        elif not isinstance(fields[key], field_type):
+            raise EmbyInvalidServerInfoError(f"Invalid Emby server information: {key}")
+    # Every declared field has been checked. Retain extension fields for consumers.
+    return cast("EmbyServerInfo", fields)
+
+
+@dataclass(frozen=True, slots=True)
+class EmbyBrowsingProfile:
+    """Validated selection data for an eligible reconfiguration profile."""
+
+    user_id: str
+    name: str
+
+
+def _parse_browsing_profiles(value: object) -> list[EmbyBrowsingProfile]:
+    """Read the whole profile list, rejecting ambiguous or malformed results."""
+    if not isinstance(value, list):
+        raise EmbyServerError("Invalid Emby browsing profiles: expected an array")
+    records: list[object] = value
+    profiles: list[EmbyBrowsingProfile] = []
+    seen: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict):
+            raise EmbyServerError("Invalid Emby browsing profiles: expected a user object")
+        fields: dict[str, object] = record
+        user_id = fields.get("Id")
+        name = fields.get("Name")
+        policy_value = fields.get("Policy", {})
+        if (
+            not isinstance(user_id, str)
+            or not user_id
+            or user_id != user_id.strip()
+            or user_id in seen
+        ):
+            raise EmbyServerError("Invalid Emby browsing profiles: malformed or duplicate user ID")
+        if not isinstance(name, str) or not name.strip():
+            raise EmbyServerError("Invalid Emby browsing profiles: missing user name")
+        if not isinstance(policy_value, dict):
+            raise EmbyServerError("Invalid Emby browsing profiles: expected a user policy object")
+        policy: dict[str, object] = policy_value
+        disabled = policy.get("IsDisabled", False)
+        system = policy.get("IsSystemUser", False)
+        if not isinstance(disabled, bool) or not isinstance(system, bool):
+            raise EmbyServerError("Invalid Emby browsing profiles: expected boolean policy flags")
+        seen.add(user_id)
+        if not (disabled or system):
+            profiles.append(EmbyBrowsingProfile(user_id, name))
+    return profiles
 
 
 class EmbyClient:
@@ -345,6 +418,7 @@ class EmbyClient:
                 url,
                 headers=headers,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=(
                     aiohttp.ClientTimeout(total=timeout) if timeout is not None else self._timeout
                 ),
@@ -356,6 +430,11 @@ class EmbyClient:
                     method,
                     endpoint,
                 )
+
+                # aiohttp does not strip the custom Emby token header on redirects.
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError(_REDIRECT_REFUSED)
 
                 if response.status in (401, 403):
                     is_error = True
@@ -504,7 +583,7 @@ class EmbyClient:
         # Keep the authenticated payload for the immediately following identity
         # lookup of this same attempt (#372). A failed request raises above and
         # stores nothing.
-        self._transient_info = cast("EmbyServerInfo", response)
+        self._transient_info = _parse_server_info(response)
         return True
 
     async def async_get_server_info(self) -> EmbyServerInfo:
@@ -521,15 +600,13 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
-        transient = self._transient_info
-        if transient is not None:
-            self._transient_info = None
-            self._server_id = str(transient.get("Id", ""))
-            return transient
-        response = await self._coalesced_request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
-        # Cache server ID for later use
-        self._server_id = str(response.get("Id", ""))
-        return response  # type: ignore[return-value]
+        info = self._transient_info
+        self._transient_info = None
+        if info is None:
+            response = await self._coalesced_request(HTTP_GET, ENDPOINT_SYSTEM_INFO)
+            info = _parse_server_info(response)
+        self._server_id = info["Id"]
+        return info
 
     async def async_get_public_info(self) -> EmbyPublicInfo:
         """Get public server information (no authentication required).
@@ -581,6 +658,10 @@ class EmbyClient:
         """
         response = await self._request(HTTP_GET, ENDPOINT_USERS)
         return response  # type: ignore[return-value]
+
+    async def async_get_browsing_profiles(self) -> list[EmbyBrowsingProfile]:
+        """Get a validated, complete set of choices for reconfiguration only."""
+        return _parse_browsing_profiles(await self._request(HTTP_GET, ENDPOINT_USERS))
 
     async def async_get_sessions(self) -> list[EmbySessionResponse]:
         """Get list of active sessions.
@@ -637,6 +718,7 @@ class EmbyClient:
                 params=params,
                 json=data,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -645,6 +727,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError(_REDIRECT_REFUSED)
 
                 if response.status in (401, 403):
                     is_error = True
@@ -720,6 +806,7 @@ class EmbyClient:
                 headers=headers,
                 json=data,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -728,6 +815,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError(_REDIRECT_REFUSED)
 
                 if response.status in (401, 403):
                     is_error = True
@@ -797,6 +888,7 @@ class EmbyClient:
                 url,
                 headers=headers,
                 ssl=ssl_context,
+                allow_redirects=False,
                 timeout=self._timeout,
             ) as response:
                 _LOGGER.debug(
@@ -805,6 +897,10 @@ class EmbyClient:
                     response.reason,
                     endpoint,
                 )
+
+                if 300 <= response.status < 400:
+                    is_error = True
+                    raise EmbyConnectionError(_REDIRECT_REFUSED)
 
                 if response.status in (401, 403):
                     is_error = True
