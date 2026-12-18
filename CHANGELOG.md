@@ -809,7 +809,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.21...v0.10.0
 [0.9.7]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.6...v0.9.7
 [0.6.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.5.1...v0.6.0
