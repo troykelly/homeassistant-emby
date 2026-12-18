@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
+from urllib.parse import parse_qsl, urlsplit
 
 import pytest
 from homeassistant.components.media_source import Unresolvable
@@ -204,40 +205,59 @@ class TestResolveMedia:
         assert result.mime_type == "video/mp4"
 
     @pytest.mark.asyncio
-    async def test_resolve_audio(
+    @pytest.mark.parametrize(
+        ("user_id", "expected_valid"),
+        [(None, True), ("user-123", True), ("invalid user", False)],
+        ids=["unscoped", "scoped", "malformed-user"],
+    )
+    async def test_resolve_audio_signs_proxy_params(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
-        mock_server_info: dict[str, Any],
+        user_id: str | None,
+        expected_valid: bool,
     ) -> None:
-        """Test resolving an audio item to universal audio URL."""
+        """Check the proxy validator against parameters from the real audio signer."""
+        from homeassistant.components.http.auth import SIGN_QUERY_PARAM
         from homeassistant.components.media_source import MediaSourceItem
 
+        from custom_components.embymedia.const import CONF_API_KEY, CONF_USER_ID
+        from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
         from custom_components.embymedia.media_source import EmbyMediaSource
+        from custom_components.embymedia.stream_proxy import validate_stream_params
 
+        # Normally seeded by Home Assistant's HTTP auth setup.
+        hass.data["http.auth"] = "content-refresh-token-id"
         mock_config_entry.add_to_hass(hass)
+        client = MagicMock()
+        users = [{"Id": user_id}] if user_id is not None else []
+        client.async_get_users = AsyncMock(return_value=users)
+        if user_id is not None:
+            hass.config_entries.async_update_entry(
+                mock_config_entry, data={**mock_config_entry.data, CONF_USER_ID: user_id}
+            )
 
-        mock_coordinator = MagicMock()
-        mock_coordinator.server_id = mock_server_info["Id"]
-        mock_coordinator.get_stream_url = MagicMock(
-            return_value="/api/embymedia/stream/s/audio/track-456?authSig=x"
-        )
-        mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
-        mock_coordinator.config_entry.options = {}
+        server_id = "server-123"
+        coordinator = EmbyDataUpdateCoordinator(hass, client, server_id, "Emby", mock_config_entry)
+        mock_config_entry.runtime_data = MagicMock(session_coordinator=coordinator)
 
-        mock_config_entry.runtime_data = MagicMock(session_coordinator=mock_coordinator)
+        item = MediaSourceItem(hass, DOMAIN, f"{server_id}/track/track-456", None)
+        result = await EmbyMediaSource(hass).async_resolve_media(item)
 
-        media_source = EmbyMediaSource(hass)
-        item = MediaSourceItem(hass, DOMAIN, f"{mock_server_info['Id']}/track/track-456", None)
-
-        result = await media_source.async_resolve_media(item)
-
-        assert result is not None
-        assert "/api/embymedia/stream/" in result.url
-        assert "api_key" not in result.url
+        url = urlsplit(result.url)
+        params = dict(parse_qsl(url.query, keep_blank_values=True))
+        assert url.path == f"/api/embymedia/stream/{server_id}/audio/track-456"
         assert result.mime_type == "audio/mpeg"
-        mock_coordinator.get_stream_url.assert_called_once()
+        assert params[SIGN_QUERY_PARAM]
+        assert CONF_API_KEY not in params
+        assert mock_config_entry.data[CONF_API_KEY] not in result.url
+        assert validate_stream_params(params) is expected_valid
+        if user_id is None:
+            assert "UserId" not in params
+            client.async_get_users.assert_not_awaited()
+        else:
+            assert params["UserId"] == user_id
+            client.async_get_users.assert_awaited_once_with()
 
     @pytest.mark.asyncio
     async def test_resolve_invalid_identifier(self, hass: HomeAssistant) -> None:

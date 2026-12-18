@@ -2804,16 +2804,17 @@ class EmbyMediaSource(MediaSource):
             # Use universal audio endpoint for better compatibility
             device_id = get_ha_device_id(self.hass)
             play_session_id = generate_play_session_id()
-            user_id = await self._async_get_user_id(coordinator) or ""
+            user_id = await self._async_get_user_id(coordinator)
 
             params = {
-                "UserId": user_id,
                 "DeviceId": device_id,
                 "Container": "mp3,aac,m4a,flac,ogg",
                 "TranscodingContainer": "mp3",
                 "AudioCodec": "mp3",
                 "PlaySessionId": play_session_id,
             }
+            if user_id is not None:
+                params["UserId"] = user_id
             max_audio_bitrate = coordinator.config_entry.options.get(CONF_MAX_AUDIO_BITRATE)
             if max_audio_bitrate:
                 # Issue #345: the configured audio bitrate (kbps) caps the request in bps.

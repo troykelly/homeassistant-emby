@@ -269,7 +269,7 @@ class TestAudioUnscopedRequest340:
         await media_source.async_resolve_media(item)
 
         params = coordinator.get_stream_url.call_args.args[2]
-        assert params["UserId"] == ""
+        assert "UserId" not in params
 
     @pytest.mark.asyncio
     async def test_configured_user_resolve_uses_a_while_b_active(self, hass: HomeAssistant) -> None:
