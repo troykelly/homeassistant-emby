@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "Vorige pagina",
+    "browse_next_page": "Volgende pagina"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "Er is geen Emby-profiel ingesteld om te bladeren. Ga naar Instellingen → Apparaten en diensten → Emby Media. Open in de integratie-instellingen, niet bij Media, het menu van de serververmelding → Herconfigureer en kies een beschikbaar profiel."

@@ -402,10 +402,12 @@ class TestBrowseMediaHierarchy:
         """Test browsing a season returns its episodes."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.async_get_episodes.return_value = [
-            {"Id": "ep-1", "Name": "Episode 1", "Type": "Episode", "IndexNumber": 1},
-            {"Id": "ep-2", "Name": "Episode 2", "Type": "Episode", "IndexNumber": 2},
-        ]
+        mock_coordinator_for_browse.client.async_get_items.return_value = {
+            "Items": [
+                {"Id": "ep-1", "Name": "Episode 1", "Type": "Episode", "IndexNumber": 1},
+                {"Id": "ep-2", "Name": "Episode 2", "Type": "Episode", "IndexNumber": 2},
+            ]
+        }
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
@@ -763,12 +765,12 @@ class TestBrowseMusicArtist:
         """Test browsing an album returns its tracks."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        mock_coordinator_for_browse.client.async_get_album_tracks = AsyncMock(
-            return_value=[
+        mock_coordinator_for_browse.client.async_get_items.return_value = {
+            "Items": [
                 {"Id": "track-1", "Name": "Track 1", "Type": "Audio", "IndexNumber": 1},
                 {"Id": "track-2", "Name": "Track 2", "Type": "Audio", "IndexNumber": 2},
             ]
-        )
+        }
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
@@ -1670,6 +1672,8 @@ class TestMusicLibraryBrowsing:
             parent_id="lib-music",
             include_item_types="MusicArtist",
             recursive=True,
+            limit=100,
+            start_index=0,
             name_starts_with="A",
         )
 
@@ -1900,6 +1904,8 @@ class TestMusicBrowsingEdgeCases:
             parent_id="lib-music",
             include_item_types="MusicAlbum",
             recursive=True,
+            limit=100,
+            start_index=0,
             name_starts_with="A",
         )
 
@@ -2707,7 +2713,6 @@ class TestTVShowLibraryBrowsing:
                         "Type": "Movie",
                         "ImageTags": {},
                     },
-                    {"Id": "movie-2", "Name": "Alien", "Type": "Movie", "ImageTags": {}},
                 ],
                 "TotalRecordCount": 2,
             }
@@ -2740,7 +2745,6 @@ class TestTVShowLibraryBrowsing:
             return_value={
                 "Items": [
                     {"Id": "tv-1", "Name": "24", "Type": "Series", "ImageTags": {}},
-                    {"Id": "tv-2", "Name": "The X-Files", "Type": "Series", "ImageTags": {}},
                 ],
                 "TotalRecordCount": 2,
             }

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from homeassistant.components.media_player import (
     MediaClass,
@@ -27,7 +27,10 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .browse import (
+    BROWSE_PAGE_SIZE,
+    PLAYER_PAGE_ROUTE,
     async_browse_error,
+    async_page_links,
     async_require_browse_profile,
     can_expand_emby_type,
     can_play_emby_type,
@@ -35,6 +38,9 @@ from .browse import (
     emby_type_to_media_class,
     emby_types_for_search,
     encode_content_id,
+    has_next_page,
+    letter_filter,
+    parse_browse_offset,
 )
 from .entity import EmbyEntity
 from .exceptions import EmbyError
@@ -69,6 +75,22 @@ _WEB_GENERAL_COMMANDS = frozenset({"SetVolume", "ToggleMute", "SetRepeatMode", "
 _OTHER_PLAYSTATE_COMMANDS = frozenset(
     {"FastForward", "PlayPause", "Rewind", "Seek", "SeekRelative"}
 )
+
+
+class _PagedFolder(Protocol):
+    """Browse a page of a folder."""
+
+    async def __call__(
+        self, user_id: str, folder_id: str, /, *, start_index: int
+    ) -> BrowseMedia: ...
+
+
+class _PagedFilter(Protocol):
+    """Browse a page of a folder scoped by a second route ID."""
+
+    async def __call__(
+        self, user_id: str, folder_id: str, filter_id: str, /, *, start_index: int
+    ) -> BrowseMedia: ...
 
 
 async def async_setup_entry(
@@ -834,6 +856,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if session is None:
             return
 
+        if media_id.partition(":")[0] == PLAYER_PAGE_ROUTE:
+            raise HomeAssistantError("Browse pages are not playable")
+
         # Determine the play command based on enqueue option
         play_command = "PlayNow"
         if enqueue == MediaPlayerEnqueue.ADD:
@@ -1003,52 +1028,83 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             return await self._async_browse_root(user_id)
 
         # Parse the content ID to determine what to browse
-        content_type, ids = decode_content_id(media_content_id)
+        route = media_content_id
+        start_index = 0
+        is_page = route.partition(":")[0] == PLAYER_PAGE_ROUTE
+        if is_page:
+            _, _, payload = route.partition(":")
+            offset, _, route = payload.partition(":")
+            try:
+                start_index = parse_browse_offset(offset)
+            except ValueError as err:
+                raise await async_browse_error(self.hass, "browse_unknown_folder") from err
+        content_type, ids = decode_content_id(route)
 
-        if content_type == "library" and ids:
-            return await self._async_browse_library(user_id, ids[0])
+        folder_routes: dict[str, _PagedFolder] = {
+            "library": self._async_browse_library,
+            "album": self._async_browse_album,
+            "playlist": self._async_browse_playlist,
+            "collection": self._async_browse_collection,
+            "musicplaylists": self._async_browse_music_playlists,
+            "moviecollection": self._async_browse_movie_collections,
+            "moviepeople": self._async_browse_movie_people,
+        }
+        filter_routes: dict[str, _PagedFilter] = {
+            "season": self._async_browse_season,
+            "musicartistletter": self._async_browse_artists_by_letter,
+            "musicalbumletter": self._async_browse_albums_by_letter,
+            "musicgenre": self._async_browse_genre_items,
+            "movieazletter": self._async_browse_movies_by_letter,
+            "tvazletter": self._async_browse_tv_by_letter,
+            "movieyearitems": self._async_browse_movies_by_year,
+            "tvyearitems": self._async_browse_tv_by_year,
+            "moviedecadeitems": self._async_browse_movies_by_decade,
+            "tvdecadeitems": self._async_browse_tv_by_decade,
+            "moviegenreitems": self._async_browse_movies_by_genre,
+            "tvgenreitems": self._async_browse_tv_by_genre,
+            "moviestudioitems": self._async_browse_movies_by_studio,
+            "tvstudioitems": self._async_browse_tv_by_studio,
+            "person": self._async_browse_person,
+            "movietag": self._async_browse_movies_by_tag,
+        }
+        if browse_folder := folder_routes.get(content_type):
+            if len(ids) != 1 or not ids[0]:
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
+            page = await browse_folder(user_id, ids[0], start_index=start_index)
+        elif browse_filter := filter_routes.get(content_type):
+            if len(ids) != 2 or not all(ids):
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
+            page = await browse_filter(user_id, ids[0], ids[1], start_index=start_index)
+        else:
+            if is_page:
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
+            return await self._async_browse_menu(user_id, content_type, ids)
+        page.media_content_id = media_content_id
+        if is_page:
+            page.can_play = False
+        return page
 
+    async def _async_browse_menu(
+        self, user_id: str, content_type: str, ids: list[str]
+    ) -> BrowseMedia:
+        """Dispatch an unpaged browse route."""
         if content_type == "musiclibrary" and ids:
             return await self._async_browse_music_library(user_id, ids[0])
 
         if content_type == "musicartists" and ids:
             return await self._async_browse_music_artists(user_id, ids[0])
 
-        if content_type == "musicartistletter" and len(ids) >= 2:
-            return await self._async_browse_artists_by_letter(user_id, ids[0], ids[1])
-
         if content_type == "musicalbums" and ids:
             return await self._async_browse_music_albums(user_id, ids[0])
-
-        if content_type == "musicalbumletter" and len(ids) >= 2:
-            return await self._async_browse_albums_by_letter(user_id, ids[0], ids[1])
 
         if content_type == "musicgenres" and ids:
             return await self._async_browse_music_genres(user_id, ids[0])
 
-        if content_type == "musicgenre" and len(ids) >= 2:
-            return await self._async_browse_genre_items(user_id, ids[0], ids[1])
-
-        if content_type == "musicplaylists" and ids:
-            return await self._async_browse_music_playlists(user_id, ids[0])
-
         if content_type == "series" and ids:
             return await self._async_browse_series(user_id, ids[0])
 
-        if content_type == "season" and len(ids) >= 2:
-            return await self._async_browse_season(user_id, ids[0], ids[1])
-
         if content_type == "artist" and ids:
             return await self._async_browse_artist(user_id, ids[0])
-
-        if content_type == "album" and ids:
-            return await self._async_browse_album(user_id, ids[0])
-
-        if content_type == "playlist" and ids:
-            return await self._async_browse_playlist(user_id, ids[0])
-
-        if content_type == "collection" and ids:
-            return await self._async_browse_collection(user_id, ids[0])
 
         if content_type == "livetv":
             return await self._async_browse_livetv(user_id)
@@ -1058,61 +1114,49 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             return await self._async_browse_movie_library(user_id, ids[0])
         if content_type == "movieaz" and ids:
             return await self._async_browse_movie_az(user_id, ids[0])
-        if content_type == "movieazletter" and len(ids) >= 2:
-            return await self._async_browse_movies_by_letter(user_id, ids[0], ids[1])
         if content_type == "movieyear" and ids:
             return await self._async_browse_movie_years(user_id, ids[0])
-        if content_type == "movieyearitems" and len(ids) >= 2:
-            return await self._async_browse_movies_by_year(user_id, ids[0], ids[1])
         if content_type == "moviedecade" and ids:
             return await self._async_browse_movie_decades(user_id, ids[0])
-        if content_type == "moviedecadeitems" and len(ids) >= 2:
-            return await self._async_browse_movies_by_decade(user_id, ids[0], ids[1])
         if content_type == "moviegenre" and ids:
             return await self._async_browse_movie_genres(user_id, ids[0])
-        if content_type == "moviegenreitems" and len(ids) >= 2:
-            return await self._async_browse_movies_by_genre(user_id, ids[0], ids[1])
-        if content_type == "moviecollection" and ids:
-            return await self._async_browse_movie_collections(user_id, ids[0])
         if content_type == "moviestudio" and ids:
             return await self._async_browse_movie_studios(user_id, ids[0])
-        if content_type == "moviestudioitems" and len(ids) >= 2:
-            return await self._async_browse_movies_by_studio(user_id, ids[0], ids[1])
-        if content_type == "moviepeople" and ids:
-            return await self._async_browse_movie_people(user_id, ids[0])
-        if content_type == "person" and len(ids) >= 2:
-            return await self._async_browse_person(user_id, ids[1], ids[0])
         if content_type == "movietags" and ids:
             return await self._async_browse_movie_tags(user_id, ids[0])
-        if content_type == "movietag" and len(ids) >= 2:
-            return await self._async_browse_movies_by_tag(user_id, ids[0], ids[1])
 
         # TV library routing
         if content_type == "tvlibrary" and ids:
             return await self._async_browse_tv_library(user_id, ids[0])
         if content_type == "tvaz" and ids:
             return await self._async_browse_tv_az(user_id, ids[0])
-        if content_type == "tvazletter" and len(ids) >= 2:
-            return await self._async_browse_tv_by_letter(user_id, ids[0], ids[1])
         if content_type == "tvyear" and ids:
             return await self._async_browse_tv_years(user_id, ids[0])
-        if content_type == "tvyearitems" and len(ids) >= 2:
-            return await self._async_browse_tv_by_year(user_id, ids[0], ids[1])
         if content_type == "tvdecade" and ids:
             return await self._async_browse_tv_decades(user_id, ids[0])
-        if content_type == "tvdecadeitems" and len(ids) >= 2:
-            return await self._async_browse_tv_by_decade(user_id, ids[0], ids[1])
         if content_type == "tvgenre" and ids:
             return await self._async_browse_tv_genres(user_id, ids[0])
-        if content_type == "tvgenreitems" and len(ids) >= 2:
-            return await self._async_browse_tv_by_genre(user_id, ids[0], ids[1])
         if content_type == "tvstudio" and ids:
             return await self._async_browse_tv_studios(user_id, ids[0])
-        if content_type == "tvstudioitems" and len(ids) >= 2:
-            return await self._async_browse_tv_by_studio(user_id, ids[0], ids[1])
 
         # Default: try to browse as a library
         raise await async_browse_error(self.hass, "browse_unknown_folder")
+
+    async def _async_page_nodes(
+        self, base_id: str, media_type: str, start_index: int, has_more: bool
+    ) -> list[BrowseMedia]:
+        """Keep page links distinct from legacy and playable content IDs."""
+        return [
+            BrowseMedia(
+                media_class=MediaClass.DIRECTORY,
+                media_content_id=encode_content_id(PLAYER_PAGE_ROUTE, str(offset), base_id),
+                media_content_type=media_type,
+                title=title,
+                can_play=False,
+                can_expand=True,
+            )
+            for offset, title in await async_page_links(self.hass, start_index, has_more)
+        ]
 
     async def _async_browse_root(self, user_id: str) -> BrowseMedia:
         """Browse root level - show user libraries.
@@ -1142,7 +1186,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_library(self, user_id: str, library_id: str) -> BrowseMedia:
+    async def _async_browse_library(
+        self, user_id: str, library_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse a library's contents.
 
         Args:
@@ -1155,16 +1201,28 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        result = await client.async_get_items(user_id, parent_id=library_id)
+        result = await client.async_get_items(
+            user_id, parent_id=library_id, limit=BROWSE_PAGE_SIZE, start_index=start_index
+        )
         items = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("library", library_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("library", library_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Library",
             can_play=False,
@@ -1317,6 +1375,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         media_content_type: str,
         title_prefix: str,
         item_converter: Callable[[EmbyBrowseItem], BrowseMedia] | None = None,
+        *,
+        start_index: int = 0,
     ) -> BrowseMedia:
         """Browse items starting with a specific letter.
 
@@ -1340,29 +1400,44 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        # For "#", we need special handling - Emby uses empty string for non-alpha
-        name_filter = "" if letter == "#" else letter
-
+        # Use the server's sort partition for video, not the display title.
+        # Music keeps its existing partition semantics.
+        is_video = item_type in ("Movie", "Series")
+        filters = (
+            letter_filter(letter)
+            if is_video
+            else {"name_starts_with": None if letter == "#" else letter}
+        )
         result = await client.async_get_items(
             user_id,
             parent_id=library_id,
             include_item_types=item_type,
             recursive=True,
-            name_starts_with=name_filter if name_filter else None,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
+            **filters,
         )
-        items: list[EmbyBrowseItem] = result.get("Items", [])
-
-        # For "#", filter to non-alpha items manually
-        if letter == "#":
+        items = result.get("Items", [])
+        if not is_video and letter == "#":
             items = [i for i in items if not i.get("Name", "")[0:1].isalpha()]
 
         # Use provided converter or default to _item_to_browse_media
         converter = item_converter if item_converter else self._item_to_browse_media
         children: list[BrowseMedia] = [converter(item) for item in items]
 
+        base_id = encode_content_id(content_id_type, library_id, letter)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                media_content_type,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id(content_id_type, library_id, letter),
+            media_content_id=base_id,
             media_content_type=media_content_type,
             title=f"{title_prefix} - {letter}",
             can_play=False,
@@ -1371,7 +1446,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_artists_by_letter(
-        self, user_id: str, library_id: str, letter: str
+        self, user_id: str, library_id: str, letter: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse artists starting with a specific letter.
 
@@ -1391,6 +1466,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             content_id_type="musicartistletter",
             media_content_type=MediaType.MUSIC,
             title_prefix="Artists",
+            start_index=start_index,
         )
 
     async def _async_browse_music_albums(self, user_id: str, library_id: str) -> BrowseMedia:
@@ -1416,7 +1492,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_albums_by_letter(
-        self, user_id: str, library_id: str, letter: str
+        self, user_id: str, library_id: str, letter: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse albums starting with a specific letter.
 
@@ -1437,6 +1513,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_content_type=MediaType.MUSIC,
             title_prefix="Albums",
             item_converter=self._album_to_browse_media,
+            start_index=start_index,
         )
 
     async def _async_browse_music_genres(self, user_id: str, library_id: str) -> BrowseMedia:
@@ -1479,7 +1556,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_genre_items(
-        self, user_id: str, library_id: str, genre_id: str
+        self, user_id: str, library_id: str, genre_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse items in a genre.
 
@@ -1501,6 +1578,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="MusicAlbum",
             recursive=True,
             genre_ids=genre_id,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -1508,9 +1587,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._album_to_browse_media(item))
 
+        base_id = encode_content_id("musicgenre", library_id, genre_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.MUSIC,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.GENRE,
-            media_content_id=encode_content_id("musicgenre", library_id, genre_id),
+            media_content_id=base_id,
             media_content_type=MediaType.MUSIC,
             title="Genre",
             can_play=False,
@@ -1518,7 +1607,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_music_playlists(self, user_id: str, library_id: str) -> BrowseMedia:
+    async def _async_browse_music_playlists(
+        self, user_id: str, library_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse music playlists.
 
         Args:
@@ -1535,6 +1626,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             user_id,
             include_item_types="Playlist",
             recursive=True,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -1542,9 +1635,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("musicplaylists", library_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.PLAYLIST,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("musicplaylists", library_id),
+            media_content_id=base_id,
             media_content_type=MediaType.PLAYLIST,
             title="Playlists",
             can_play=False,
@@ -1582,7 +1685,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_season(
-        self, user_id: str, series_id: str, season_id: str
+        self, user_id: str, series_id: str, season_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse a TV season - show episodes.
 
@@ -1597,15 +1700,32 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        episodes = await client.async_get_episodes(user_id, series_id, season_id)
+        result = await client.async_get_items(
+            user_id,
+            parent_id=season_id,
+            include_item_types="Episode",
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
+        )
+        episodes = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for episode in episodes:
             children.append(self._item_to_browse_media(episode))
 
+        base_id = encode_content_id("season", series_id, season_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.TVSHOW,
+                start_index,
+                has_next_page(episodes, result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.SEASON,
-            media_content_id=encode_content_id("season", series_id, season_id),
+            media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
             title="Season",
             can_play=False,
@@ -1642,7 +1762,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_album(self, user_id: str, album_id: str) -> BrowseMedia:
+    async def _async_browse_album(
+        self, user_id: str, album_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse a music album - show tracks.
 
         Args:
@@ -1655,15 +1777,32 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        tracks = await client.async_get_album_tracks(user_id, album_id)
+        result = await client.async_get_items(
+            user_id,
+            parent_id=album_id,
+            include_item_types="Audio",
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
+        )
+        tracks = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for track in tracks:
             children.append(self._track_to_browse_media(track))
 
+        base_id = encode_content_id("album", album_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.MUSIC,
+                start_index,
+                has_next_page(tracks, result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.ALBUM,
-            media_content_id=encode_content_id("album", album_id),
+            media_content_id=base_id,
             media_content_type=MediaType.MUSIC,
             title="Album",
             can_play=True,  # Albums can be played (queues all tracks)
@@ -1671,7 +1810,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_playlist(self, user_id: str, playlist_id: str) -> BrowseMedia:
+    async def _async_browse_playlist(
+        self, user_id: str, playlist_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse a playlist - show items.
 
         Args:
@@ -1684,15 +1825,24 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        items = await client.async_get_playlist_items(user_id, playlist_id)
+        items = await client.async_get_playlist_items(
+            user_id, playlist_id, start_index=start_index, limit=BROWSE_PAGE_SIZE + 1
+        )
 
         children: list[BrowseMedia] = []
-        for item in items:
+        for item in items[:BROWSE_PAGE_SIZE]:
             children.append(self._item_to_browse_media(item))
+
+        base_id = encode_content_id("playlist", playlist_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id, MediaType.PLAYLIST, start_index, len(items) > BROWSE_PAGE_SIZE
+            )
+        )
 
         return BrowseMedia(
             media_class=MediaClass.PLAYLIST,
-            media_content_id=encode_content_id("playlist", playlist_id),
+            media_content_id=base_id,
             media_content_type=MediaType.PLAYLIST,
             title="Playlist",
             can_play=True,  # Playlists can be played (queues all items)
@@ -1700,7 +1850,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_collection(self, user_id: str, collection_id: str) -> BrowseMedia:
+    async def _async_browse_collection(
+        self, user_id: str, collection_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse a collection (BoxSet) - show items.
 
         Args:
@@ -1713,15 +1865,24 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        items = await client.async_get_collection_items(user_id, collection_id)
+        items = await client.async_get_collection_items(
+            user_id, collection_id, start_index=start_index, limit=BROWSE_PAGE_SIZE + 1
+        )
 
         children: list[BrowseMedia] = []
-        for item in items:
+        for item in items[:BROWSE_PAGE_SIZE]:
             children.append(self._item_to_browse_media(item))
+
+        base_id = encode_content_id("collection", collection_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id, MediaType.VIDEO, start_index, len(items) > BROWSE_PAGE_SIZE
+            )
+        )
 
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("collection", collection_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Collection",
             can_play=False,
@@ -2017,7 +2178,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_letter(
-        self, user_id: str, library_id: str, letter: str
+        self, user_id: str, library_id: str, letter: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies starting with a specific letter.
 
@@ -2037,6 +2198,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             content_id_type="movieazletter",
             media_content_type=MediaType.VIDEO,
             title_prefix="Movies",
+            start_index=start_index,
         )
 
     async def _async_browse_movie_years(self, user_id: str, library_id: str) -> BrowseMedia:
@@ -2083,7 +2245,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_year(
-        self, user_id: str, library_id: str, year: str
+        self, user_id: str, library_id: str, year: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies from a specific year.
 
@@ -2105,15 +2267,27 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Movie",
             recursive=True,
             years=year,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("movieyearitems", library_id, year)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("movieyearitems", library_id, year),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title=f"Movies - {year}",
             can_play=False,
@@ -2144,7 +2318,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_decade(
-        self, user_id: str, library_id: str, decade: str
+        self, user_id: str, library_id: str, decade: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies from a specific decade.
 
@@ -2169,6 +2343,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Movie",
             recursive=True,
             years=year_list,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2176,9 +2352,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("moviedecadeitems", library_id, decade)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("moviedecadeitems", library_id, decade),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title=f"Movies - {decade}s",
             can_play=False,
@@ -2230,7 +2416,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_genre(
-        self, user_id: str, library_id: str, genre_id: str
+        self, user_id: str, library_id: str, genre_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies in a specific genre.
 
@@ -2251,6 +2437,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Movie",
             recursive=True,
             genre_ids=genre_id,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2258,9 +2446,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("moviegenreitems", library_id, genre_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("moviegenreitems", library_id, genre_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Movies by Genre",
             can_play=False,
@@ -2268,7 +2466,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_movie_collections(self, user_id: str, library_id: str) -> BrowseMedia:
+    async def _async_browse_movie_collections(
+        self, user_id: str, library_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse movie collections (BoxSets) in the library.
 
         Args:
@@ -2286,6 +2486,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             parent_id=library_id,
             include_item_types="BoxSet",
             recursive=True,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2293,9 +2495,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("moviecollection", library_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("moviecollection", library_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Collections",
             can_play=False,
@@ -2349,7 +2561,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_studio(
-        self, user_id: str, library_id: str, studio_id: str
+        self, user_id: str, library_id: str, studio_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies from a specific studio.
 
@@ -2370,6 +2582,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Movie",
             recursive=True,
             studio_ids=studio_id,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2377,9 +2591,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("moviestudioitems", library_id, studio_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("moviestudioitems", library_id, studio_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Movies by Studio",
             can_play=False,
@@ -2387,7 +2611,9 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             children=children,
         )
 
-    async def _async_browse_movie_people(self, user_id: str, library_id: str) -> BrowseMedia:
+    async def _async_browse_movie_people(
+        self, user_id: str, library_id: str, *, start_index: int = 0
+    ) -> BrowseMedia:
         """Browse people (actors, directors, writers) in movie library.
 
         Args:
@@ -2401,20 +2627,31 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         client = coordinator.client
 
         # Fetch persons from movie library
-        persons_response = await client.async_get_persons(
+        result = await client.async_get_persons(
             user_id,
             parent_id=library_id,
-            limit=200,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
-        persons = persons_response.get("Items", [])
+        persons = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for person in persons:
             children.append(self._person_to_browse_media(person, library_id))
 
+        base_id = encode_content_id("moviepeople", library_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("moviepeople", library_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="People",
             can_play=False,
@@ -2423,7 +2660,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_person(
-        self, user_id: str, person_id: str, library_id: str
+        self, user_id: str, library_id: str, person_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse a person's filmography.
 
@@ -2438,21 +2675,34 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        # Fetch items featuring this person
-        items = await client.async_get_person_items(
+        result = await client.async_get_items(
             user_id,
-            person_id,
+            parent_id=library_id,
             include_item_types="Movie,Series",
-            limit=200,
+            recursive=True,
+            person_ids=person_id,
+            start_index=start_index,
+            limit=BROWSE_PAGE_SIZE,
         )
+        items = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("person", library_id, person_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("person", library_id, person_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Filmography",
             can_play=False,
@@ -2536,7 +2786,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_movies_by_tag(
-        self, user_id: str, library_id: str, tag_id: str
+        self, user_id: str, library_id: str, tag_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse movies with a specific tag.
 
@@ -2551,20 +2801,34 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        items = await client.async_get_items_by_tag(
+        result = await client.async_get_items(
             user_id,
-            tag_id,
             parent_id=library_id,
             include_item_types="Movie",
+            recursive=True,
+            tag_ids=tag_id,
+            start_index=start_index,
+            limit=BROWSE_PAGE_SIZE,
         )
+        items = result.get("Items", [])
 
         children: list[BrowseMedia] = []
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("movietag", library_id, tag_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("movietag", library_id, tag_id),
+            media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
             title="Movies by Tag",
             can_play=False,
@@ -2644,7 +2908,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_tv_by_letter(
-        self, user_id: str, library_id: str, letter: str
+        self, user_id: str, library_id: str, letter: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse TV shows starting with a specific letter.
 
@@ -2664,6 +2928,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             content_id_type="tvazletter",
             media_content_type=MediaType.TVSHOW,
             title_prefix="TV Shows",
+            start_index=start_index,
         )
 
     async def _async_browse_tv_years(self, user_id: str, library_id: str) -> BrowseMedia:
@@ -2710,7 +2975,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_tv_by_year(
-        self, user_id: str, library_id: str, year: str
+        self, user_id: str, library_id: str, year: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse TV shows from a specific year.
 
@@ -2732,15 +2997,27 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Series",
             recursive=True,
             years=year,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("tvyearitems", library_id, year)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.TVSHOW,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("tvyearitems", library_id, year),
+            media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
             title=f"TV Shows - {year}",
             can_play=False,
@@ -2771,7 +3048,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_tv_by_decade(
-        self, user_id: str, library_id: str, decade: str
+        self, user_id: str, library_id: str, decade: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse TV shows from a specific decade.
 
@@ -2796,6 +3073,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Series",
             recursive=True,
             years=year_list,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2803,9 +3082,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("tvdecadeitems", library_id, decade)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.TVSHOW,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("tvdecadeitems", library_id, decade),
+            media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
             title=f"TV Shows - {decade}s",
             can_play=False,
@@ -2857,7 +3146,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_tv_by_genre(
-        self, user_id: str, library_id: str, genre_id: str
+        self, user_id: str, library_id: str, genre_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse TV shows in a specific genre.
 
@@ -2878,6 +3167,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Series",
             recursive=True,
             genre_ids=genre_id,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2885,9 +3176,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("tvgenreitems", library_id, genre_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.TVSHOW,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("tvgenreitems", library_id, genre_id),
+            media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
             title="TV Shows by Genre",
             can_play=False,
@@ -2939,7 +3240,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
 
     async def _async_browse_tv_by_studio(
-        self, user_id: str, library_id: str, studio_id: str
+        self, user_id: str, library_id: str, studio_id: str, *, start_index: int = 0
     ) -> BrowseMedia:
         """Browse TV shows from a specific studio/network.
 
@@ -2960,6 +3261,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             include_item_types="Series",
             recursive=True,
             studio_ids=studio_id,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
         items = result.get("Items", [])
 
@@ -2967,9 +3270,19 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for item in items:
             children.append(self._item_to_browse_media(item))
 
+        base_id = encode_content_id("tvstudioitems", library_id, studio_id)
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                MediaType.TVSHOW,
+                start_index,
+                has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index),
+            )
+        )
+
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
-            media_content_id=encode_content_id("tvstudioitems", library_id, studio_id),
+            media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
             title="TV Shows by Studio",
             can_play=False,

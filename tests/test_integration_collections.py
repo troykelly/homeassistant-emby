@@ -209,17 +209,19 @@ class TestPersonBrowsingWorkflow:
         )
 
         # Mock person's filmography
-        client.async_get_person_items = AsyncMock(
-            return_value=[
-                {"Id": "movie-1", "Name": "Iron Man", "Type": "Movie", "ImageTags": {}},
-                {"Id": "movie-2", "Name": "Avengers", "Type": "Movie", "ImageTags": {}},
-                {
-                    "Id": "movie-3",
-                    "Name": "Endgame",
-                    "Type": "Movie",
-                    "ImageTags": {},
-                },
-            ]
+        client.async_get_items = AsyncMock(
+            return_value={
+                "Items": [
+                    {"Id": "movie-1", "Name": "Iron Man", "Type": "Movie", "ImageTags": {}},
+                    {"Id": "movie-2", "Name": "Avengers", "Type": "Movie", "ImageTags": {}},
+                    {
+                        "Id": "movie-3",
+                        "Name": "Endgame",
+                        "Type": "Movie",
+                        "ImageTags": {},
+                    },
+                ]
+            }
         )
 
         client.get_image_url = MagicMock(return_value="http://emby.local/image")
@@ -324,11 +326,13 @@ class TestTagBrowsingWorkflow:
         )
 
         # Mock items by tag
-        client.async_get_items_by_tag = AsyncMock(
-            return_value=[
-                {"Id": "movie-1", "Name": "The Lion King", "Type": "Movie", "ImageTags": {}},
-                {"Id": "movie-2", "Name": "Finding Nemo", "Type": "Movie", "ImageTags": {}},
-            ]
+        client.async_get_items = AsyncMock(
+            return_value={
+                "Items": [
+                    {"Id": "movie-1", "Name": "The Lion King", "Type": "Movie", "ImageTags": {}},
+                    {"Id": "movie-2", "Name": "Finding Nemo", "Type": "Movie", "ImageTags": {}},
+                ]
+            }
         )
 
         client.get_image_url = MagicMock(return_value=None)
@@ -385,7 +389,7 @@ class TestTagBrowsingWorkflow:
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         client = mock_coordinator.client
-        client.async_get_items_by_tag = AsyncMock(return_value=[])
+        client.async_get_items = AsyncMock(return_value={"Items": []})
         client.get_image_url = MagicMock(return_value=None)
 
         media_player = EmbyMediaPlayer(mock_coordinator, "test-device")
@@ -434,7 +438,7 @@ class TestBrowseMediaRouting:
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         client = mock_coordinator.client
-        client.async_get_items_by_tag = AsyncMock(return_value=[])
+        client.async_get_items = AsyncMock(return_value={"Items": []})
         client.get_image_url = MagicMock(return_value=None)
 
         # Mock session with user_id
@@ -489,7 +493,7 @@ class TestBrowseMediaRouting:
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         client = mock_coordinator.client
-        client.async_get_person_items = AsyncMock(return_value=[])
+        client.async_get_items = AsyncMock(return_value={"Items": []})
         client.get_image_url = MagicMock(return_value=None)
 
         # Mock session with user_id

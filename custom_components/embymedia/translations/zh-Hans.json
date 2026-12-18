@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "上一页",
+    "browse_next_page": "下一页"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "尚未配置用于浏览的 Emby 用户档案。前往 设置 → 设备与服务 → Emby Media。在集成设置（而非媒体）中打开服务器条目菜单 → 重新配置，然后选择可用的用户档案。"

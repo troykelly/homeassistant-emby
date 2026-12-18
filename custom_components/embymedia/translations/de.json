@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "Vorherige Seite",
+    "browse_next_page": "Nächste Seite"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "Es ist kein Emby-Profil zum Durchsuchen konfiguriert. Gehe zu Einstellungen → Geräte & Dienste → Emby Media. Öffne in den Integrationseinstellungen, nicht unter Medien, das Menü des Servereintrags → Neu konfigurieren und wähle ein verfügbares Profil."

@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "Previous page",
+    "browse_next_page": "Next page"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "No Emby browsing profile is configured. Go to Settings → Devices & services → Emby Media. In integration settings, not Media, open the server entry menu → Reconfigure and choose an available profile."

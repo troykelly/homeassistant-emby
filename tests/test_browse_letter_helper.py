@@ -121,14 +121,13 @@ class TestLetterBrowsingHelper:
         mock_coordinator_for_letter_browse.get_session.return_value = (
             mock_session_with_user_for_letter
         )
-        # Simulate returning items with various starting characters
+        # The response already contains only Emby's pre-A partition.
         mock_coordinator_for_letter_browse.client.async_get_items.return_value = {
             "Items": [
                 {"Id": "item-1", "Name": "123 Movie", "Type": "Movie"},
                 {"Id": "item-2", "Name": "@ The Edge", "Type": "Movie"},
-                {"Id": "item-3", "Name": "Apple", "Type": "Movie"},  # Should be filtered out
             ],
-            "TotalRecordCount": 3,
+            "TotalRecordCount": 2,
         }
 
         player = EmbyMediaPlayer(mock_coordinator_for_letter_browse, "device-abc-123")
@@ -145,7 +144,6 @@ class TestLetterBrowsingHelper:
 
         assert isinstance(result, BrowseMedia)
         assert result.children is not None
-        # "Apple" should be filtered out as it starts with a letter
         assert len(result.children) == 2
         assert "Movies - #" in result.title
 
