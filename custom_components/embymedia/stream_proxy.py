@@ -25,6 +25,7 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.http import KEY_HASS
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
 
@@ -161,9 +162,9 @@ async def async_setup_stream_proxy(hass: HomeAssistant) -> None:
 class EmbyStreamProxyView(HomeAssistantView):
     """Proxy view for Emby media streams.
 
-    Requests must carry a valid HA signature (``requires_auth`` makes HA
-    reject unsigned requests with 401). The Emby server key is sent to Emby
-    in the ``X-Emby-Token`` header and is never placed in a URL.
+    Home Assistant authenticates requests, including signed URLs for clients
+    without other HA credentials. The Emby server key is sent to Emby in the
+    ``X-Emby-Token`` header and is never placed in a URL.
 
     URL pattern: /api/embymedia/stream/{server_id}/{kind}/{item_id}
     """
@@ -197,7 +198,7 @@ class EmbyStreamProxyView(HomeAssistantView):
         if not validate_stream_params(params):
             return web.Response(status=HTTPStatus.BAD_REQUEST, text="Invalid stream request")
 
-        hass: HomeAssistant = getattr(self, "hass", None) or request.app["hass"]
+        hass = request.app[KEY_HASS]
 
         coordinator = self._find_coordinator(hass, server_id)
         if coordinator is None:
@@ -282,7 +283,7 @@ class EmbyStreamProxyView(HomeAssistantView):
         Returns:
             The coordinator if found, None otherwise.
         """
-        for entry in hass.config_entries.async_entries(DOMAIN):
+        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
             if hasattr(entry, "runtime_data") and entry.runtime_data is not None:
                 coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
                 if hasattr(coordinator, "server_id") and coordinator.server_id == server_id:

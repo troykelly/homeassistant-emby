@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from datetime import timedelta
 from http import HTTPStatus
 from typing import TYPE_CHECKING
@@ -13,7 +13,8 @@ import aiohttp
 import pytest
 from aiohttp import web
 from homeassistant.components.http.auth import SIGN_QUERY_PARAM
-from homeassistant.helpers.http import request_handler_factory
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.helpers.http import KEY_HASS, request_handler_factory
 
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.stream_proxy import (
@@ -69,9 +70,12 @@ def _session_returning(
     return session, calls
 
 
-def _request(query: dict[str, str] | None = None, range_header: str | None = None) -> MagicMock:
+def _request(
+    hass: HomeAssistant, query: dict[str, str] | None = None, range_header: str | None = None
+) -> MagicMock:
     """Build a mock aiohttp request with the given query and Range header."""
     request = MagicMock(spec=web.Request)
+    request.app = {KEY_HASS: hass}
     request.query = query or {}
     request.headers = {"Range": range_header} if range_header is not None else {}
     return request
@@ -97,7 +101,7 @@ def _seed_content_token(hass: HomeAssistant) -> None:
 @pytest.fixture
 def entry(
     hass: HomeAssistant, coordinator: MagicMock, _seed_content_token: None
-) -> MockConfigEntry:
+) -> Iterator[MockConfigEntry]:
     """Return a loaded-like entry whose runtime_data points at coordinator."""
     config_entry = MockConfigEntry(
         domain=DOMAIN,
@@ -106,7 +110,9 @@ def entry(
     )
     config_entry.add_to_hass(hass)
     config_entry.runtime_data = MagicMock(session_coordinator=coordinator)
-    return config_entry
+    config_entry.mock_state(hass, ConfigEntryState.LOADED)
+    yield config_entry
+    config_entry.mock_state(hass, ConfigEntryState.NOT_LOADED)
 
 
 class TestSignedStreamPath:
@@ -181,7 +187,6 @@ class TestProxyRejectsUnsigned:
     ) -> None:
         """HA's http stack returns 401 to an unsigned stream request."""
         view = EmbyStreamProxyView()
-        view.hass = hass
         handler = request_handler_factory(hass, view, view.get)
         request = MagicMock(spec=web.Request)
         request.get = MagicMock(return_value=False)
@@ -199,7 +204,6 @@ class TestProxyRejectsUnsigned:
         signed = sign(hass, SERVER_ID, "video", "item-1", {})
         signed_query = parse_qs(urlsplit(signed).query)
         view = EmbyStreamProxyView()
-        view.hass = hass
         handler = request_handler_factory(hass, view, view.get)
         request = MagicMock(spec=web.Request)
         request.get = MagicMock(return_value=False)
@@ -221,11 +225,10 @@ class TestProxyValidation:
     ) -> None:
         """Item ids outside the allowlist get 400 and no upstream fetch."""
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession"
         ) as session_factory:
-            response = await view.get(_request(), SERVER_ID, "video", item_id)
+            response = await view.get(_request(hass), SERVER_ID, "video", item_id)
         assert response.status == HTTPStatus.BAD_REQUEST
         session_factory.assert_not_called()
 
@@ -235,11 +238,10 @@ class TestProxyValidation:
     ) -> None:
         """Only the known stream kinds are accepted."""
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession"
         ) as session_factory:
-            response = await view.get(_request(), SERVER_ID, kind, "item-1")
+            response = await view.get(_request(hass), SERVER_ID, kind, "item-1")
         assert response.status == HTTPStatus.BAD_REQUEST
         session_factory.assert_not_called()
 
@@ -258,11 +260,10 @@ class TestProxyValidation:
     ) -> None:
         """Stream parameter values with unexpected characters get 400."""
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession"
         ) as session_factory:
-            response = await view.get(_request(query), SERVER_ID, "video", "item-1")
+            response = await view.get(_request(hass, query), SERVER_ID, "video", "item-1")
         assert response.status == HTTPStatus.BAD_REQUEST
         session_factory.assert_not_called()
 
@@ -272,7 +273,6 @@ class TestProxyValidation:
         """Client-supplied keys outside the allowlist never reach the upstream URL."""
         session, calls = _session_returning(_upstream())
         view = EmbyStreamProxyView()
-        view.hass = hass
         with (
             patch(
                 "custom_components.embymedia.stream_proxy.async_get_clientsession",
@@ -283,7 +283,10 @@ class TestProxyValidation:
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
             await view.get(
-                _request({"api_key": "attacker", "Container": "mp4"}), SERVER_ID, "video", "item-1"
+                _request(hass, {"api_key": "attacker", "Container": "mp4"}),
+                SERVER_ID,
+                "video",
+                "item-1",
             )
         url, _ = calls[0]
         assert "attacker" not in url
@@ -300,7 +303,6 @@ class TestProxyUpstream:
         """The upstream URL carries no api_key; the key is in X-Emby-Token only."""
         session, calls = _session_returning(_upstream())
         view = EmbyStreamProxyView()
-        view.hass = hass
         with (
             patch(
                 "custom_components.embymedia.stream_proxy.async_get_clientsession",
@@ -311,7 +313,7 @@ class TestProxyUpstream:
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
             await view.get(
-                _request({"Container": "mp4", "Static": "true"}), SERVER_ID, "video", "item-1"
+                _request(hass, {"Container": "mp4", "Static": "true"}), SERVER_ID, "video", "item-1"
             )
 
         url, kwargs = calls[0]
@@ -328,7 +330,6 @@ class TestProxyUpstream:
         """The audio kind maps to Emby's /Audio/{id}/universal endpoint."""
         session, calls = _session_returning(_upstream(headers={"Content-Type": "audio/mpeg"}))
         view = EmbyStreamProxyView()
-        view.hass = hass
         with (
             patch(
                 "custom_components.embymedia.stream_proxy.async_get_clientsession",
@@ -338,7 +339,7 @@ class TestProxyUpstream:
             patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
-            await view.get(_request(), SERVER_ID, "audio", "track-1")
+            await view.get(_request(hass), SERVER_ID, "audio", "track-1")
         url, _ = calls[0]
         assert url == "http://emby.local:8096/Audio/track-1/universal"
 
@@ -358,7 +359,6 @@ class TestProxyUpstream:
         )
         session, calls = _session_returning(upstream)
         view = EmbyStreamProxyView()
-        view.hass = hass
         written: list[bytes] = []
 
         async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
@@ -374,7 +374,7 @@ class TestProxyUpstream:
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
             result = await view.get(
-                _request(range_header="bytes=100-199"), SERVER_ID, "video", "item-1"
+                _request(hass, range_header="bytes=100-199"), SERVER_ID, "video", "item-1"
             )
 
         _, kwargs = calls[0]
@@ -394,7 +394,6 @@ class TestProxyUpstream:
         upstream = _upstream(chunks=[b"aa", b"bb", b"cc"])
         session, _ = _session_returning(upstream)
         view = EmbyStreamProxyView()
-        view.hass = hass
         written: list[bytes] = []
 
         async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
@@ -409,7 +408,7 @@ class TestProxyUpstream:
             patch.object(web.StreamResponse, "write", capture_write),
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
-            await view.get(_request(), SERVER_ID, "video", "item-1")
+            await view.get(_request(hass), SERVER_ID, "video", "item-1")
         assert written == [b"aa", b"bb", b"cc"]
 
     async def test_upstream_redirect_not_relayed(
@@ -422,12 +421,11 @@ class TestProxyUpstream:
         )
         session, calls = _session_returning(upstream)
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+            result = await view.get(_request(hass), SERVER_ID, "video", "item-1")
 
         assert "Location" not in result.headers
         assert result.status == HTTPStatus.BAD_GATEWAY
@@ -440,12 +438,11 @@ class TestProxyUpstream:
         """A non-redirect upstream error is reported without relaying a body."""
         session, _ = _session_returning(_upstream(status=HTTPStatus.NOT_FOUND))
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+            result = await view.get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.NOT_FOUND
 
     async def test_unknown_server_returns_404(
@@ -453,8 +450,7 @@ class TestProxyUpstream:
     ) -> None:
         """A server id with no loaded coordinator returns 404."""
         view = EmbyStreamProxyView()
-        view.hass = hass
-        result = await view.get(_request(), "no-such-server", "video", "item-1")
+        result = await view.get(_request(hass), "no-such-server", "video", "item-1")
         assert result.status == HTTPStatus.NOT_FOUND
 
     async def test_network_error_returns_502(
@@ -466,12 +462,11 @@ class TestProxyUpstream:
         session = MagicMock()
         session.get = MagicMock(side_effect=aiohttp.ClientError("boom"))
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+            result = await view.get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.BAD_GATEWAY
 
     async def test_timeout_returns_504(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -479,12 +474,11 @@ class TestProxyUpstream:
         session = MagicMock()
         session.get = MagicMock(side_effect=TimeoutError())
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+            result = await view.get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.GATEWAY_TIMEOUT
 
     async def test_os_error_returns_502(self, hass: HomeAssistant, entry: MockConfigEntry) -> None:
@@ -492,12 +486,11 @@ class TestProxyUpstream:
         session = MagicMock()
         session.get = MagicMock(side_effect=OSError("socket"))
         view = EmbyStreamProxyView()
-        view.hass = hass
         with patch(
             "custom_components.embymedia.stream_proxy.async_get_clientsession",
             return_value=session,
         ):
-            result = await view.get(_request(), SERVER_ID, "video", "item-1")
+            result = await view.get(_request(hass), SERVER_ID, "video", "item-1")
         assert result.status == HTTPStatus.BAD_GATEWAY
 
 
@@ -585,7 +578,6 @@ class TestFindCoordinatorFallback:
         the coordinator's server_id attribute differs."""
         coordinator.server_id = "something-else"
         view = EmbyStreamProxyView()
-        view.hass = hass
         found = view._find_coordinator(hass, SERVER_ID)
         assert found is coordinator
 
@@ -600,7 +592,6 @@ class TestStreamTimeouts:
         would truncate any stream longer than the budget."""
         session, calls = _session_returning(_upstream())
         view = EmbyStreamProxyView()
-        view.hass = hass
         with (
             patch(
                 "custom_components.embymedia.stream_proxy.async_get_clientsession",
@@ -610,7 +601,7 @@ class TestStreamTimeouts:
             patch.object(web.StreamResponse, "write", new_callable=AsyncMock),
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
-            await view.get(_request(), SERVER_ID, "video", "item-1")
+            await view.get(_request(hass), SERVER_ID, "video", "item-1")
 
         _, kwargs = calls[0]
         timeout = kwargs["timeout"]
@@ -629,7 +620,6 @@ class TestStreamTimeouts:
         upstream = _upstream(chunks=[chunk] * 200)
         session, _ = _session_returning(upstream)
         view = EmbyStreamProxyView()
-        view.hass = hass
         written: list[bytes] = []
 
         async def capture_write(self_: web.StreamResponse, data: bytes) -> None:
@@ -644,6 +634,6 @@ class TestStreamTimeouts:
             patch.object(web.StreamResponse, "write", capture_write),
             patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
         ):
-            await view.get(_request(), SERVER_ID, "video", "item-1")
+            await view.get(_request(hass), SERVER_ID, "video", "item-1")
 
         assert b"".join(written) == chunk * 200

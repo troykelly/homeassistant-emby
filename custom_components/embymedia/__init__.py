@@ -90,6 +90,7 @@ from .families import (
 )
 from .image_proxy import async_setup_image_proxy
 from .services import async_setup_services, async_unload_services
+from .stream_proxy import async_setup_stream_proxy
 
 if TYPE_CHECKING:
     from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant
@@ -484,12 +485,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         ),
     )
 
-    # Register image proxy view (only once, for first config entry)
+    # HTTP views live for the lifetime of Home Assistant, not the config entry.
     if DOMAIN not in hass.data:
         hass.data[DOMAIN] = {}
     if "image_proxy_registered" not in hass.data[DOMAIN]:
         await async_setup_image_proxy(hass)
         hass.data[DOMAIN]["image_proxy_registered"] = True
+    if "stream_proxy_registered" not in hass.data[DOMAIN]:
+        await async_setup_stream_proxy(hass)
+        hass.data[DOMAIN]["stream_proxy_registered"] = True
 
     # Set up services (only once, for first config entry)
     await async_setup_services(hass)
