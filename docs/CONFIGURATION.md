@@ -191,7 +191,7 @@ in the table above.
 
 ## YAML Configuration (Optional)
 
-The integration supports YAML configuration for initial setup, which is then imported into the UI-based config entry. Most users should use the UI configuration above instead.
+Use the UI for normal setup. You can also import connection settings from YAML or use YAML to configure an artwork access policy for an existing server.
 
 > **Note:** YAML imports connection settings only. Advanced options (device filtering, transcoding, entity prefixes) must be configured through **Settings** → **Devices & Services** → **Emby Media** → **Configure** after setup.
 
@@ -213,6 +213,38 @@ emby_api_key: your-api-key-here
 ```
 
 After restarting Home Assistant, the YAML configuration is imported as a config entry. You can then modify advanced options through the UI.
+
+### Artwork Access by Home Assistant User
+
+Use `artwork_access` to control access to images served by the Emby Media integration's artwork proxy. Each policy is keyed by the **Emby server ID**; the `profiles` mapping pairs **Home Assistant user IDs** with **Emby user profile IDs** on that server.
+
+```yaml
+embymedia:
+  artwork_access:
+    "YOUR_EMBY_SERVER_ID":
+      allow_unmapped_users: false
+      allow_shared_urls: false
+      profiles:
+        "HA_USER_ID": "EMBY_PROFILE_ID"
+```
+
+For a server added through the Home Assistant UI, use this block by itself. If you use legacy YAML connection settings, add `artwork_access` alongside `host` and `api_key` under the existing `embymedia` key. The policy stays in YAML and is not imported into the config entry. Check the configuration and **restart Home Assistant** after changes; reloading the entry does not reread YAML. Invalid policy settings prevent the integration from loading rather than silently falling back to unrestricted compatibility behavior.
+
+| Setting | Default | What it controls |
+|---------|---------|------------------|
+| `profiles` | `{}` | An authenticated request from a mapped Home Assistant user is allowed only if Emby confirms the item is visible to the matching enabled Emby profile. There is no fallback if visibility cannot be confirmed. |
+| `allow_unmapped_users` | `true` | An authenticated Home Assistant user without a mapping can get artwork without a per-profile Emby visibility check. Set to `false` to require mappings for these requests. |
+| `allow_shared_urls` | `true` | Valid Home Assistant signed image URLs without separate viewer authentication may display artwork without a per-profile check. The signature authenticates the URL, not the viewer. Set to `false` to deny such requests, even when the URL signer has a mapping. Dashboard artwork that uses these URLs will be missing. |
+
+Servers without a policy keep the existing Home Assistant-authenticated artwork behavior. For a restricted library, set **both** flags to `false`, map each authorized user to a least-privilege Emby profile, and verify the results with those users. These settings affect only images served through this integration's proxy. They do not change Emby permissions, direct Emby access, video streams, media browsing, or which metadata Home Assistant entities expose.
+
+**Finding IDs:**
+
+- **Emby server ID:** In Home Assistant, download diagnostics for the Emby Media integration entry and look for `server_info.server_id`. Use the ID, not the server name, hostname, or Home Assistant config entry ID.
+- **Home Assistant user ID:** In **Settings → People**, identify the person linked to the login. In **Developer Tools → States**, find that person's `person.*` entity and copy its `user_id` attribute. Do not use the entity ID or display name.
+- **Emby profile ID:** In your Emby server's admin dashboard, open **Users** and select the local user. Copy only the user ID from the user-edit page's address if shown. Alternatively, use your server's authenticated Emby API `GET /Users` and read the matching user's `Id`; keep authentication in an `X-Emby-Token` header, not in the URL. Never share API keys, tokens, complete diagnostic files, or full signed image URLs.
+
+Copy IDs exactly, including case. The YAML accepts strings of 1–128 ASCII letters, digits, underscores, or hyphens. Quoting IDs prevents numeric-looking ones from being read as numbers.
 
 ---
 
@@ -236,7 +268,7 @@ If your Emby server has multiple users:
 2. This affects which libraries are visible
 3. User-specific restrictions apply
 
-Media browsing, the media player's browse and search, and media-source audio resolution use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to remove and re-add the Emby integration entry and choose a user during setup; it does not fall back to another user. Video stream resolution and artwork are not yet scoped to the configured user (follow-up issue #401). Service calls that omit an explicit user ID also still use the entity's session user (#401).
+Media browsing, the media player's browse and search, and media-source audio resolution use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to remove and re-add the Emby integration entry and choose a user during setup; it does not fall back to another user. Video stream resolution is not scoped to the configured user (follow-up issue #401). To restrict proxy artwork separately by Home Assistant user, see [Artwork Access by Home Assistant User](#artwork-access-by-home-assistant-user). Service calls that omit an explicit user ID also still use the entity's session user (#401).
 
 ---
 

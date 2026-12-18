@@ -2,7 +2,7 @@
 
 Clients never receive the Emby server API key. Image URLs handed to clients
 are HA-signed paths to this view (see ``async_sign_image_path``). The view
-requires a valid HA signature and fetches the image from Emby server-side,
+requires HA authentication and fetches the image from Emby server-side,
 sending the key in the ``X-Emby-Token`` header.
 
 Successful, fully buffered artwork is reused from a byte-bounded cache keyed by
@@ -25,7 +25,10 @@ from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.http import KEY_HASS
 
+from .artwork_authorization import async_get_artwork_scope
+from .artwork_policy import get_artwork_policy
 from .const import DOMAIN, HEADER_AUTHORIZATION
 from .image_cache import (
     ARTWORK_CACHE_MAX_ENTRY_BYTES,
@@ -78,6 +81,7 @@ _PROXY_URL_TEMPLATE: Final = "/api/embymedia/image/{server_id}/{item_id}/{image_
 
 # Error replies: a fixed, body-free status text. Never the upstream bytes.
 _ERROR_HEADERS: Final = {"Cache-Control": "no-store"}
+_PRIVATE_NO_STORE: Final = "private, no-store"
 
 
 def async_sign_image_path(
@@ -120,16 +124,17 @@ async def async_setup_image_proxy(hass: HomeAssistant) -> None:
     _LOGGER.debug("Emby image proxy view registered")
 
 
-def _error_response(status: int, text: str) -> web.Response:
+def _error_response(status: int, text: str, *, configured: bool = False) -> web.Response:
     """Return a small, uncached, body-free error reply."""
-    return web.Response(status=status, text=text, headers=_ERROR_HEADERS)
+    headers = {"Cache-Control": _PRIVATE_NO_STORE} if configured else _ERROR_HEADERS
+    return web.Response(status=status, text=text, headers=headers)
 
 
 class EmbyImageProxyView(HomeAssistantView):
     """Proxy view for Emby images.
 
-    Requests must carry a valid HA signature (``requires_auth`` makes HA
-    reject unsigned requests with 401). The Emby server key is sent to Emby
+    Requests must be authenticated by HA (e.g. by Bearer token or a valid
+    signature). The Emby server key is sent to Emby
     in the ``X-Emby-Token`` header and is never placed in a URL.
 
     URL pattern: /api/embymedia/image/{server_id}/{item_id}/{image_type}
@@ -160,14 +165,42 @@ class EmbyImageProxyView(HomeAssistantView):
         Returns:
             A response with the image data or a small error reply.
         """
-        if not _IMAGE_TYPE_RE.fullmatch(image_type) or not _ITEM_ID_RE.fullmatch(item_id):
-            return _error_response(HTTPStatus.BAD_REQUEST, "Invalid image request")
-
-        hass: HomeAssistant = getattr(self, "hass", None) or request.app["hass"]
-
+        hass: HomeAssistant = getattr(self, "hass", None) or request.app[KEY_HASS]
         coordinator = self._find_coordinator(hass, server_id)
+        # Resolve legacy entry-id URLs to the actual server's policy, too.
+        canonical_id = getattr(coordinator, "server_id", None)
+        policy = get_artwork_policy(
+            hass, canonical_id if isinstance(canonical_id, str) else server_id
+        )
+        configured = policy is not None
+
+        if not _IMAGE_TYPE_RE.fullmatch(image_type) or not _ITEM_ID_RE.fullmatch(item_id):
+            return _error_response(
+                HTTPStatus.BAD_REQUEST, "Invalid image request", configured=configured
+            )
+
         if coordinator is None:
-            return _error_response(HTTPStatus.NOT_FOUND, f"Server {server_id} not found")
+            return _error_response(
+                HTTPStatus.NOT_FOUND, f"Server {server_id} not found", configured=configured
+            )
+
+        if policy is not None:
+            policy_scope = await async_get_artwork_scope(
+                hass,
+                request,
+                policy,
+                async_get_clientsession(hass),
+                coordinator.client.base_url,
+                coordinator.client.api_key,
+                item_id,
+            )
+            if policy_scope is None:
+                return _error_response(
+                    HTTPStatus.FORBIDDEN, "Artwork not permitted", configured=True
+                )
+            scope = policy_scope
+        else:
+            scope = _requesting_user_scope(request)
 
         emby_url = self._build_emby_url(
             coordinator.client.base_url,
@@ -178,7 +211,7 @@ class EmbyImageProxyView(HomeAssistantView):
         has_tag = "tag" in request.query
         key = ArtworkKey(
             server_id=server_id,
-            user_id=_requesting_user_scope(request),
+            user_id=scope,
             item_id=item_id,
             image_type=image_type,
             variant=_variant(request.query),
@@ -193,27 +226,41 @@ class EmbyImageProxyView(HomeAssistantView):
         except aiohttp.ClientError as err:
             _LOGGER.warning("Network error fetching image from Emby: %s", err)
             return _error_response(
-                HTTPStatus.BAD_GATEWAY, "Network error fetching image from Emby server"
+                HTTPStatus.BAD_GATEWAY,
+                "Network error fetching image from Emby server",
+                configured=configured,
             )
         except TimeoutError:
             _LOGGER.warning("Timeout fetching image from Emby")
             return _error_response(
-                HTTPStatus.GATEWAY_TIMEOUT, "Timeout fetching image from Emby server"
+                HTTPStatus.GATEWAY_TIMEOUT,
+                "Timeout fetching image from Emby server",
+                configured=configured,
             )
         except OSError as err:
             _LOGGER.warning("OS error fetching image from Emby: %s", err)
-            return _error_response(HTTPStatus.BAD_GATEWAY, "Error fetching image from Emby server")
+            return _error_response(
+                HTTPStatus.BAD_GATEWAY,
+                "Error fetching image from Emby server",
+                configured=configured,
+            )
 
         if outcome.status == HTTPStatus.OK:
             headers = self._build_response_headers(outcome.content_type, has_tag)
+            if configured:
+                headers["Cache-Control"] = _PRIVATE_NO_STORE
             if outcome.body is not None:
                 return web.Response(status=HTTPStatus.OK, body=outcome.body, headers=headers)
             # Oversized success: stream it through uncached, as before (#374).
             return await self._async_stream_oversized(hass, coordinator, emby_url, request, headers)
 
         if outcome.status == HTTPStatus.BAD_GATEWAY:
-            return _error_response(HTTPStatus.BAD_GATEWAY, "Unexpected redirect from Emby server")
-        return _error_response(outcome.status, "Image unavailable")
+            return _error_response(
+                HTTPStatus.BAD_GATEWAY,
+                "Unexpected redirect from Emby server",
+                configured=configured,
+            )
+        return _error_response(outcome.status, "Image unavailable", configured=configured)
 
     async def _async_stream_oversized(
         self,
@@ -236,11 +283,14 @@ class EmbyImageProxyView(HomeAssistantView):
             # Only a 200 may be streamed. Any other status (error or redirect) gets a
             # small, body-free reply; the upstream body is never relayed (#374 c).
             if response.status != HTTPStatus.OK:
+                configured = headers["Cache-Control"] == _PRIVATE_NO_STORE
                 if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
                     return _error_response(
-                        HTTPStatus.BAD_GATEWAY, "Unexpected redirect from Emby server"
+                        HTTPStatus.BAD_GATEWAY,
+                        "Unexpected redirect from Emby server",
+                        configured=configured,
                     )
-                return _error_response(response.status, "Image unavailable")
+                return _error_response(response.status, "Image unavailable", configured=configured)
             stream_response = web.StreamResponse(status=HTTPStatus.OK, headers=headers)
             await stream_response.prepare(request)
             async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
