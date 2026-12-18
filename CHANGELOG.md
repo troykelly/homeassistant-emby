@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-18
+
+### Added
+- Recover an existing Emby connection and select a named browsing profile with Home Assistant's native Reconfigure flow. The flow verifies that the endpoint belongs to the same Emby server and preserves the existing entry and unrelated options ([#588](https://github.com/troykelly/homeassistant-emby/issues/588), [PR #618](https://github.com/troykelly/homeassistant-emby/pull/618)).
+
+### Fixed
+- Saving integration options preserves the legacy browsing profile and options outside the form. Explicit clearing of bitrate and device fields still works ([#585](https://github.com/troykelly/homeassistant-emby/issues/585), [PR #609](https://github.com/troykelly/homeassistant-emby/pull/609)).
+- Register the signed stream proxy with Home Assistant so media-source audio and video can resolve independently of an Emby player. Signed range requests no longer fail because the proxy route is missing ([#610](https://github.com/troykelly/homeassistant-emby/issues/610), [PR #613](https://github.com/troykelly/homeassistant-emby/pull/613)).
+- Native Media browse now reports an actionable `BrowseError` (not `Unresolvable`) when a server or browsing profile is unavailable, disabled or cannot be verified, or when no profile is selected. The integration never borrows the user of an active client. A successfully retrieved, genuinely empty folder still appears empty ([#596](https://github.com/troykelly/homeassistant-emby/issues/596), [PR #619](https://github.com/troykelly/homeassistant-emby/pull/619)).
+
+### Upgrade notes
+- To restore browsing, go to **Settings → Devices & services → Emby Media**, open the server entry's three-dot menu and select **Reconfigure**. Confirm the connection and select a named Emby browsing profile. No active Emby player or session is necessary. Select **No browsing profile** only if you want library browsing off.
+- Use the final Emby API URL directly: enter the hostname or IP in **Host**, and set its port and **Use HTTPS** to match the final endpoint. If HTTP redirects to HTTPS, configure HTTPS directly. Emby API, artwork and stream requests do not follow redirects; configure reverse proxies to serve those paths without redirects. Re-enter the API key when the host, port or HTTPS setting changes, or when turning off HTTPS certificate verification. A different Emby server requires a separate entry.
+- Home Assistant Media browsing uses the selected Emby profile. Discovery sensors, when enabled, use that profile or cover all Emby users if no profile is selected. These are different from the per-Home Assistant-user artwork access policy (`embymedia.artwork_access`), which applies only to the artwork proxy and does not restrict streams, browsing or exposed entity metadata. A browsing profile is not a substitute for that policy.
+- Renderer clients must send the Home Assistant-signed stream URL without an extra `Authorization` header or Emby authentication header. Home Assistant validates the signed URL and supplies the Emby API key to the upstream server; clients do not need either credential.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum, with Python 3.14.2 or later. Each of the four merged changes was tested offline on minimum Core. The stream and browse repairs were also tested on Core 2026.12.2, the stable acceptance lane. These are repair-level results, not tests of the published v0.12.0 artifact.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server and named profile on both Core acceptance lanes. Signed audio and movie range requests returned HTTP 206 with 1,024 bytes (PR #613), and headless Media browse traversed 152 nodes with 14 playable leaves (PR #619). These source tests did not exercise a playback target or install the release ZIP.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Unscoped universal audio can still fail: Emby Server 4.10.2.0 returned HTTP 500 when no `UserId` was present even though Home Assistant accepted the signed request. Select a named profile ([#612](https://github.com/troykelly/homeassistant-emby/issues/612)).
+- Generic Emby `Video` (home video) leaves can still appear without the ability to play or expand them in either Media browse route. The separate fix for generic video is not included ([#621](https://github.com/troykelly/homeassistant-emby/issues/621)).
+- Movie and TV `#` filters can include alphabetical titles, and entity media-player browsing can stop at the first 100 results. Corrections to filtering and entity pagination are not included ([#597](https://github.com/troykelly/homeassistant-emby/issues/597)).
+- Native Home Assistant Media failure alerts have insufficient contrast in the tested Core 2026.12.2 frontend, and keyboard focus can be lost after Reconfigure validation. Use the integration entry's Reconfigure menu directly to recover your profile; these frontend findings remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.11.1] - 2026-12-18
 
 ### Supported versions
@@ -832,7 +860,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.9.21...v0.10.0
