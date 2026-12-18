@@ -270,6 +270,10 @@ tests/
 
 ## Maintainer Notes
 
+### Verify Marketplace delivery
+
+After publishing a stable release, follow the [Marketplace release acceptance procedure](docs/marketplace-release-acceptance.md) to confirm that native Marketplace discovers the update and downloads the correct public release asset.
+
 ### Required Repository Secrets
 
 | Secret | Purpose | How to Create |
