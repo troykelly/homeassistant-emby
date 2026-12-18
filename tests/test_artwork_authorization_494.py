@@ -19,6 +19,7 @@ from homeassistant.components.http.const import KEY_HASS
 from homeassistant.helpers.http import KEY_AUTHENTICATED, request_handler_factory
 
 from custom_components.embymedia import image_proxy
+from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import DOMAIN
 from tests.ha_test_support import MockConfigEntry
 
@@ -31,7 +32,7 @@ PROFILE = "profile-1"
 OTHER_PROFILE = "profile_2"
 ITEM = "art-1"
 PATH = f"/api/embymedia/image/{SERVER}/{ITEM}/Primary"
-BASE = "http://emby.local:8096/emby"
+BASE = "https://emby.local:8920"
 SECRET = "api-secret"
 USER = {"Id": PROFILE, "Policy": {"IsDisabled": False}}
 VISIBLE = {"Items": [{"Id": ITEM, "Type": "MusicAlbum"}]}
@@ -47,6 +48,10 @@ class Scenario:
         self.app = web.Application()
         self.app[KEY_HASS] = hass
         self.view = image_proxy.EmbyImageProxyView()
+        self.coordinator = SimpleNamespace(
+            server_id=SERVER, client=EmbyClient("emby.local", 8920, SECRET, ssl=True)
+        )
+        self.configured = True
         self.policy = SimpleNamespace(
             profiles={viewers[0].user.id: PROFILE},
             allow_unmapped_users=True,
@@ -117,15 +122,11 @@ async def scenario(
     await async_setup_auth(hass, instance.app)
     entry = MockConfigEntry(domain=DOMAIN, unique_id="legacy-alias")
     entry.add_to_hass(hass)
-    entry.runtime_data = SimpleNamespace(
-        session_coordinator=SimpleNamespace(
-            server_id=SERVER, client=SimpleNamespace(base_url=BASE, api_key=SECRET)
-        )
-    )
+    entry.runtime_data = SimpleNamespace(session_coordinator=instance.coordinator)
     monkeypatch.setattr(
         image_proxy,
         "get_artwork_policy",
-        lambda hass, server: instance.policy if server == SERVER else None,
+        lambda hass, server: instance.policy if instance.configured and server == SERVER else None,
     )
 
     def get(url: str, **kwargs: object) -> MagicMock:
@@ -301,9 +302,14 @@ async def test_configured_policy_cannot_be_bypassed_by_legacy_alias(scenario: Sc
     scenario.images.assert_not_called()
 
 
+@pytest.mark.parametrize("verify_ssl", [None, False])
 async def test_oversized_artwork_still_authorized_and_private(
-    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch, verify_ssl: bool | None
 ) -> None:
+    if verify_ssl is not None:
+        scenario.coordinator.client = EmbyClient(
+            "emby.local", 8920, SECRET, ssl=True, verify_ssl=verify_ssl
+        )
     monkeypatch.setattr(image_proxy, "ARTWORK_CACHE_MAX_ENTRY_BYTES", 1)
     prepare, write, eof = AsyncMock(), AsyncMock(), AsyncMock()
     monkeypatch.setattr(web.StreamResponse, "prepare", prepare)
@@ -317,3 +323,15 @@ async def test_oversized_artwork_still_authorized_and_private(
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
     assert scenario.images.call_count == 2
     prepare.assert_awaited_once()
+    expected = verify_ssl is not False
+    for request in scenario.lookup.call_args_list + scenario.images.call_args_list:
+        assert request.kwargs.get("ssl", True) is expected
+
+
+async def test_unconfigured_artwork_keeps_verified_tls(scenario: Scenario) -> None:
+    """The legacy proxy behavior does not depend on the client override."""
+    scenario.configured = False
+    scenario.coordinator.client = EmbyClient("emby.local", 8920, SECRET, ssl=True, verify_ssl=False)
+    assert (await scenario.get(0)).status == HTTPStatus.OK
+    assert scenario.images.call_args.kwargs.get("ssl", True) is True
+    scenario.lookup.assert_not_called()

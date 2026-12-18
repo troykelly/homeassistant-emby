@@ -191,6 +191,11 @@ class EmbyClient:
         return self._ssl
 
     @property
+    def verify_ssl(self) -> bool:
+        """Return whether to verify the server's TLS certificate."""
+        return self._verify_ssl
+
+    @property
     def base_url(self) -> str:
         """Return the base URL for API requests.
 

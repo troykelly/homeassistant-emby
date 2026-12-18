@@ -190,8 +190,7 @@ class EmbyImageProxyView(HomeAssistantView):
                 request,
                 policy,
                 async_get_clientsession(hass),
-                coordinator.client.base_url,
-                coordinator.client.api_key,
+                coordinator.client,
                 item_id,
             )
             if policy_scope is None:
@@ -209,6 +208,7 @@ class EmbyImageProxyView(HomeAssistantView):
             dict(request.query),
         )
         has_tag = "tag" in request.query
+        verify_ssl = coordinator.client.verify_ssl if configured else True
         key = ArtworkKey(
             server_id=server_id,
             user_id=scope,
@@ -219,7 +219,9 @@ class EmbyImageProxyView(HomeAssistantView):
         )
 
         async def _fetch() -> ArtworkOutcome:
-            return await self._async_fetch_upstream(hass, coordinator, emby_url)
+            return await self._async_fetch_upstream(
+                hass, coordinator, emby_url, verify_ssl=verify_ssl
+            )
 
         try:
             outcome = await get_artwork_cache(hass).get_or_fetch(key, _fetch)
@@ -252,7 +254,9 @@ class EmbyImageProxyView(HomeAssistantView):
             if outcome.body is not None:
                 return web.Response(status=HTTPStatus.OK, body=outcome.body, headers=headers)
             # Oversized success: stream it through uncached, as before (#374).
-            return await self._async_stream_oversized(hass, coordinator, emby_url, request, headers)
+            return await self._async_stream_oversized(
+                hass, coordinator, emby_url, request, headers, verify_ssl=verify_ssl
+            )
 
         if outcome.status == HTTPStatus.BAD_GATEWAY:
             return _error_response(
@@ -269,6 +273,8 @@ class EmbyImageProxyView(HomeAssistantView):
         emby_url: str,
         request: web.Request,
         headers: dict[str, str],
+        *,
+        verify_ssl: bool,
     ) -> web.StreamResponse:
         """Stream an oversized 200 body to the client without buffering or caching."""
         session = async_get_clientsession(hass)
@@ -279,6 +285,7 @@ class EmbyImageProxyView(HomeAssistantView):
             headers=upstream_headers,
             timeout=timeout,
             allow_redirects=False,
+            ssl=verify_ssl,
         ) as response:
             # Only a 200 may be streamed. Any other status (error or redirect) gets a
             # small, body-free reply; the upstream body is never relayed (#374 c).
@@ -303,6 +310,8 @@ class EmbyImageProxyView(HomeAssistantView):
         hass: HomeAssistant,
         coordinator: EmbyDataUpdateCoordinator,
         emby_url: str,
+        *,
+        verify_ssl: bool,
     ) -> ArtworkOutcome:
         """Fetch one artwork variant from Emby, reading a bounded body only.
 
@@ -318,6 +327,7 @@ class EmbyImageProxyView(HomeAssistantView):
             headers=headers,
             timeout=timeout,
             allow_redirects=False,
+            ssl=verify_ssl,
         ) as response:
             content_type = response.headers.get("Content-Type", "application/octet-stream")
             if response.status == HTTPStatus.OK:
