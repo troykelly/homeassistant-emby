@@ -70,14 +70,12 @@ def discovery_client() -> MagicMock:
     client.async_get_resumable_items = AsyncMock(return_value=[])
     client.async_get_latest_media = AsyncMock(return_value=[])
     client.async_get_suggestions = AsyncMock(return_value=[])
-    client.async_get_all_user_counts = AsyncMock(
-        return_value={
-            "favorites_count": 3,
-            "played_count": 4,
-            "resumable_count": 5,
-            "playlist_count": 6,
-        }
-    )
+
+    async def item_count(*, user_id: str, filters: str) -> int:
+        return {"IsFavorite": 3, "IsPlayed": 4, "IsResumable": 5}[filters]
+
+    client.async_get_user_item_count = AsyncMock(side_effect=item_count)
+    client.async_get_playlist_count = AsyncMock(return_value=6)
     return client
 
 
@@ -131,7 +129,7 @@ def _discovery_leaf_calls(client: MagicMock) -> dict[str, int]:
         "continue_watching": client.async_get_resumable_items.await_count,
         "recently_added": client.async_get_latest_media.await_count,
         "suggestions": client.async_get_suggestions.await_count,
-        "user_counts": client.async_get_all_user_counts.await_count,
+        "user_counts": client.async_get_playlist_count.await_count,
     }
 
 
@@ -261,7 +259,7 @@ class TestDiscoveryFamilyFetchGating:
         """Enabling one more family fetches it once and fills its data."""
         before = _discovery(discovery_client, frozenset({DiscoveryFamily.NEXT_UP}))
         await before._async_update_data()
-        assert discovery_client.async_get_all_user_counts.await_count == 0
+        assert discovery_client.async_get_playlist_count.await_count == 0
 
         after = _discovery(
             discovery_client,
@@ -269,7 +267,7 @@ class TestDiscoveryFamilyFetchGating:
         )
         data = await after._async_update_data()
 
-        assert discovery_client.async_get_all_user_counts.await_count == 1
+        assert discovery_client.async_get_playlist_count.await_count == 1
         assert data["user_counts"]["favorites_count"] == 3
         assert data["user_counts"]["playlist_count"] == 6
 

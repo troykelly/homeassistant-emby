@@ -14,7 +14,6 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import async_track_state_change_event
 
-from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
     CONF_API_KEY,
     CONF_ENABLE_WEBSOCKET,
@@ -26,7 +25,6 @@ from custom_components.embymedia.const import (
     EmbyRuntimeData,
     EmbyServerInfo,
     NextUpItem,
-    UserCountsResult,
 )
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
@@ -113,9 +111,6 @@ class TestSetupEntry:
                 count_finished.set()
             return 4
 
-        async def fetch_all_counts(user_id: str) -> UserCountsResult:
-            return await EmbyClient.async_get_all_user_counts(client, user_id)
-
         with (
             patch("custom_components.embymedia.EmbyClient", autospec=True) as client_class,
             patch.object(
@@ -150,7 +145,6 @@ class TestSetupEntry:
             client.async_get_playlist_count = AsyncMock(return_value=0)
             client.async_get_next_up = AsyncMock(side_effect=fetch_next_up)
             client.async_get_user_item_count = AsyncMock(side_effect=fetch_count)
-            client.async_get_all_user_counts = AsyncMock(side_effect=fetch_all_counts)
 
             try:
                 assert await asyncio.wait_for(hass.config_entries.async_setup(entry.entry_id), 10)
@@ -176,6 +170,7 @@ class TestSetupEntry:
 
                 coordinators = entry.runtime_data.discovery_coordinators
                 assert coordinators is not None
+                assert len({id(c._request_slots) for c in coordinators.values()}) == 1
                 if cancel_on_unload:
                     assert len(coordinators) == 4
                     await asyncio.wait_for(two_counts_started.wait(), 5)
@@ -203,8 +198,8 @@ class TestSetupEntry:
                     assert state is not None and state.state == "4"
                     assert count_finished.is_set() and not count_cancelled.is_set()
                     if not configured_user:
-                        assert not coordinators["failed-user"].last_update_success
-                        assert coordinators["failed-user"].data is None
+                        assert coordinators["failed-user"].last_update_success
+                        assert coordinators["failed-user"].data["next_up"] == []
                     assert await hass.config_entries.async_unload(entry.entry_id)
             finally:
                 release_count.set()
