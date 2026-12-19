@@ -718,3 +718,73 @@ async def test_concurrent_discovery_read_reuses_the_follow_up_snapshot(
 
     assert first.result()["next_up"][0]["Id"] == second.result() == "fresh"
     assert calls == 2
+
+
+@pytest.mark.parametrize("completion", ["result", "cancel_child", "cancel_refresh"])
+async def test_public_discovery_refresh_does_not_publish_after_shutdown(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock, completion: str
+) -> None:
+    """HA refresh and its listeners must not revive a shut-down coordinator."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    mock_client.async_get_next_up.return_value = [{"Id": "initial", "Name": "Episode"}]
+    await coordinator.async_refresh()
+    listener = MagicMock()
+    unsubscribe = coordinator.async_add_listener(listener)
+    mock_client.async_get_next_up.return_value = [{"Id": "latest", "Name": "Episode"}]
+    coordinator.on_library_changed()
+    await coordinator.async_refresh()
+    listener.assert_called_once_with()
+    listener.reset_mock()
+    initial = coordinator.data
+    started = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+    children: list[asyncio.Task[object]] = []
+
+    async def fetch(*, user_id: str) -> list[NextUpItem]:
+        current = asyncio.current_task()
+        assert current is not None
+        children.append(current)
+        started.set()
+        try:
+            await release.wait()
+            return [{"Id": "stale", "Name": "Episode"}]
+        finally:
+            stopped.set()
+
+    mock_client.async_get_next_up.reset_mock()
+    mock_client.async_get_next_up.side_effect = fetch
+    coordinator.on_library_changed()
+    task = asyncio.create_task(coordinator.async_refresh())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        coordinator.on_library_changed()
+        await coordinator.async_shutdown()
+        if completion == "cancel_child":
+            children[0].cancel()
+        elif completion == "cancel_refresh":
+            task.cancel()
+        else:
+            release.set()
+
+        if completion == "cancel_refresh":
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            await asyncio.wait_for(task, 2)
+
+        assert stopped.is_set()
+        assert coordinator.data == initial
+        listener.assert_not_called()
+        assert coordinator.get_cache_stats()["entries"] == 0
+        assert coordinator._unsub_refresh is None
+        await coordinator.async_request_refresh()
+        await coordinator.async_refresh()
+        assert mock_client.async_get_next_up.await_count == 1
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+        unsubscribe()
+        await coordinator.async_shutdown()

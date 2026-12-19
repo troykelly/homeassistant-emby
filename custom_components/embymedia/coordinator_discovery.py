@@ -11,7 +11,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -248,6 +248,12 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         await super().async_shutdown()
         self.update_interval = None  # type: ignore[misc]
         self._discovery_cache.clear()
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Do not notify sensors about a refresh completed during shutdown."""
+        if not self._shutdown_requested:
+            super().async_update_listeners()
 
     async def _fetch_or_skip[T](
         self,
