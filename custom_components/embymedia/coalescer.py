@@ -115,7 +115,8 @@ class RequestCoalescer:
         self._total_requests += 1
 
         flight = self._in_flight.get(key)
-        if flight is None:
+        # A completed producer's cleanup callback may not have run yet.
+        if flight is None or flight.task.done():
             flight = self._start(key, fetch_func)
         else:
             self._coalesced_requests += 1

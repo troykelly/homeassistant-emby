@@ -670,8 +670,11 @@ class EmbyClient:
         )
         return True
 
-    async def async_get_users(self) -> list[EmbyUser]:
+    async def async_get_users(self, *, coalesce: bool = False) -> list[EmbyUser]:
         """Get list of users.
+
+        Args:
+            coalesce: Share overlapping browse profile reads on this client only.
 
         Returns:
             List of user objects.
@@ -680,7 +683,11 @@ class EmbyClient:
             EmbyConnectionError: Connection failed.
             EmbyAuthenticationError: API key is invalid.
         """
-        response = await self._request(HTTP_GET, ENDPOINT_USERS)
+        response = (
+            await self._coalesced_request(HTTP_GET, ENDPOINT_USERS)
+            if coalesce
+            else await self._request(HTTP_GET, ENDPOINT_USERS)
+        )
         return response  # type: ignore[return-value]
 
     async def async_get_browsing_profiles(self) -> list[EmbyBrowsingProfile]:

@@ -951,23 +951,24 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             SearchMedia with list of matching BrowseMedia results.
         """
-        user_id = get_configured_user_id(self.coordinator.config_entry)
-        if user_id is None:
+        if not query.search_query.strip():
             return SearchMedia(result=[])
-        await self._async_ensure_user_exists(user_id)
-
-        coordinator: EmbyDataUpdateCoordinator = self.coordinator
-        client = coordinator.client
 
         # Issue #453: the same type mapping media-source search uses (one table).
         allowed_types = emby_types_for_search(query)
         if allowed_types is not None and not allowed_types:
             # Contradictory filters (for example music with a movie class) match nothing.
             return SearchMedia(result=[])
+
+        user_id = get_configured_user_id(self.coordinator.config_entry)
+        if user_id is None:
+            return SearchMedia(result=[])
+        await self._async_ensure_user_exists(user_id)
+
         include_item_types = ",".join(sorted(allowed_types)) if allowed_types is not None else None
 
         # Perform search
-        items = await client.async_search_items(
+        items = await self.coordinator.client.async_search_items(
             user_id=user_id,
             search_term=query.search_query,
             include_item_types=include_item_types,
