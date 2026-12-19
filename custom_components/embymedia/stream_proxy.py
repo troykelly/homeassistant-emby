@@ -70,6 +70,12 @@ _KIND_RE: Final = re.compile(r"^(?:video|audio)$")
 # regex does not allow '/' or '&' and the traversal check rejects '..'.
 _PARAM_VALUE_RE: Final = re.compile(r"^[A-Za-z0-9_,.-]{1,256}$")
 
+VIDEO_CONTAINER_MIME: Final[Mapping[str, str]] = {
+    "mp4": "video/mp4",
+    "mkv": "video/x-matroska",
+    "webm": "video/webm",
+}
+
 # Query parameters the client may supply. Anything else is dropped before the
 # upstream URL is built, so client input cannot reach Emby unvalidated.
 _FORWARDED_PARAMS: Final = frozenset(
@@ -87,6 +93,7 @@ _FORWARDED_PARAMS: Final = frozenset(
         "TranscodingContainer",
         "TranscodingProtocol",
         "MaxSampleRate",
+        "MediaSourceId",
         "PlaySessionId",
         "UserId",
         "DeviceId",
@@ -94,6 +101,16 @@ _FORWARDED_PARAMS: Final = frozenset(
 )
 
 _PROXY_URL_TEMPLATE: Final = "/api/embymedia/stream/{server_id}/{kind}/{item_id}"
+
+
+def _safe_stream_value(value: str) -> bool:
+    """Check the shared character and length limits for query values."""
+    return _PARAM_VALUE_RE.fullmatch(value) is not None and ".." not in value
+
+
+def is_valid_media_source_id(value: object) -> bool:
+    """Accept only nonempty, bounded stream tokens from PlaybackInfo."""
+    return isinstance(value, str) and _safe_stream_value(value)
 
 
 def validate_stream_params(params: dict[str, str]) -> bool:
@@ -110,7 +127,7 @@ def validate_stream_params(params: dict[str, str]) -> bool:
     for key, value in params.items():
         if key not in _FORWARDED_PARAMS:
             continue
-        if not _PARAM_VALUE_RE.fullmatch(value) or ".." in value:
+        if not _safe_stream_value(value):
             return False
     return True
 
@@ -255,7 +272,12 @@ class EmbyStreamProxyView(HomeAssistantView):
 
                 stream_response = web.StreamResponse(
                     status=response.status,
-                    headers=self._build_response_headers(response.headers),
+                    headers=self._build_response_headers(
+                        response.headers,
+                        VIDEO_CONTAINER_MIME.get(params.get("Container", ""))
+                        if kind == "video"
+                        else None,
+                    ),
                 )
                 await stream_response.prepare(request)
                 async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
@@ -333,17 +355,26 @@ class EmbyStreamProxyView(HomeAssistantView):
             return url
         return f"{url}?{urlencode(forwarded)}"
 
-    def _build_response_headers(self, upstream: Mapping[str, str]) -> dict[str, str]:
+    def _build_response_headers(
+        self, upstream: Mapping[str, str], video_mime: str | None
+    ) -> dict[str, str]:
         """Copy the media headers a player needs for progressive playback and seeking.
 
         Args:
             upstream: The upstream response headers (case-insensitive mapping).
+            video_mime: MIME type of the signed video container, when known.
 
         Returns:
             Response headers for the client.
         """
+        content_type = upstream.get("Content-Type", "application/octet-stream")
+        if (
+            video_mime
+            and content_type.partition(";")[0].strip().lower() == "application/octet-stream"
+        ):
+            content_type = video_mime
         result: dict[str, str] = {
-            "Content-Type": upstream.get("Content-Type", "application/octet-stream"),
+            "Content-Type": content_type,
             "Accept-Ranges": upstream.get("Accept-Ranges", "bytes"),
         }
         for name in ("Content-Length", "Content-Range"):

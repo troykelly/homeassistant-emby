@@ -471,6 +471,18 @@ AVI_DIRECT_SOURCE: dict[str, Any] = {
 }
 
 
+@pytest.mark.parametrize("source_id", ["", 17, "../bad", "a/b", None])
+async def test_unusable_source_id_is_not_forwarded(source_id: object) -> None:
+    """Keep compatible fallback when PlaybackInfo has no usable identifier."""
+    source = {**DIRECT_SOURCE, "Id": source_id}
+    coordinator = _coordinator({}, _playback_info(source))
+
+    await _resolve_video(coordinator)
+
+    assert "MediaSourceId" not in _stream_params(coordinator)
+    coordinator.client.async_get_playback_info.assert_awaited_once()
+
+
 class TestContainerFallbackLogged:
     """Review note (#345): an unrecognised container falls back, and says so in the log."""
 

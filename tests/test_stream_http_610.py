@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from homeassistant.components.http.auth import async_sign_path
 from homeassistant.components.media_source import async_resolve_media
 from homeassistant.config_entries import ConfigEntryState
@@ -15,6 +16,7 @@ from homeassistant.setup import async_setup_component
 
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import (
+    CONF_DIRECT_PLAY,
     CONF_ENABLE_DISCOVERY_SENSORS,
     CONF_ENABLE_WEBSOCKET,
     CONF_USER_ID,
@@ -151,6 +153,13 @@ async def test_signed_stream_route_lifecycle(
                 assert response.status == status
         assert len(calls) == 2
 
+        unsafe_source = async_sign_stream_path(
+            hass, SERVER_IDS[0], "video", "movie-1", {"MediaSourceId": "../bad"}
+        )
+        async with http_client.get(unsafe_source, headers=RANGE_HEADER) as response:
+            assert response.status == HTTPStatus.BAD_REQUEST
+        assert len(calls) == 2
+
         assert await hass.config_entries.async_reload(first.entry_id)
         assert first.state is ConfigEntryState.LOADED
         async with http_client.get(signed, headers=RANGE_HEADER) as response:
@@ -185,11 +194,24 @@ async def test_signed_stream_route_lifecycle(
         assert calls[-1][1]["headers"] == {**RANGE_HEADER, "X-Emby-Token": "second-server-key"}
 
 
+@pytest.mark.parametrize(
+    ("direct", "upstream_type", "container", "mime"),
+    [
+        (True, None, "mkv", "video/x-matroska"),
+        (True, "application/octet-stream", "mkv", "video/x-matroska"),
+        (True, "video/x-matroska", "mkv", "video/x-matroska"),
+        (False, None, "mp4", "video/mp4"),
+    ],
+)
 async def test_profiled_movie_resolves_to_signed_range_stream(
     hass: HomeAssistant,
     hass_client_no_auth: Callable[[], Awaitable[TestClient[web.Request, web.Application]]],
+    direct: bool,
+    upstream_type: str | None,
+    container: str,
+    mime: str,
 ) -> None:
-    """Resolve a movie without a player and use the resulting HA-signed URL."""
+    """Carry the selected source and output container into a signed Range request."""
     entry = MockConfigEntry(
         domain=DOMAIN,
         unique_id="movie-server",
@@ -200,6 +222,7 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
             CONF_USER_ID: "movie-profile",
         },
         options={
+            CONF_DIRECT_PLAY: direct,
             CONF_ENABLE_DISCOVERY_SENSORS: False,
             CONF_ENABLE_WEBSOCKET: False,
             CONF_VIDEO_CONTAINER: "mp4",
@@ -207,14 +230,13 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
     )
     entry.add_to_hass(hass)
     body = b"v" * 1024
+    upstream_headers = {"Content-Range": "bytes 0-1023/4096", "Content-Length": str(len(body))}
+    if upstream_type:
+        upstream_headers["Content-Type"] = upstream_type
     session, calls = _session_returning(
         _upstream(
             status=HTTPStatus.PARTIAL_CONTENT,
-            headers={
-                "Content-Type": "video/mp4",
-                "Content-Range": "bytes 0-1023/4096",
-                "Content-Length": str(len(body)),
-            },
+            headers=upstream_headers,
             chunks=[body],
         )
     )
@@ -235,7 +257,15 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         client.async_get_playback_info = AsyncMock(
             return_value={
                 "MediaSources": [
-                    {"Id": "source-1", "Container": "mp4", "SupportsDirectPlay": True}
+                    {"Id": "unusable-first", "Container": "mp4"},
+                    {
+                        "Id": "chosen-source",
+                        "Container": "mkv",
+                        "SupportsDirectPlay": True,
+                        "SupportsTranscoding": True,
+                        "DirectStreamUrl": "https://other.invalid/not-the-stream",
+                        "TranscodingUrl": "https://other.invalid/not-the-stream",
+                    },
                 ],
                 "PlaySessionId": "movie-session",
             }
@@ -250,12 +280,20 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         resolved = await async_resolve_media(
             hass, f"media-source://{DOMAIN}/movie-server/movie/movie-1", None
         )
-        assert resolved.mime_type == "video/mp4"
+        assert resolved.mime_type == mime
         assert resolved.url.startswith("/api/embymedia/stream/movie-server/video/movie-1?")
-        assert "authSig" in parse_qs(urlsplit(resolved.url).query)
+        signed_query = parse_qs(urlsplit(resolved.url).query)
+        assert "authSig" in signed_query
+        assert "movie-key" not in resolved.url
+        assert signed_query["MediaSourceId"] == ["chosen-source"]
+        assert signed_query["Container"] == [container]
         assert client.async_get_playback_info.call_args.args == ("movie-1", "movie-profile")
 
         http_client = await hass_client_no_auth()
+        tampered = resolved.url.replace("chosen-source", "different-source")
+        async with http_client.get(tampered, headers=RANGE_HEADER) as response:
+            assert response.status == HTTPStatus.UNAUTHORIZED
+
         async with http_client.get(resolved.url, headers=RANGE_HEADER) as response:
             assert response.status == HTTPStatus.PARTIAL_CONTENT
             assert response.headers["Content-Range"] == "bytes 0-1023/4096"
@@ -268,9 +306,11 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
             upstream._replace(query="").geturl() == "http://emby.local:8096/Videos/movie-1/stream"
         )
         assert parse_qs(upstream.query) == {
-            "Container": ["mp4"],
-            "Static": ["true"],
+            "Container": [container],
+            "MediaSourceId": ["chosen-source"],
+            "Static": [str(direct).lower()],
             "UserId": ["movie-profile"],
             "PlaySessionId": ["movie-session"],
         }
         assert kwargs["headers"] == {**RANGE_HEADER, "X-Emby-Token": "movie-key"}
+        client.async_get_playback_info.assert_awaited_once()
