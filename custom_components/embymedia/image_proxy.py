@@ -12,6 +12,7 @@ small, carry no upstream body and are never cached.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Mapping
@@ -37,6 +38,7 @@ from .image_cache import (
     ArtworkOutcome,
     get_artwork_cache,
 )
+from .proxy_stream import abort_committed_response
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -226,13 +228,16 @@ class EmbyImageProxyView(HomeAssistantView):
 
         try:
             outcome = await get_artwork_cache(hass).get_or_fetch(key, _fetch)
-        except aiohttp.ClientError as err:
-            _LOGGER.warning("Network error fetching image from Emby: %s", err)
-            return _error_response(
-                HTTPStatus.BAD_GATEWAY,
-                "Network error fetching image from Emby server",
-                configured=configured,
-            )
+            if outcome.status == HTTPStatus.OK:
+                headers = self._build_response_headers(outcome.content_type, has_tag)
+                if configured:
+                    headers["Cache-Control"] = _PRIVATE_NO_STORE
+                if outcome.body is not None:
+                    return web.Response(status=HTTPStatus.OK, body=outcome.body, headers=headers)
+                # Oversized success: stream it through uncached, as before (#374).
+                return await self._async_stream_oversized(
+                    hass, coordinator, emby_url, request, headers, verify_ssl=verify_ssl
+                )
         except TimeoutError:
             _LOGGER.warning("Timeout fetching image from Emby")
             return _error_response(
@@ -240,23 +245,16 @@ class EmbyImageProxyView(HomeAssistantView):
                 "Timeout fetching image from Emby server",
                 configured=configured,
             )
-        except OSError as err:
-            _LOGGER.warning("OS error fetching image from Emby: %s", err)
+        except (aiohttp.ClientError, OSError) as err:
+            _LOGGER.warning("Error fetching image from Emby: %s", type(err).__name__)
             return _error_response(
                 HTTPStatus.BAD_GATEWAY,
-                "Error fetching image from Emby server",
+                (
+                    "Network error fetching image from Emby server"
+                    if isinstance(err, aiohttp.ClientError)
+                    else "Error fetching image from Emby server"
+                ),
                 configured=configured,
-            )
-
-        if outcome.status == HTTPStatus.OK:
-            headers = self._build_response_headers(outcome.content_type, has_tag)
-            if configured:
-                headers["Cache-Control"] = _PRIVATE_NO_STORE
-            if outcome.body is not None:
-                return web.Response(status=HTTPStatus.OK, body=outcome.body, headers=headers)
-            # Oversized success: stream it through uncached, as before (#374).
-            return await self._async_stream_oversized(
-                hass, coordinator, emby_url, request, headers, verify_ssl=verify_ssl
             )
 
         if outcome.status == HTTPStatus.BAD_GATEWAY:
@@ -281,30 +279,42 @@ class EmbyImageProxyView(HomeAssistantView):
         session = async_get_clientsession(hass)
         upstream_headers = {HEADER_AUTHORIZATION: coordinator.client.api_key}
         timeout = aiohttp.ClientTimeout(total=IMAGE_FETCH_TIMEOUT)
-        async with session.get(
-            emby_url,
-            headers=upstream_headers,
-            timeout=timeout,
-            allow_redirects=False,
-            ssl=verify_ssl,
-        ) as response:
-            # Only a 200 may be streamed. Any other status (error or redirect) gets a
-            # small, body-free reply; the upstream body is never relayed (#374 c).
-            if response.status != HTTPStatus.OK:
-                configured = headers["Cache-Control"] == _PRIVATE_NO_STORE
-                if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
+        stream_response: web.StreamResponse | None = None
+        try:
+            async with session.get(
+                emby_url,
+                headers=upstream_headers,
+                timeout=timeout,
+                allow_redirects=False,
+                ssl=verify_ssl,
+            ) as response:
+                # Only a 200 may be streamed. Any other status (error or redirect) gets a
+                # small, body-free reply; the upstream body is never relayed (#374 c).
+                if response.status != HTTPStatus.OK:
+                    configured = headers["Cache-Control"] == _PRIVATE_NO_STORE
+                    if HTTPStatus.MULTIPLE_CHOICES <= response.status < HTTPStatus.BAD_REQUEST:
+                        return _error_response(
+                            HTTPStatus.BAD_GATEWAY,
+                            "Unexpected redirect from Emby server",
+                            configured=configured,
+                        )
                     return _error_response(
-                        HTTPStatus.BAD_GATEWAY,
-                        "Unexpected redirect from Emby server",
-                        configured=configured,
+                        response.status, "Image unavailable", configured=configured
                     )
-                return _error_response(response.status, "Image unavailable", configured=configured)
-            stream_response = web.StreamResponse(status=HTTPStatus.OK, headers=headers)
-            await stream_response.prepare(request)
-            async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
-                await stream_response.write(chunk)
+                stream_response = web.StreamResponse(status=HTTPStatus.OK, headers=headers)
+                await stream_response.prepare(request)
+                async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
+                    await stream_response.write(chunk)
             await stream_response.write_eof()
             return stream_response
+        except asyncio.CancelledError:
+            abort_committed_response(request, stream_response)
+            raise
+        except (aiohttp.ClientError, OSError) as err:
+            if stream_response is not None and abort_committed_response(request, stream_response):
+                _LOGGER.warning("Emby image stream interrupted: %s", type(err).__name__)
+                return stream_response
+            raise
 
     async def _async_fetch_upstream(
         self,
