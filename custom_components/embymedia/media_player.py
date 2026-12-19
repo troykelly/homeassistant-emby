@@ -32,6 +32,8 @@ from .browse import (
     PLAYER_PAGE_ROUTE,
     VIRTUAL_FOLDERS,
     async_browse_error,
+    async_browse_labels,
+    async_browse_title,
     async_flat_library_page,
     async_flat_library_title,
     async_page_links,
@@ -1328,7 +1330,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Library",
+            title=await async_browse_title(self.hass, "library"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1347,11 +1349,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             BrowseMedia with categories as children.
         """
+        labels = await async_browse_labels(self.hass)
         categories = [
-            ("Artists", "musicartists", MediaClass.DIRECTORY),
-            ("Albums", "musicalbums", MediaClass.DIRECTORY),
-            ("Genres", "musicgenres", MediaClass.DIRECTORY),
-            ("Playlists", "musicplaylists", MediaClass.PLAYLIST),
+            (labels["artists"], "musicartists", MediaClass.DIRECTORY),
+            (labels["albums"], "musicalbums", MediaClass.DIRECTORY),
+            (labels["genres"], "musicgenres", MediaClass.DIRECTORY),
+            (labels["playlists"], "musicplaylists", MediaClass.PLAYLIST),
         ]
 
         children: list[BrowseMedia] = []
@@ -1372,7 +1375,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("musiclibrary", library_id),
             media_content_type=MediaType.MUSIC,
-            title="Music Library",
+            title=labels["music_library"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1463,7 +1466,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("musicartists", library_id),
             media_content_type=MediaType.MUSIC,
-            title="Artists",
+            title=await async_browse_title(self.hass, "artists"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1477,7 +1480,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         item_type: str,
         content_id_type: str,
         media_content_type: str,
-        title_prefix: str,
+        partition_title_key: str,
         item_converter: Callable[[EmbyBrowseItem], BrowseMedia] | None = None,
         *,
         start_index: int = 0,
@@ -1494,7 +1497,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             item_type: The Emby item type (e.g., "Movie", "Series", "MusicArtist").
             content_id_type: The content ID type for encoding (e.g., "movieazletter").
             media_content_type: The HA media content type (e.g., MediaType.VIDEO).
-            title_prefix: The title prefix (e.g., "Movies", "TV Shows").
+            partition_title_key: Translation key for the contextual partition title.
             item_converter: Optional function to convert items to BrowseMedia.
                             Defaults to _item_to_browse_media.
 
@@ -1543,7 +1546,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=media_content_type,
-            title=f"{title_prefix} - {letter}",
+            title=await async_browse_title(self.hass, partition_title_key, partition=letter),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1569,7 +1572,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             item_type="MusicArtist",
             content_id_type="musicartistletter",
             media_content_type=MediaType.MUSIC,
-            title_prefix="Artists",
+            partition_title_key="artists_partition",
             start_index=start_index,
         )
 
@@ -1589,7 +1592,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("musicalbums", library_id),
             media_content_type=MediaType.MUSIC,
-            title="Albums",
+            title=await async_browse_title(self.hass, "albums"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1615,7 +1618,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             item_type="MusicAlbum",
             content_id_type="musicalbumletter",
             media_content_type=MediaType.MUSIC,
-            title_prefix="Albums",
+            partition_title_key="albums_partition",
             item_converter=self._album_to_browse_media,
             start_index=start_index,
         )
@@ -1653,7 +1656,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("musicgenres", library_id),
             media_content_type=MediaType.MUSIC,
-            title="Genres",
+            title=await async_browse_title(self.hass, "genres"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1705,7 +1708,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.GENRE,
             media_content_id=base_id,
             media_content_type=MediaType.MUSIC,
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1753,7 +1756,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.PLAYLIST,
-            title="Playlists",
+            title=await async_browse_title(self.hass, "playlists"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1782,7 +1785,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.TV_SHOW,
             media_content_id=encode_content_id("series", series_id),
             media_content_type=MediaType.TVSHOW,
-            title="Series",
+            title=await async_browse_title(self.hass, "series"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1831,7 +1834,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.SEASON,
             media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
-            title="Season",
+            title=await async_browse_title(self.hass, "season"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1860,7 +1863,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.ARTIST,
             media_content_id=encode_content_id("artist", artist_id),
             media_content_type=MediaType.MUSIC,
-            title="Artist",
+            title=await async_browse_title(self.hass, "artist"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1908,7 +1911,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.ALBUM,
             media_content_id=base_id,
             media_content_type=MediaType.MUSIC,
-            title="Album",
+            title=await async_browse_title(self.hass, "album"),
             can_play=True,  # Albums can be played (queues all tracks)
             can_expand=True,
             children=children,
@@ -1948,7 +1951,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.PLAYLIST,
             media_content_id=base_id,
             media_content_type=MediaType.PLAYLIST,
-            title="Playlist",
+            title=await async_browse_title(self.hass, "playlist"),
             can_play=True,  # Playlists can be played (queues all items)
             can_expand=True,
             children=children,
@@ -1988,7 +1991,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Collection",
+            title=await async_browse_title(self.hass, "collection"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2016,7 +2019,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("livetv"),
             media_content_type=MediaType.CHANNEL,
-            title="Live TV",
+            title=await async_browse_title(self.hass, "live_tv"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2224,15 +2227,16 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             BrowseMedia with categories as children.
         """
+        labels = await async_browse_labels(self.hass)
         categories = [
             ("A-Z", "movieaz", MediaClass.DIRECTORY),
-            ("Year", "movieyear", MediaClass.DIRECTORY),
-            ("Decade", "moviedecade", MediaClass.DIRECTORY),
-            ("Genre", "moviegenre", MediaClass.DIRECTORY),
-            ("Studio", "moviestudio", MediaClass.DIRECTORY),
-            ("People", "moviepeople", MediaClass.DIRECTORY),
-            ("Tags", "movietags", MediaClass.DIRECTORY),
-            ("Collections", "moviecollection", MediaClass.DIRECTORY),
+            (labels["year"], "movieyear", MediaClass.DIRECTORY),
+            (labels["decade"], "moviedecade", MediaClass.DIRECTORY),
+            (labels["genre"], "moviegenre", MediaClass.DIRECTORY),
+            (labels["studio"], "moviestudio", MediaClass.DIRECTORY),
+            (labels["people"], "moviepeople", MediaClass.DIRECTORY),
+            (labels["tags"], "movietags", MediaClass.DIRECTORY),
+            (labels["collections"], "moviecollection", MediaClass.DIRECTORY),
             (
                 await async_flat_library_title(self.hass, "allmovies"),
                 "allmovies",
@@ -2258,7 +2262,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("movielibrary", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Movies Library",
+            title=labels["movies_library"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -2306,7 +2310,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             item_type="Movie",
             content_id_type="movieazletter",
             media_content_type=MediaType.VIDEO,
-            title_prefix="Movies",
+            partition_title_key="movies_partition",
             start_index=start_index,
         )
 
@@ -2347,7 +2351,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("movieyear", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Year",
+            title=await async_browse_title(self.hass, "year"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2398,7 +2402,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title=f"Movies - {year}",
+            title=await async_browse_title(self.hass, "movies_partition", partition=year),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2420,7 +2424,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("moviedecade", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Decade",
+            title=await async_browse_title(self.hass, "decade"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2475,7 +2479,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title=f"Movies - {decade}s",
+            title=await async_browse_title(self.hass, "movies_partition", partition=f"{decade}s"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2518,7 +2522,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("moviegenre", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2569,7 +2573,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Movies by Genre",
+            title=await async_browse_title(self.hass, "movies_by_genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2618,7 +2622,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Collections",
+            title=await async_browse_title(self.hass, "collections"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2663,7 +2667,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("moviestudio", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Studio",
+            title=await async_browse_title(self.hass, "studio"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2714,7 +2718,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Movies by Studio",
+            title=await async_browse_title(self.hass, "movies_by_studio"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2744,9 +2748,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         )
         persons = result.get("Items", [])
 
+        labels = await async_browse_labels(self.hass)
         children: list[BrowseMedia] = []
         for person in persons:
-            children.append(self._person_to_browse_media(person, library_id))
+            children.append(self._person_to_browse_media(person, library_id, labels["unknown"]))
 
         base_id = encode_content_id("moviepeople", library_id)
         children.extend(
@@ -2762,7 +2767,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="People",
+            title=labels["people"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -2813,18 +2818,21 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Filmography",
+            title=await async_browse_title(self.hass, "filmography"),
             can_play=False,
             can_expand=True,
             children=children,
         )
 
-    def _person_to_browse_media(self, person: EmbyPerson, library_id: str) -> BrowseMedia:
+    def _person_to_browse_media(
+        self, person: EmbyPerson, library_id: str, unknown_name: str
+    ) -> BrowseMedia:
         """Convert a person item to BrowseMedia.
 
         Args:
             person: The person from API.
             library_id: The library ID for content_id.
+            unknown_name: Localized fallback when Emby did not return a name.
 
         Returns:
             BrowseMedia representation of the person.
@@ -2844,7 +2852,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("person", library_id, str(person.get("Id", ""))),
             media_content_type=MediaType.VIDEO,
-            title=str(person.get("Name", "Unknown")),
+            title=str(person.get("Name", unknown_name)),
             can_play=False,
             can_expand=True,
             thumbnail=thumbnail,
@@ -2888,7 +2896,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("movietags", library_id),
             media_content_type=MediaType.VIDEO,
-            title="Tags",
+            title=await async_browse_title(self.hass, "tags"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2939,7 +2947,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.VIDEO,
-            title="Movies by Tag",
+            title=await async_browse_title(self.hass, "movies_by_tag"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2962,12 +2970,13 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             BrowseMedia with categories as children.
         """
+        labels = await async_browse_labels(self.hass)
         categories = [
             ("A-Z", "tvaz", MediaClass.DIRECTORY),
-            ("Year", "tvyear", MediaClass.DIRECTORY),
-            ("Decade", "tvdecade", MediaClass.DIRECTORY),
-            ("Genre", "tvgenre", MediaClass.DIRECTORY),
-            ("Studio", "tvstudio", MediaClass.DIRECTORY),
+            (labels["year"], "tvyear", MediaClass.DIRECTORY),
+            (labels["decade"], "tvdecade", MediaClass.DIRECTORY),
+            (labels["genre"], "tvgenre", MediaClass.DIRECTORY),
+            (labels["studio"], "tvstudio", MediaClass.DIRECTORY),
             (
                 await async_flat_library_title(self.hass, "allseries"),
                 "allseries",
@@ -2993,7 +3002,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("tvlibrary", library_id),
             media_content_type=MediaType.TVSHOW,
-            title="TV Shows Library",
+            title=labels["tv_library"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -3041,7 +3050,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             item_type="Series",
             content_id_type="tvazletter",
             media_content_type=MediaType.TVSHOW,
-            title_prefix="TV Shows",
+            partition_title_key="tv_partition",
             start_index=start_index,
         )
 
@@ -3082,7 +3091,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("tvyear", library_id),
             media_content_type=MediaType.TVSHOW,
-            title="Year",
+            title=await async_browse_title(self.hass, "year"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3133,7 +3142,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
-            title=f"TV Shows - {year}",
+            title=await async_browse_title(self.hass, "tv_partition", partition=year),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3155,7 +3164,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("tvdecade", library_id),
             media_content_type=MediaType.TVSHOW,
-            title="Decade",
+            title=await async_browse_title(self.hass, "decade"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3210,7 +3219,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
-            title=f"TV Shows - {decade}s",
+            title=await async_browse_title(self.hass, "tv_partition", partition=f"{decade}s"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3253,7 +3262,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("tvgenre", library_id),
             media_content_type=MediaType.TVSHOW,
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3304,7 +3313,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
-            title="TV Shows by Genre",
+            title=await async_browse_title(self.hass, "tv_by_genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3347,7 +3356,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=encode_content_id("tvstudio", library_id),
             media_content_type=MediaType.TVSHOW,
-            title="Studio",
+            title=await async_browse_title(self.hass, "studio"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -3398,7 +3407,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=base_id,
             media_content_type=MediaType.TVSHOW,
-            title="TV Shows by Studio",
+            title=await async_browse_title(self.hass, "tv_by_studio"),
             can_play=False,
             can_expand=True,
             children=children,

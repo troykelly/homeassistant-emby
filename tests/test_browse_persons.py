@@ -182,7 +182,7 @@ class TestPersonBrowsing:
             "ImageTags": {"Primary": "tag123"},
         }
 
-        result = media_player._person_to_browse_media(person, "library-movies")
+        result = media_player._person_to_browse_media(person, "library-movies", "Unknown")
 
         assert isinstance(result, BrowseMedia)
         assert result.title == "Tom Hanks"
@@ -211,7 +211,7 @@ class TestPersonBrowsing:
             "Type": "Person",
         }
 
-        result = media_player._person_to_browse_media(person, "library-movies")
+        result = media_player._person_to_browse_media(person, "library-movies", "Unknown")
 
         assert isinstance(result, BrowseMedia)
         assert result.title == "Unknown Actor"

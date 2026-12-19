@@ -27,6 +27,78 @@ BROWSE_PAGE_SIZE = 100
 MAX_BROWSE_OFFSET = 2_147_483_647
 PLAYER_PAGE_ROUTE = "page"
 
+_BROWSE_LABELS = {
+    "albums": "Albums",
+    "albums_partition": "Albums - {partition}",
+    "album": "Album",
+    "artist": "Artist",
+    "artists": "Artists",
+    "artists_partition": "Artists - {partition}",
+    "audio": "Audio",
+    "channel": "Channel",
+    "collection": "Collection",
+    "collections": "Collections",
+    "decade": "Decade",
+    "episode": "Episode",
+    "filmography": "Filmography",
+    "folder": "Folder",
+    "genre": "Genre",
+    "genres": "Genres",
+    "library": "Library",
+    "live_tv": "Live TV",
+    "movie": "Movie",
+    "movies": "Movies",
+    "movies_by_genre": "Movies by Genre",
+    "movies_by_studio": "Movies by Studio",
+    "movies_by_tag": "Movies by Tag",
+    "movies_library": "Movies Library",
+    "movies_partition": "Movies - {partition}",
+    "music_library": "Music Library",
+    "music_video": "Music Video",
+    "people": "People",
+    "person": "Person",
+    "playlist": "Playlist",
+    "playlists": "Playlists",
+    "season": "Season",
+    "series": "Series",
+    "studio": "Studio",
+    "tags": "Tags",
+    "track": "Track",
+    "trailer": "Trailer",
+    "tv_by_genre": "TV Shows by Genre",
+    "tv_by_studio": "TV Shows by Studio",
+    "tv_library": "TV Shows Library",
+    "tv_partition": "TV Shows - {partition}",
+    "tv_shows": "TV Shows",
+    "unknown": "Unknown",
+    "video": "Video",
+    "year": "Year",
+}
+
+
+async def _async_browse_translations(hass: HomeAssistant | None) -> dict[str, str]:
+    """Use HA's configured language and translation cache for both browsers."""
+    if hass is None:
+        return {}
+    return await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
+
+
+def _browse_label(translations: dict[str, str], key: str, fallback: str) -> str:
+    """Look up an integration-owned label by key, never by display text."""
+    return translations.get(f"component.{DOMAIN}.common.browse_{key}", fallback)
+
+
+async def async_browse_labels(hass: HomeAssistant | None) -> dict[str, str]:
+    """Load labels once for an entire category menu."""
+    translations = await _async_browse_translations(hass)
+    return {key: _browse_label(translations, key, label) for key, label in _BROWSE_LABELS.items()}
+
+
+async def async_browse_title(hass: HomeAssistant | None, key: str, **fields: str) -> str:
+    """Translate a generated route title and interpolate any partition argument."""
+    translations = await _async_browse_translations(hass)
+    return _browse_label(translations, key, _BROWSE_LABELS[key]).format(**fields)
+
 
 @dataclass(frozen=True, slots=True)
 class VirtualFolder:
@@ -64,13 +136,8 @@ FLAT_LIBRARY_FOLDERS = {
 
 async def async_flat_library_title(hass: HomeAssistant | None, kind: str) -> str:
     """Translate the flat view's label without changing its route."""
-    translations = (
-        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
-        if hass is not None
-        else {}
-    )
-    return translations.get(
-        f"component.{DOMAIN}.common.browse_{kind}", FLAT_LIBRARY_FOLDERS[kind].label
+    return _browse_label(
+        await _async_browse_translations(hass), kind, FLAT_LIBRARY_FOLDERS[kind].label
     )
 
 
@@ -109,13 +176,9 @@ async def async_flat_library_page(
 
 async def async_virtual_folder_titles(hass: HomeAssistant | None) -> dict[str, str]:
     """Translate titles, but never the identifiers used by either browser."""
-    translations = (
-        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
-        if hass is not None
-        else {}
-    )
+    translations = await _async_browse_translations(hass)
     return {
-        kind: translations.get(f"component.{DOMAIN}.common.browse_{kind}", folder.label)
+        kind: _browse_label(translations, kind, folder.label)
         for kind, folder in VIRTUAL_FOLDERS.items()
     }
 
@@ -195,13 +258,9 @@ async def async_page_links(
         links.append((start_index + BROWSE_PAGE_SIZE, "next", "Next page"))
     if not links:
         return []
-    translations = (
-        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
-        if hass is not None
-        else {}
-    )
+    translations = await _async_browse_translations(hass)
     return [
-        (offset, translations.get(f"component.{DOMAIN}.common.browse_{direction}_page", fallback))
+        (offset, _browse_label(translations, f"{direction}_page", fallback))
         for offset, direction, fallback in links
     ]
 
