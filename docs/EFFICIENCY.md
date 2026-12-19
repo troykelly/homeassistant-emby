@@ -58,8 +58,8 @@ The Emby Media integration is designed with efficiency as a core principle. It m
 When WebSocket is enabled (default and recommended):
 
 1. Session updates come via WebSocket subscription
-2. Polling interval increases from 10s to 60s (fallback only)
-3. Library changes trigger events instead of hourly polling
+2. Regular session polling pauses only after consecutive fresh session snapshots; a handshake alone is not enough
+3. Library change events trigger refreshes, with a six-hour periodic fallback while the connection is active
 4. Reconnection is automatic with exponential backoff
 
 **When WebSocket is unavailable:**
@@ -71,10 +71,10 @@ When WebSocket is enabled (default and recommended):
 
 | Coordinator | Default | Configurable | With WebSocket |
 |-------------|---------|--------------|----------------|
-| Session | 10s | Yes (5-300s) | Extended to 60s |
-| Library | 1 hour | Yes (1-24h) | On-demand via events |
+| Session | 10s | Yes (5-300s) | Paused while fresh session updates continue |
+| Library | 1 hour | Yes (1-24h) | Six-hour fallback plus library change events |
 | Server | 5 min | Yes (5m-1h) | N/A (always polls) |
-| Discovery | 30 min | No | N/A |
+| Discovery | 15 min | Yes (5-60 min) | N/A (polls when enabled) |
 
 ---
 

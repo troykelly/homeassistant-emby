@@ -36,7 +36,7 @@ Not sure which options you need? See the [User Guide](USER_GUIDE.md) for example
 | **Port** | ✓ | 8096 | Server port number |
 | **Use SSL** | | false | Enable for HTTPS connections |
 | **API Key** | ✓ | — | API key from Emby dashboard |
-| **Verify SSL** | | true | Validate SSL certificate |
+| **Verify SSL Certificate** | | true | Verify the certificate and server identity for HTTPS |
 
 ### Connection Examples
 
@@ -54,12 +54,12 @@ Use SSL: ☐
 </td>
 <td width="33%">
 
-**Local HTTPS (self-signed)**
+**Local HTTPS (trusted certificate)**
 ```
 Host: emby.local
 Port: 8920
 Use SSL: ☑
-Verify SSL: ☐
+Verify SSL Certificate: ☑
 ```
 
 </td>
@@ -70,12 +70,27 @@ Verify SSL: ☐
 Host: emby.example.com
 Port: 443
 Use SSL: ☑
-Verify SSL: ☑
+Verify SSL Certificate: ☑
 ```
 
 </td>
 </tr>
 </table>
+
+### TLS trust
+
+For HTTPS, keep verification enabled. Use the hostname on the certificate and
+serve the full certificate chain from Emby or your reverse proxy. The issuer
+must be trusted by the environment running Home Assistant, not just by your
+browser. For a private CA, use your installation's supported trust-store
+procedure, or use a certificate Home Assistant already trusts. Use plain HTTP
+only on a trusted private network; it does not encrypt the API key or traffic.
+
+Turning off **Verify SSL Certificate** (**Verify TLS certificate** in
+Reconfigure) keeps encryption but does not verify the server's identity. An
+interceptor could obtain the API key or alter the response. Do not use this on
+an untrusted network or rely on it for artwork visibility enforcement. See
+[certificate troubleshooting](TROUBLESHOOTING.md#ssl-certificate-verification-failed).
 
 ### Recover an existing connection
 
@@ -117,13 +132,13 @@ Change these anytime: **Settings** → **Devices & Services** → **Emby Media**
 
 **About Scan Interval:**
 - Lower = more responsive, more server load
-- With WebSocket enabled, polling drops to 60s (WebSocket handles real-time)
-- Without WebSocket, this is your update frequency
+- This is the normal polling frequency when WebSocket is disabled or session updates are not healthy.
+- Once the socket delivers consecutive fresh session snapshots, it replaces regular session polling. Polling resumes if those updates stop.
 
 **About Library Scan Interval:**
 - Controls how often library statistics (movie count, etc.) are updated
 - Lower values increase server load with minimal benefit
-- Library changes via WebSocket trigger immediate refresh anyway
+- A healthy WebSocket extends periodic library polling; a disconnect restores the configured interval. Library change events can trigger refreshes between polls.
 
 **About Server Scan Interval:**
 - Controls how often server status (version, tasks) is checked
@@ -161,6 +176,9 @@ Guest iPad, Kids Tablet, Web Player
 
 **With prefix ON:** `media_player.emby_living_room_tv`
 **With prefix OFF:** `media_player.living_room_tv`
+
+These are examples of generated IDs, not a promise that an existing ID will be
+renamed. To rename an existing entity safely, use [its Home Assistant entity settings](TROUBLESHOOTING.md#entity-names-are-strange).
 
 ### Transcoding Options
 
@@ -259,11 +277,13 @@ After restarting Home Assistant, the YAML configuration is imported as a config 
 
 ### Artwork Access by Home Assistant User
 
-See [Who should see this poster?](USER_GUIDE.md#who-should-see-this-poster) before choosing a policy.
+See [Who should see this poster?](USER_GUIDE.md#who-should-see-this-poster) before choosing a policy. Configure this policy in Options or YAML; it is separate from the entry's browsing profile.
 
 **Native configuration (recommended):** As a Home Assistant administrator, open **Settings → Devices & services → Emby Media → Configure → Artwork access** on the desired server. Enable the policy and review the two independent allowances, both enabled by default. Then add, edit or remove mappings using the named active Home Assistant users and Emby profiles. Multiple Home Assistant users can use the same Emby profile. A missing or disabled account is marked with a dash; a directory lookup failure is reported separately and does not remove saved restrictions. Removing a mapping or changing defaults may widen access; review the confirmation before saving. To temporarily stop enforcing the policy, disable it; re-enabling retains the existing mappings and both allowances. An active policy with no mappings is valid. For strict access, switch **both** allowances off and add the required verified mappings.
 
 **YAML alternative:** YAML remains authoritative for each server with an explicit YAML policy. The Artwork access screen shows the effective policy and its server ID but offers no policy editing. YAML never overwrites previously stored native settings. If you remove this server's YAML policy and restart Home Assistant, its earlier native policy (including its enabled/disabled state) resumes; if none was saved, the existing HA-authenticated compatibility behavior resumes. Review this before removing YAML.
+
+**Migrating an existing YAML policy to Options:** There is no automatic migration. Keep a private copy of the YAML policy, including its allowances and mappings. Plan the change during a maintenance window when other viewers cannot access artwork: after removing the YAML policy and restarting, configure and enable the native policy, restore the equivalent permissions and mappings, and verify them before restoring viewer access. For strict access, turn both allowances off when enabling, before adding mappings. If migration is unsuccessful, restore the saved YAML policy and restart. You can continue using YAML indefinitely instead.
 
 Use `artwork_access` to control access to images served by the Emby Media integration's artwork proxy. Each policy is keyed by the **Emby server ID**; the `profiles` mapping pairs **Home Assistant user IDs** with **Emby user profile IDs** on that server.
 
@@ -291,7 +311,7 @@ Servers without a matching policy keep the existing Home Assistant-authenticated
 
 **Finding IDs:**
 
-- **Emby server ID:** Open the server's **Configure → Artwork access** screen in Home Assistant and copy the displayed server ID. Home Assistant diagnostics do not include server IDs.
+- **Emby server ID:** Open the server's **Configure → Artwork access** screen in Home Assistant and copy the displayed server ID. Starting in v0.16.0, diagnostics no longer supply `server_info.server_id`. Existing YAML policy keys do not change. Keep server IDs and credentials private; never put an API key in a URL or share the response or key.
 - **Home Assistant user ID:** In **Settings → People**, identify the person linked to the login. In **Developer Tools → States**, find that person's `person.*` entity and copy its `user_id` attribute. Do not use the entity ID or display name.
 - **Emby profile ID:** In your Emby server's admin dashboard, open **Users** and select the local user. Copy only the user ID from the user-edit page's address if shown. Alternatively, use your server's authenticated Emby API `GET /Users` and read the matching user's `Id`; keep authentication in an `X-Emby-Token` header, not in the URL. Never share API keys, tokens, complete diagnostic files, or full signed image URLs.
 
@@ -315,7 +335,18 @@ Each server creates its own set of entities.
 
 The browsing profile belongs to the Emby server entry, not to the Home Assistant viewer. It determines which libraries appear in Media and which items appear in an Emby player's browse and search results. If the profile is missing or disabled, use [Reconfigure](#recover-an-existing-connection) to choose an available one. **No browsing profile** leaves library browsing off. The integration does not borrow the user of an active player.
 
-Media Source uses the entry's configured user ID for audio and video resolution when available. Services that accept a `user_id`, such as `mark_played`, use the configured user if you omit that argument, not the active session user. To restrict proxy artwork separately by Home Assistant user, see [Artwork Access by Home Assistant User](#artwork-access-by-home-assistant-user).
+To limit which libraries appear, create or select a non-admin Emby user whose
+**Library Access** in Emby includes only those libraries. Select that profile
+in the Home Assistant entry. The integration does not have its own per-library
+selection list. This does not narrow the server API key's permissions or
+create per-viewer access control in Home Assistant. If discovery is enabled
+and no profile is selected, discovery entities can cover all Emby users even
+though browsing is off.
+
+- **Media Source:** Universal audio requires a verified, enabled profile. For video, Media Source uses the configured ID for playback negotiation and the stream when set; without it, a direct item request may still use the API key without profile restrictions. Do not treat **No browsing profile** as an access control.
+- **Emby player:** Encoded Media Source selections, container expansion and explicit series resume need an enabled browsing profile on that server entry. Ordinary playback with a valid literal Emby item ID can still work with only an API key.
+- **Actions:** For actions such as `embymedia.mark_played`, an explicit `user_id` overrides the configured profile. Without either identity, the action fails; it does not use the active session user. See the [Services reference](SERVICES.md#embymediamark_played).
+- **Artwork:** To restrict proxy images separately by Home Assistant user, see [Artwork Access by Home Assistant User](#artwork-access-by-home-assistant-user).
 
 ---
 
@@ -325,8 +356,8 @@ Media Source uses the entry's configured user ID for audio and video resolution 
 
 1. ✓ Verify Emby is running: `http://your-server:8096`
 2. ✓ Check firewall allows the port
-3. ✓ Try IP address instead of hostname
-4. ✓ For HTTPS, try disabling "Verify SSL"
+3. ✓ Check that Home Assistant resolves the hostname and can reach the final API endpoint
+4. ✓ For HTTPS, check [TLS trust](#tls-trust) rather than disabling verification
 
 ### "Invalid API Key"
 

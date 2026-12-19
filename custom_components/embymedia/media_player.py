@@ -53,6 +53,7 @@ from .browse import (
     letter_filter,
     parse_browse_offset,
     require_current_browse_profile,
+    validate_browse_items,
 )
 from .entity import EmbyEntity
 from .exceptions import EmbyError
@@ -1614,14 +1615,6 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
         client = coordinator.client
 
-        # Use the server's sort partition for video, not the display title.
-        # Music keeps its existing partition semantics.
-        is_video = item_type in ("Movie", "Series")
-        filters = (
-            letter_filter(letter)
-            if is_video
-            else {"name_starts_with": None if letter == "#" else letter}
-        )
         result = await client.async_get_items(
             user_id,
             parent_id=library_id,
@@ -1629,11 +1622,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             recursive=True,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
-            **filters,
+            **letter_filter(letter),
         )
+        if item_type in ("MusicArtist", "MusicAlbum"):
+            validate_browse_items(result)
         items = result.get("Items", [])
-        if not is_video and letter == "#":
-            items = [i for i in items if not i.get("Name", "")[0:1].isalpha()]
 
         # Use provided converter or default to _item_to_browse_media
         converter = item_converter if item_converter else self._item_to_browse_media
@@ -1838,11 +1831,13 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         result = await client.async_get_items(
             user_id,
+            parent_id=library_id,
             include_item_types="Playlist",
             recursive=True,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
         )
+        validate_browse_items(result)
         items = result.get("Items", [])
 
         children: list[BrowseMedia] = []

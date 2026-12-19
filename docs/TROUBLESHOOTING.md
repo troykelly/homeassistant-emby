@@ -31,16 +31,16 @@ This guide helps you resolve common issues with the Emby Media integration.
    - You should see the Emby web interface
 
 2. **Check the host and port:**
-   - Use IP address instead of hostname (e.g., `192.168.1.100` instead of `emby.local`)
+   - Check that Home Assistant resolves the configured hostname. For HTTPS, use the hostname on the certificate.
    - Default ports: `8096` (HTTP), `8920` (HTTPS)
 
 3. **Check firewall:**
    - Ensure your firewall allows connections on the Emby port
-   - On Linux: `sudo ufw allow 8096`
+   - Permit traffic from Home Assistant to the Emby endpoint; don't expose the Emby port to the internet for this test.
 
 4. **Check network connectivity:**
-   - From the HA host, run: `curl http://your-emby-server:8096/System/Info/Public`
-   - You should get a JSON response
+   - From Home Assistant's network, check the configured endpoint. For example, a local HTTP server should return JSON from `curl --fail http://your-emby-server:8096/System/Info/Public` (no API key needed).
+   - Use the corresponding HTTPS endpoint for a TLS connection; a redirect is not enough. Enter the final API endpoint in [Reconfigure](CONFIGURATION.md#recover-an-existing-connection).
 
 5. **For Docker users:**
    - Ensure HA container can reach Emby container
@@ -54,17 +54,13 @@ This guide helps you resolve common issues with the Emby Media integration.
 
 **Solutions:**
 
-1. **For self-signed certificates:**
-   - Disable "Verify SSL" in the integration configuration
-   - This is safe for local connections
+1. Check the certificate validity dates and use the hostname listed on it.
+2. Make sure Emby or the reverse proxy serves the full certificate chain.
+3. The Home Assistant runtime must trust the issuer. A browser's trust settings do not carry over. For a private CA, follow the [TLS trust guidance](CONFIGURATION.md#tls-trust) for your Home Assistant installation.
 
-2. **For Let's Encrypt or other CA certificates:**
-   - Ensure the certificate is valid (not expired)
-   - Verify the hostname matches the certificate
+Keep certificate verification enabled. Disabling it lets an interceptor impersonate Emby, even on a local network.
 
-3. **Check certificate chain:**
-   - Some systems need the full certificate chain
-   - Install CA certificates: `sudo apt install ca-certificates`
+For install or update problems, see [Marketplace update troubleshooting](INSTALLATION.md#marketplace-does-not-show-a-new-update) or [repair and reinstall](INSTALLATION.md#repair-or-reinstall-without-editing-storage).
 
 ---
 
@@ -80,7 +76,7 @@ This guide helps you resolve common issues with the Emby Media integration.
 
 1. **Generate a new API key:**
    - Emby Dashboard → Settings → Advanced → API Keys
-   - Create a new key and try again
+   - Create a new key. For an existing entry, enter it through [Reconfigure](CONFIGURATION.md#recover-an-existing-connection).
 
 2. **Check for whitespace:**
    - Ensure no leading/trailing spaces when pasting the key
@@ -89,10 +85,6 @@ This guide helps you resolve common issues with the Emby Media integration.
 3. **Verify key hasn't been revoked:**
    - Check the API Keys page in Emby
    - Look for your key in the list
-
-4. **Check key permissions:**
-   - API keys should have full access by default
-   - Try creating a key with admin user
 
 ### "Access Denied" or "Unauthorized"
 
@@ -173,13 +165,9 @@ This guide helps you resolve common issues with the Emby Media integration.
 
 **Solutions:**
 
-1. **Device names come from Emby:**
-   - The entity name is based on the device name in Emby
-   - Rename the device in the Emby client settings
-
-2. **Duplicate entities:**
-   - May occur if device ID changes
-   - Delete old entities from Entity Registry
+1. Open the entity's settings in Home Assistant. Change the display name first if the problem is only how it appears. A repeated name in an entity ID is not, by itself, an extra entity.
+2. If you also change the **Entity ID**, check every dashboard, automation, script and template that references the old ID, and update those references as needed. The **Unique ID** is an internal identifier, not the editable entity ID.
+3. If several entities actually exist, compare their server, device and availability before removing anything. Similar names can belong to distinct Emby clients or servers. Do not delete registry records or edit `.storage` to rename or deduplicate an entity.
 
 ---
 
@@ -323,21 +311,10 @@ full request URLs, raw HAR files, or image bodies.
 
 **Solutions:**
 
-1. **Check API key permissions:**
-   - API key should have access to all libraries
-   - Try recreating the key
-
-2. **Verify library visibility:**
-   - Emby Dashboard → Libraries
-   - Ensure libraries are not hidden
-
-3. **User restrictions:**
-   - If using user selection, check user's library access
-   - Emby Dashboard → Users → [User] → Library Access
-
-4. **Cache issue:**
-   - Browse results are cached
-   - Wait a few minutes for cache to refresh
+1. **Missing or disabled profile:** In **Settings → Devices & services → Emby Media**, open the server entry menu and choose [Reconfigure](CONFIGURATION.md#recover-an-existing-connection). Choose an enabled named profile, not **No browsing profile**. An active client signed in to Emby does not supply one.
+2. **Could not verify the profile:** Check the connection and retry the browse. This error does not establish that Emby deleted the profile.
+3. **Folder opens but is empty:** Check **Emby Dashboard → Users → [User] → Library Access** for the selected profile. Clear the Home Assistant text filter and try the next page or another category. An empty folder is not a profile error.
+4. **No active Emby player:** Open **Media → Emby → your server**. Browsing there does not need an active player.
 
 ### Media Won't Play from Browse
 
@@ -358,6 +335,10 @@ full request URLs, raw HAR files, or image bodies.
 3. **Direct play issues:**
    - Disable "Direct Play" in integration options
    - This forces transcoding which may help compatibility
+
+**Audio profile error:** Emby universal audio needs a verified, enabled browsing profile even when you play in the Home Assistant browser or on another target. Use [Reconfigure](CONFIGURATION.md#recover-an-existing-connection); don't sign into an unrelated Emby client to try to fix it.
+
+**Continue Watching starts at the beginning:** This folder finds items with saved progress; selecting one does not seek. For intentional series resume, use [Resume an Emby Series](AUTOMATIONS.md#resume-an-emby-series) on an active Emby player.
 
 ---
 
@@ -450,13 +431,25 @@ When reporting issues, include diagnostic information:
 3. Click the three dots (⋮)
 4. Click **Download Diagnostics**
 
-This generates a JSON file containing:
-- Integration configuration (API keys are redacted)
-- Server information
-- Connection status
-- Active sessions
-- Cache statistics
-- Efficiency metrics (API call counts, response times, errors)
+Starting in v0.16.0, entry diagnostics contain server health, connection and
+coordinator status, aggregate session counts, cache and coalescing statistics,
+request counts/timings/errors by category, and an artwork policy summary.
+Device diagnostics distinguish server and client health; a client download
+contains availability and basic playback flags, not what it is playing.
+Diagnostics use existing snapshots and do not make new requests to Emby.
+
+The integration does not include entry configuration, credentials, server or
+profile IDs, policy mappings, individual session records, media titles, or
+request paths. `server_info.server_id` is no longer present. Existing YAML
+artwork policies still use the same keys. Administrators can find the server
+ID under **Configure → Artwork access**; see
+[Finding IDs in the configuration reference](CONFIGURATION.md#artwork-access-by-home-assistant-user)
+if you need the server ID for a new policy.
+
+**Before sharing:** Review the downloaded file. Home Assistant can put the
+server or device name in the filename even when the diagnostic payload omits
+it. Rename it to something generic and share only what is relevant. Review
+and redact debug logs separately; logs are not diagnostic payloads.
 
 ### Artwork Proxy: Collect Live Evidence
 
@@ -471,11 +464,11 @@ Use this checklist for [the artwork timeout and profile isolation check (#494)](
 
 [Prior signed-proxy load evidence for #494](https://github.com/troykelly/homeassistant-emby/issues/494#issuecomment-7689160171) reports 300 HTTP 200 responses at concurrency 60 (maximum 2.327 seconds, p95 2.214 seconds). This is historical load evidence only; it does not establish profile isolation.
 
-#### Emby profile isolation (blocked)
+#### Check artwork profile isolation
 
-Signed artwork URLs use Home Assistant's shared Content user. The proxy fetches artwork from Emby with the integration's server-wide API key. The artwork path does not map Home Assistant users to Emby profiles or enforce profile-specific access. Two signed URLs do not represent two Emby profiles. Separate Home Assistant cache scopes for bearer-token requests also do not enforce Emby profile access.
+Use the [artwork access policy](CONFIGURATION.md#artwork-access-by-home-assistant-user) in Options or YAML to map two authenticated Home Assistant viewers to enabled Emby profiles with different access to the same test item. YAML is authoritative where configured. Use verified HTTPS to Emby, and turn off both compatibility settings for this check. A signed URL authenticates the URL, not the viewer. Requests without separate viewer authentication cannot verify the mapping; some dashboard cards may use only signed URLs.
 
-Do not mark isolation as passed until an approved authorization policy defines the Home Assistant user-to-Emby profile mapping and the integration enforces profile access for upstream fetches and cached responses. Then test the same approved item and variant through the integration with two real profiles: one with access and one without. Verify that the allowed profile receives the artwork and that the restricted profile receives no artwork bytes, including after the allowed request warms the proxy cache. Record the allow and deny outcomes separately. Status or timing alone, byte comparisons between allowed responses, and direct Emby requests do not establish proxy isolation.
+Test the same approved item and variant through the proxy with each viewer separately authenticated. Verify that the allowed viewer receives the artwork and that the restricted viewer receives no artwork bytes, including after an allowed request warms the proxy cache. Record the allow and deny outcomes separately. If neither receives artwork, check the request's authentication and whether Emby can confirm that the allowed profile can see the item. Status or timing alone, comparisons between allowed responses, and direct Emby requests do not establish proxy isolation. This checks proxy images only, not browse, streams, titles or other Home Assistant metadata.
 
 Report only redacted evidence for either check. Do not include raw images, signed URLs, tokens, API keys, server addresses, or user, profile, and item identifiers.
 
@@ -518,7 +511,7 @@ When opening an issue, use the appropriate template:
 | **[Feature Request](https://github.com/troykelly/homeassistant-emby/issues/new?template=2_feature_request.yml)** | New functionality | Suggesting improvements or new features |
 | **[Connection Issue](https://github.com/troykelly/homeassistant-emby/issues/new?template=3_connection_issue.yml)** | Can't connect | Setup problems, authentication, network issues |
 | **[Help/Question](https://github.com/troykelly/homeassistant-emby/issues/new?template=4_help_question.yml)** | Need assistance | How-to questions, clarifications |
-| **[Compatibility](https://github.com/troykelly/homeassistant-emby/issues/new?template=5_compatibility_issue.yml)** | Broke after update | HA updates, HACS issues, conflicts |
+| **[Compatibility](https://github.com/troykelly/homeassistant-emby/issues/new?template=5_compatibility_issue.yml)** | Broke after update | HA updates, Marketplace or HACS issues, conflicts |
 
 ### Required Information
 
@@ -528,7 +521,7 @@ For **bug reports** and **connection issues**, you'll need:
 - [ ] **Home Assistant version** (Settings → About)
 - [ ] **Emby Server version** (Emby Dashboard → About)
 - [ ] **Debug logs** (see [Enable Debug Logging](#enable-debug-logging) above)
-- [ ] **Diagnostics file** (see [Download Diagnostics](#download-diagnostics) above)
+- [ ] **Relevant diagnostics**, after reviewing the payload and filename (see [Download Diagnostics](#download-diagnostics))
 - [ ] **Steps to reproduce** the issue
 
 ### Getting Debug Logs

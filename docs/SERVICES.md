@@ -318,7 +318,7 @@ target:
   entity_id: media_player.living_room_tv
 data:
   item_id: "abc123"      # Emby item ID
-  user_id: "xyz789"      # Optional, uses session user if not specified
+  user_id: "xyz789"      # Omit to use the configured Emby browsing profile
 ```
 
 **Parameters:**
@@ -326,7 +326,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to mark as played |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 ### embymedia.mark_unplayed
 
@@ -345,7 +345,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to mark as unplayed |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 ### embymedia.add_favorite
 
@@ -364,7 +364,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to add to favorites |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 ### embymedia.remove_favorite
 
@@ -383,7 +383,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to remove from favorites |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 ### embymedia.refresh_library
 
@@ -413,7 +413,7 @@ target:
   entity_id: media_player.living_room_tv
 data:
   item_id: "abc123"      # Emby item ID (song, album, or artist)
-  user_id: "xyz789"      # Optional, uses session user if not specified
+  user_id: "xyz789"      # Omit to use the configured Emby browsing profile
 ```
 
 **Parameters:**
@@ -421,7 +421,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to use as seed for instant mix |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 **Example - Play music similar to current song:**
 
@@ -451,7 +451,7 @@ target:
   entity_id: media_player.living_room_tv
 data:
   item_id: "abc123"      # Emby item ID
-  user_id: "xyz789"      # Optional, uses session user if not specified
+  user_id: "xyz789"      # Omit to use the configured Emby browsing profile
 ```
 
 **Parameters:**
@@ -459,7 +459,7 @@ data:
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `item_id` | Yes | Emby item ID to find similar items for |
-| `user_id` | No | User ID (defaults to session user) |
+| `user_id` | If no profile is configured | Emby user ID; defaults to the server entry's browsing profile, never the session user |
 
 **Example - Play movies similar to last watched:**
 
@@ -741,7 +741,7 @@ The Emby integration **does not support** the `announce` parameter for TTS (text
 
 **Workaround:** Use the `embymedia.send_message` or `notify.send_message` services to display text on screen instead of playing audio announcements.
 
-For more details, see the [Phase 14 documentation](../docs/phase-14-tasks.md#task-7-announcement-support-media_announce).
+For more details, see the [archived Phase 14 notes](archive/phases/phase-14-tasks.md#task-7-announcement-support-media_announce).
 
 ---
 

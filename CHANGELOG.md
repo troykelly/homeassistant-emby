@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-19
+
+### Added
+- Explicit series resume through `media_player.play_media` with `media_content_id: "resume_series:<id>"`, `media_content_type: episode` and the native series ID on the target player's server. It uses the configured profile's Emby Next Up episode at its saved position, or a unique unfinished episode if Next Up is empty. It rejects missing, ambiguous or invalid progress rather than starting an arbitrary episode. Ordinary play is unchanged ([#616](https://github.com/troykelly/homeassistant-emby/issues/616), [PR #669](https://github.com/troykelly/homeassistant-emby/pull/669)).
+- Privacy-conscious diagnostics include aggregate server and client health, request timings, cache and connection data without exposing identities, request routes or media. They distinguish offline, unknown and missing runtime state without additional server requests ([#586](https://github.com/troykelly/homeassistant-emby/issues/586), [PR #663](https://github.com/troykelly/homeassistant-emby/pull/663)).
+
+### Fixed
+- Discard late REST session snapshots superseded by newer WebSocket pushes, disconnection or shutdown. Subsequent fresh REST polling remains available for recovery ([#601](https://github.com/troykelly/homeassistant-emby/issues/601), [PR #661](https://github.com/troykelly/homeassistant-emby/pull/661)).
+- Re-arm the actual pending Home Assistant session and library timers when WebSocket health changes, without duplicate callbacks or scheduling after unload ([#591](https://github.com/troykelly/homeassistant-emby/issues/591), [PR #665](https://github.com/troykelly/homeassistant-emby/pull/665)).
+- The server connectivity entity is unavailable before its first check, off after a failed server check and on after successful recovery, even if the data is unchanged. Optional endpoint failures do not mark the server offline ([#590](https://github.com/troykelly/homeassistant-emby/issues/590), [PR #664](https://github.com/troykelly/homeassistant-emby/pull/664)).
+- Discovery refreshes share an eight-request concurrency limit per entry across setup, recurring polls and manual refreshes. Successful sections retain separate cache expiry; failed or stale sections can refresh independently. Cached data cannot hide a complete transport outage ([#593](https://github.com/troykelly/homeassistant-emby/issues/593), [PR #662](https://github.com/troykelly/homeassistant-emby/pull/662)).
+- Overlap independent startup refreshes after server identity validation, with at most eight concurrent requests, and remove unused virtual-folder reads. Optional failures remain isolated ([#595](https://github.com/troykelly/homeassistant-emby/issues/595), [PR #668](https://github.com/troykelly/homeassistant-emby/pull/668)).
+- Distinguish folders from videos in native Media, and localize integration-generated browse headings while preserving Emby library and item names, existing routes, artwork and playback metadata ([#627](https://github.com/troykelly/homeassistant-emby/issues/627), [PR #666](https://github.com/troykelly/homeassistant-emby/pull/666)).
+- Universal audio resolution now requires a verified, enabled browsing profile before signing a stream URL. Missing or unavailable profiles produce actionable Reconfigure guidance rather than an invalid unscoped audio request. Bitrate settings remain in effect; the integration does not borrow a session profile or fall back to static audio ([#612](https://github.com/troykelly/homeassistant-emby/issues/612), [PR #667](https://github.com/troykelly/homeassistant-emby/pull/667)).
+
+### Upgrade notes
+- **Diagnostics migration:** `server_info.server_id` is no longer available in Home Assistant diagnostics. Existing YAML artwork access mappings do not need to change. For new mappings, an administrator can obtain the server's `Id` privately from the authenticated Emby `GET /System/Info` endpoint. Keep the API key in the authentication header, not in the URL. Do not share the response, key or server ID. Rename downloaded diagnostics before sharing if the filename identifies the device.
+- Select an enabled, named browsing profile using **Settings → Devices & services → Emby Media**, the server entry's menu, and **Reconfigure**. This is required for universal audio, browsing, encoded selections, container expansion and explicit series resume. Validated literal raw item IDs for ordinary play remain supported on API-key-only entries.
+- Series resume is an explicit action for a specific Emby player. Omit `enqueue` or use `play` or `replace`; `add` and `next` are not supported. The action resolves one episode only and never enqueues the remaining series. The Continue Watching folder still lists items without automatically seeking when selected.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both were tested for headless browse and targetless signed stream regression on the merged release runtime (`a0b76b4`). The merged changes also passed their individual offline test gates.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server and a named profile. On both Core versions the merged runtime's headless browse traversal had 366 nodes, 219 playable items and no errors, with no active Emby players. Signed range requests returned HTTP 206 without a target for movies, home videos, episodes and tracks. Explicit resume selection was checked with real Emby progress and intercepted player dispatch, not actual device playback. These are source checks, not tests of the published release ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Explicit series resume is not automatic seeking for items selected in Media. It requires usable scoped progress, an enabled profile and a specific controllable player. New or fully watched series without an eligible Next Up item must be played through an ordinary selection.
+- Artist and album number buckets and entity music playlist scope remain limited ([#630](https://github.com/troykelly/homeassistant-emby/issues/630)). Mapped artwork can still be absent if scoped visibility cannot be verified within its bounded search; artwork policies do not restrict other entity metadata, browse or streams.
+- For visible keyboard focus on playback controls, choose **List** from the **Media** overflow menu. Native Media alert contrast and Reconfigure keyboard focus findings remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.15.0] - 2026-12-19
 
 ### Fixed
@@ -964,7 +995,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...v0.13.0

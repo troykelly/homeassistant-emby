@@ -374,7 +374,15 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
 
         # Build user selection options
         # Use "__none__" as sentinel for admin context since empty string fails validation
-        user_options: dict[str, str] = {"__none__": "Use admin context (no user)"}
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "selector", {DOMAIN}
+        )
+        user_options: dict[str, str] = {
+            "__none__": translations.get(
+                f"component.{DOMAIN}.selector.browsing_profile.options.browsing_off",
+                "No browsing profile",
+            )
+        }
         if self._users:
             for user in self._users:
                 user_id = str(user.get("Id", ""))
