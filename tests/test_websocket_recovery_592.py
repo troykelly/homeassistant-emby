@@ -11,6 +11,7 @@ import aiohttp
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
+from homeassistant.util import dt as dt_util
 
 from custom_components.embymedia.const import CONF_WEBSOCKET_INTERVAL, DOMAIN
 from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
@@ -112,6 +113,7 @@ async def test_reconnect_resubscribes_after_eof(hass: HomeAssistant) -> None:
 
 
 async def test_invalid_pushes_do_not_count_or_refresh_age(hass: HomeAssistant) -> None:
+    """Only accepted snapshots count, including valid empty snapshots."""
     coordinator = _coordinator(hass)
     coordinator._handle_websocket_connection(True)
     try:
@@ -222,6 +224,7 @@ async def test_reconnect_survives_unexpected_errors(
 
 
 async def test_stale_sessions_restore_rest_despite_successful_ping(hass: HomeAssistant) -> None:
+    """A ping does not prove Sessions delivery, so expiry restores REST polling."""
     coordinator = _coordinator(hass)
     unsubscribe = coordinator.async_add_listener(lambda: None)
     coordinator._handle_websocket_connection(True)
@@ -251,7 +254,7 @@ async def test_fresh_snapshot_extends_poll_suppression(hass: HomeAssistant) -> N
         coordinator._cancel_push_expiry()
         coordinator._handle_websocket_message("Sessions", [])
         coordinator._cancel_push_expiry()
-        coordinator._check_push_expiry(None)
+        coordinator._check_push_expiry(dt_util.utcnow())
         assert coordinator.polling_disabled
         assert coordinator._push_expiry_unsub is not None
     finally:
@@ -260,6 +263,7 @@ async def test_fresh_snapshot_extends_poll_suppression(hass: HomeAssistant) -> N
 
 
 async def test_cancellation_during_subscription_closes_socket(hass: HomeAssistant) -> None:
+    """Close a partially established socket and propagate cancellation."""
     coordinator = _coordinator(hass)
     session = MagicMock()
     socket = AsyncMock(closed=False)
@@ -273,6 +277,7 @@ async def test_cancellation_during_subscription_closes_socket(hass: HomeAssistan
 
 
 async def test_failed_rest_never_waits_for_websocket_retry(hass: HomeAssistant) -> None:
+    """Return from REST failure without waiting for a retry on the socket."""
     coordinator = _coordinator(hass)
     coordinator.client.async_get_sessions.side_effect = EmbyConnectionError("down")
     socket = MagicMock()
@@ -290,5 +295,46 @@ async def test_failed_rest_never_waits_for_websocket_retry(hass: HomeAssistant) 
         assert not coordinator.last_update_success
         socket.async_start_reconnect_loop.assert_not_awaited()
     finally:
+        await coordinator.async_shutdown_websocket()
+        await coordinator.async_shutdown()
+
+
+async def test_flapping_subscription_backs_off_until_stable(hass: HomeAssistant) -> None:
+    """Single snapshots do not reset retry delay; a stable connection does."""
+    coordinator = _coordinator(hass)
+    socket = MagicMock()
+    socket.async_connect = AsyncMock()
+    socket.async_subscribe_sessions = AsyncMock()
+    socket.async_disconnect = AsyncMock()
+    coordinator._websocket = socket
+    threshold = coordinator.WEBSOCKET_STABLE_THRESHOLD
+    snapshots = iter((1, 1, 1, threshold, 1))
+    delays: list[float] = []
+
+    async def receive() -> None:
+        for _ in range(next(snapshots)):
+            coordinator._handle_websocket_message("Sessions", [])
+
+    async def retry_sleep(delay: float) -> None:
+        delays.append(delay)
+        if len(delays) == 5:
+            raise asyncio.CancelledError
+
+    socket.async_run_receive_loop = receive
+    try:
+        with (
+            patch.object(coordinator, "_schedule_health_check"),
+            patch("custom_components.embymedia.coordinator.asyncio.sleep", retry_sleep),
+            patch("custom_components.embymedia.coordinator.DEFAULT_RECONNECT_INTERVAL", 5),
+            patch("custom_components.embymedia.coordinator.DEFAULT_MAX_RECONNECT_INTERVAL", 15),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            coordinator._handle_websocket_connection(True)
+            await coordinator._async_websocket_receive_loop()
+
+        assert delays == [5, 10, 15, 5, 10]
+        assert socket.async_subscribe_sessions.await_count == 4
+    finally:
+        coordinator._websocket = None
         await coordinator.async_shutdown_websocket()
         await coordinator.async_shutdown()

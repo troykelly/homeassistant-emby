@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 import aiohttp
 from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE
@@ -524,7 +524,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         client_name = session.client_name.lower()
         return client_name in WEB_PLAYER_CLIENTS_LOWER
 
-    def _apply_complete_progress_delta(self, data: Mapping[str, Any]) -> bool:
+    def _apply_complete_progress_delta(self, data: Mapping[str, object]) -> bool:
         """Apply a complete progress frame to the currently published session (#492).
 
         Progress notifications often omit session metadata. Never guess which
@@ -611,7 +611,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._pending_changed_devices.clear()
         return True
 
-    def _progress_play_id_conflicts(self, data: Mapping[str, Any]) -> bool:
+    def _progress_play_id_conflicts(self, data: Mapping[str, object]) -> bool:
         """Return whether an explicit play ID conflicts with known bookkeeping."""
         user_id = data.get("UserId")
         play_id = data.get("PlaySessionId")
@@ -641,7 +641,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                     return not isinstance(item_id, str) or not item_id or known_item_id != item_id
         return False
 
-    def _track_playback_progress(self, data: Mapping[str, Any]) -> None:
+    def _track_playback_progress(self, data: Mapping[str, object]) -> None:
         """Track playback progress for watch time statistics (per user).
 
         Calculates watch time from position deltas, ignoring backward seeks
@@ -788,7 +788,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 del self._device_index[device_key]
         return True
 
-    def _cleanup_playback_session(self, data: Mapping[str, Any]) -> None:
+    def _cleanup_playback_session(self, data: Mapping[str, object]) -> None:
         """Remove playback session tracking when playback stops.
 
         Args:
@@ -823,7 +823,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if isinstance(source, EmbyMediaSource):
             source.release_session(self.config_entry.entry_id, play_session_id)
 
-    def _cleanup_session_tracking(self, data: Mapping[str, Any]) -> None:
+    def _cleanup_session_tracking(self, data: Mapping[str, object]) -> None:
         """Remove all tracking for a device whose session ended (exact DeviceId).
 
         Issue #373: a keyed lookup through the device index, not a substring scan.
@@ -1224,7 +1224,9 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 except Exception as err:
                     _LOGGER.warning("WebSocket receive failed; will retry: %s", type(err).__name__)
                 finally:
-                    if self._last_sessions_push is not None:
+                    # A flapping connection can deliver one snapshot before every
+                    # disconnect. Only a stable Sessions streak resets backoff.
+                    if self._ws_consecutive_success >= WEBSOCKET_STABLE_THRESHOLD:
                         delay = DEFAULT_RECONNECT_INTERVAL
                     self._notify_websocket_connection(False)
                 await self._async_close_websocket(websocket)
@@ -1272,6 +1274,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             elif self._process_sessions_data(data):
                 if self._websocket_enabled:
                     if not self._push_is_healthy():
+                        # Do not carry a streak over a gap between fresh snapshots.
                         self._on_websocket_error()
                     self._last_sessions_push = self._monotonic()
                     self._on_websocket_message_success()
@@ -1283,20 +1286,18 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._on_websocket_error()
             return
 
-        payload = cast("dict[str, object]", data) if isinstance(data, dict) else None
-        if payload is None and message_type in _OBJECT_DATA_MESSAGE_TYPES:
+        if message_type in _OBJECT_DATA_MESSAGE_TYPES and not isinstance(data, dict):
             _LOGGER.debug("Ignoring non-object %s payload on %s", message_type, self.server_name)
             return
 
-        if message_type == "PlaybackProgress":
-            assert payload is not None
+        if message_type == "PlaybackProgress" and isinstance(data, dict):
             # Apply exposed progress only when the complete frame identifies the
             # exact current session and item; partial frames remain bookkeeping-only.
-            self._apply_complete_progress_delta(payload)
+            self._apply_complete_progress_delta(data)
             # Bookkeeping remains independent of publication eligibility, except
             # explicit foreign/conflicting play IDs must never migrate a record.
-            if not self._progress_play_id_conflicts(payload):
-                self._track_playback_progress(payload)
+            if not self._progress_play_id_conflicts(data):
+                self._track_playback_progress(data)
             # Issue #365: a healthy push already carries session state, so only
             # reconcile over REST when the pushed snapshot is absent or stale.
             # Stale progress still goes through the 2 s debounce so a slow pusher
@@ -1306,15 +1307,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         elif message_type == "PlaybackStarted":
             # Trigger a refresh to get latest session state (with debouncing)
             self._trigger_debounced_refresh()
-        elif message_type == "PlaybackStopped":
+        elif message_type == "PlaybackStopped" and isinstance(data, dict):
             # Clean up playback session tracking when playback stops
-            assert payload is not None
-            self._cleanup_playback_session(payload)
+            self._cleanup_playback_session(data)
             self._trigger_debounced_refresh()
-        elif message_type == "SessionEnded":
+        elif message_type == "SessionEnded" and isinstance(data, dict):
             # Clean up all tracking for a session that ended
-            assert payload is not None
-            self._cleanup_session_tracking(payload)
+            self._cleanup_session_tracking(data)
             self._trigger_debounced_refresh()
         elif message_type == "ServerRestarting":
             _LOGGER.info("Emby server %s is restarting", self.server_name)

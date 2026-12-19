@@ -232,6 +232,7 @@ class TestWebSocketOption:
 
             websocket_class.assert_not_called()
             assert entry.runtime_data.session_coordinator._websocket is None
+            assert entry.runtime_data.session_coordinator._websocket_receive_task is None
             assert _scheduled_seconds(entry.runtime_data.session_coordinator) == 15
 
             # Polling still updates sessions without WebSocket.
