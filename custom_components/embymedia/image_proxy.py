@@ -25,6 +25,7 @@ import aiohttp
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import async_sign_path
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import KEY_HASS
 
@@ -172,8 +173,11 @@ class EmbyImageProxyView(HomeAssistantView):
         coordinator = self._find_coordinator(hass, server_id)
         # Resolve legacy entry-id URLs to the actual server's policy, too.
         canonical_id = getattr(coordinator, "server_id", None)
+        entry = getattr(coordinator, "config_entry", None)
         policy = get_artwork_policy(
-            hass, canonical_id if isinstance(canonical_id, str) else server_id
+            hass,
+            canonical_id if isinstance(canonical_id, str) else server_id,
+            entry.options if isinstance(entry, ConfigEntry) else None,
         )
         configured = policy is not None
 

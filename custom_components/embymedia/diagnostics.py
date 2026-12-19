@@ -38,7 +38,7 @@ async def async_get_config_entry_diagnostics(
     sessions = runtime.session_coordinator
     server = runtime.server_coordinator
     server_info = server.data or {}
-    policy = get_artwork_policy(hass, sessions.server_id)
+    policy = get_artwork_policy(hass, sessions.server_id, entry.options)
     policy_info: dict[str, object] = {"configured": policy is not None}
     if policy is not None:
         policy_info.update(

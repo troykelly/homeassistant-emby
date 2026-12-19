@@ -141,11 +141,14 @@ async def scenario(
     await async_setup_auth(hass, instance.app)
     entry = MockConfigEntry(domain=DOMAIN, unique_id="legacy-alias")
     entry.add_to_hass(hass)
+    instance.coordinator.config_entry = entry
     entry.runtime_data = SimpleNamespace(session_coordinator=instance.coordinator)
     monkeypatch.setattr(
         image_proxy,
         "get_artwork_policy",
-        lambda hass, server: instance.policy if instance.configured and server == SERVER else None,
+        lambda hass, server, options=None: instance.policy
+        if instance.configured and server == SERVER
+        else None,
     )
 
     def get(url: str, **kwargs: object) -> MagicMock:
@@ -206,6 +209,29 @@ async def test_warm_artwork_burst_shares_only_metadata(scenario: Scenario) -> No
     }
     assert peak == 10
     assert scenario.images.call_count == 1
+
+
+async def test_native_policy_uses_existing_authentication_boundary(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the real policy resolver for native options, not a mocked permission result."""
+    from custom_components.embymedia.artwork_policy import get_artwork_policy
+
+    monkeypatch.setattr(image_proxy, "get_artwork_policy", get_artwork_policy)
+    entry = scenario.coordinator.config_entry
+    scenario.hass.config_entries.async_update_entry(
+        entry,
+        options={
+            "artwork_access": {
+                "enabled": True,
+                "allow_unmapped_users": False,
+                "allow_shared_urls": False,
+                "profiles": {scenario.viewers[0].user.id: PROFILE},
+            }
+        },
+    )
+    assert (await scenario.get(0)).status == HTTPStatus.OK
+    assert (await scenario.get(1)).status == HTTPStatus.FORBIDDEN
 
 
 def _paused_hint(

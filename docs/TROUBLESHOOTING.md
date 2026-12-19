@@ -441,7 +441,8 @@ Diagnostics use existing snapshots and do not make new requests to Emby.
 The integration does not include entry configuration, credentials, server or
 profile IDs, policy mappings, individual session records, media titles, or
 request paths. `server_info.server_id` is no longer present. Existing YAML
-artwork policies still use the same keys; see
+artwork policies still use the same keys. Administrators can find the server
+ID under **Configure → Artwork access**; see
 [Finding IDs in the configuration reference](CONFIGURATION.md#artwork-access-by-home-assistant-user)
 if you need the server ID for a new policy.
 
@@ -465,7 +466,7 @@ Use this checklist for [the artwork timeout and profile isolation check (#494)](
 
 #### Check artwork profile isolation
 
-Use the released [YAML artwork access policy](CONFIGURATION.md#artwork-access-by-home-assistant-user) to map two authenticated Home Assistant viewers to enabled Emby profiles with different access to the same test item. Use verified HTTPS to Emby, and turn off both compatibility settings for this check. A signed URL authenticates the URL, not the viewer. Requests without separate viewer authentication cannot verify the mapping; some dashboard cards may use only signed URLs.
+Use the [artwork access policy](CONFIGURATION.md#artwork-access-by-home-assistant-user) in Options or YAML to map two authenticated Home Assistant viewers to enabled Emby profiles with different access to the same test item. YAML is authoritative where configured. Use verified HTTPS to Emby, and turn off both compatibility settings for this check. A signed URL authenticates the URL, not the viewer. Requests without separate viewer authentication cannot verify the mapping; some dashboard cards may use only signed URLs.
 
 Test the same approved item and variant through the proxy with each viewer separately authenticated. Verify that the allowed viewer receives the artwork and that the restricted viewer receives no artwork bytes, including after an allowed request warms the proxy cache. Record the allow and deny outcomes separately. If neither receives artwork, check the request's authentication and whether Emby can confirm that the allowed profile can see the item. Status or timing alone, comparisons between allowed responses, and direct Emby requests do not establish proxy isolation. This checks proxy images only, not browse, streams, titles or other Home Assistant metadata.
 

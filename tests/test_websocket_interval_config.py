@@ -77,6 +77,10 @@ class TestOptionsFlowWebSocketInterval:
 
         # Get the form
         result = await hass.config_entries.options.async_init(mock_options_entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         assert result["type"] is FlowResultType.FORM
         # Check that the schema includes websocket_interval
@@ -95,6 +99,10 @@ class TestOptionsFlowWebSocketInterval:
 
         # Get the form first
         result = await hass.config_entries.options.async_init(mock_options_entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         assert result["type"] is FlowResultType.FORM
 
@@ -122,6 +130,10 @@ class TestOptionsFlowWebSocketInterval:
 
         # Get the form
         result = await hass.config_entries.options.async_init(mock_options_entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         assert result["type"] is FlowResultType.FORM
 

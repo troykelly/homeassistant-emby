@@ -12,7 +12,6 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
-    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
 from homeassistant.core import callback
@@ -28,6 +27,7 @@ from homeassistant.helpers.selector import (
 from homeassistant.helpers.translation import async_get_translations
 
 from .api import EmbyClient
+from .artwork_options import ArtworkOptionsFlow
 from .const import (
     CONF_API_KEY,
     CONF_DIRECT_PLAY,
@@ -975,7 +975,7 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         return EmbyOptionsFlowHandler()
 
 
-class EmbyOptionsFlowHandler(OptionsFlowWithReload):
+class EmbyOptionsFlowHandler(ArtworkOptionsFlow):
     """Handle Emby options.
 
     Inherits ``automatic_reload`` so Home Assistant schedules exactly one reload
@@ -984,6 +984,13 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
     """
 
     async def async_step_init(
+        self,
+        user_input: dict[str, object] | None = None,
+    ) -> ConfigFlowResult:
+        """Choose between general settings and artwork access."""
+        return self.async_show_menu(step_id="init", menu_options=["general", "artwork"])
+
+    async def async_step_general(
         self,
         user_input: dict[str, int | bool | str | None] | None = None,
     ) -> ConfigFlowResult:
@@ -1011,7 +1018,7 @@ class EmbyOptionsFlowHandler(OptionsFlowWithReload):
             return self.async_create_entry(title="", data=options)
 
         return self.async_show_form(
-            step_id="init",
+            step_id="general",
             data_schema=data_schema,
         )
 

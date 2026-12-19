@@ -53,6 +53,11 @@ def _validate_id(value: object) -> str:
     return value
 
 
+def is_artwork_id(value: object) -> bool:
+    """Return whether the value is a valid policy ID."""
+    return isinstance(value, str) and _ID_RE.fullmatch(value) is not None
+
+
 ARTWORK_ACCESS_SCHEMA: Final = vol.Schema(
     {
         _validate_id: {
@@ -62,6 +67,31 @@ ARTWORK_ACCESS_SCHEMA: Final = vol.Schema(
         }
     }
 )
+
+_NATIVE_SCHEMA: Final = vol.Schema(
+    {
+        vol.Required("enabled"): bool,
+        vol.Optional("allow_unmapped_users", default=True): bool,
+        vol.Optional("allow_shared_urls", default=True): bool,
+        vol.Optional("profiles", default=dict): {_validate_id: _validate_id},
+    }
+)
+
+
+def read_native_artwork_policy(raw: object) -> tuple[bool, ArtworkPolicy]:
+    """Read native values and deny artwork if stored policy data is invalid."""
+    if raw is None:
+        return False, ArtworkPolicy()
+    try:
+        config = _NATIVE_SCHEMA(raw)
+    except vol.Invalid:
+        return True, ArtworkPolicy(allow_unmapped_users=False, allow_shared_urls=False)
+    return config["enabled"], ArtworkPolicy(
+        allow_unmapped_users=config["allow_unmapped_users"],
+        allow_shared_urls=config["allow_shared_urls"],
+        profiles=MappingProxyType(dict(config["profiles"])),
+    )
+
 
 _DATA_ARTWORK_POLICIES: Final[HassKey[dict[str, ArtworkPolicy]]] = HassKey(
     f"{DOMAIN}_artwork_access"
@@ -102,7 +132,20 @@ def _warn_unmatched_artwork_policies(hass: HomeAssistant) -> None:
 
 
 @callback
-def get_artwork_policy(hass: HomeAssistant, server_id: str) -> ArtworkPolicy | None:
-    """Return the YAML policy for this server, or None if it is not configured."""
+def get_yaml_artwork_policy(hass: HomeAssistant, server_id: str) -> ArtworkPolicy | None:
+    """Return only the policy explicitly configured for this server in YAML."""
     policies = hass.data.get(_DATA_ARTWORK_POLICIES)
     return policies.get(server_id) if policies is not None else None
+
+
+@callback
+def get_artwork_policy(
+    hass: HomeAssistant, server_id: str, options: Mapping[str, object] | None = None
+) -> ArtworkPolicy | None:
+    """Resolve the effective policy without copying YAML into the entry."""
+    if (yaml := get_yaml_artwork_policy(hass, server_id)) is not None:
+        return yaml
+    enabled, native = read_native_artwork_policy(
+        options.get(CONF_ARTWORK_ACCESS) if options else None
+    )
+    return native if enabled else None

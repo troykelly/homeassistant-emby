@@ -629,8 +629,14 @@ class TestOptionsFlow:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -650,6 +656,12 @@ class TestOptionsFlow:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         assert result["type"] is FlowResultType.FORM
         # Default scan interval should be shown
@@ -734,8 +746,14 @@ class TestOptionsFlowStreaming:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -765,6 +783,12 @@ class TestOptionsFlowStreaming:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Check schema has streaming fields
@@ -806,6 +830,12 @@ class TestOptionsFlowStreaming:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Existing values should be preserved in defaults
@@ -822,6 +852,12 @@ class TestOptionsFlowStreaming:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Test setting mkv container
@@ -845,6 +881,12 @@ class TestOptionsFlowStreaming:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Test with valid positive bitrates
@@ -1114,8 +1156,14 @@ class TestOptionsFlowUserSelection:
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         # Update scan interval only
         result = await hass.config_entries.options.async_configure(
@@ -1276,8 +1324,14 @@ class TestOptionsFlowPrefixToggles:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         # Test setting all prefix toggles
         result = await hass.config_entries.options.async_configure(
@@ -1315,6 +1369,12 @@ class TestOptionsFlowPrefixToggles:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         # Disable all prefix toggles
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -1350,6 +1410,12 @@ class TestOptionsFlowPrefixToggles:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Submit without explicitly setting prefix toggles
         result = await hass.config_entries.options.async_configure(
@@ -1397,6 +1463,12 @@ class TestOptionsFlowPrefixToggles:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Update only scan_interval, other settings should be preserved
@@ -1435,8 +1507,14 @@ class TestOptionsFlowDiscoverySensors:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         # Test setting discovery sensors toggle
         result = await hass.config_entries.options.async_configure(
@@ -1462,6 +1540,12 @@ class TestOptionsFlowDiscoverySensors:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Disable discovery sensors
         result = await hass.config_entries.options.async_configure(
@@ -1490,6 +1574,12 @@ class TestOptionsFlowDiscoverySensors:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Submit without explicitly setting discovery sensors toggle
         result = await hass.config_entries.options.async_configure(
@@ -1529,6 +1619,12 @@ class TestOptionsFlowDiscoverySensors:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Keep discovery sensors disabled
@@ -1557,8 +1653,14 @@ class TestOptionsFlowDiscoverySensors:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
 
         # Test setting discovery scan interval
         result = await hass.config_entries.options.async_configure(
@@ -1585,6 +1687,12 @@ class TestOptionsFlowDiscoverySensors:
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         # Test minimum value (300)
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -1598,6 +1706,10 @@ class TestOptionsFlowDiscoverySensors:
 
         # Test maximum value (3600)
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+        assert result["type"] is FlowResultType.MENU
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
@@ -1623,6 +1735,12 @@ class TestOptionsFlowDiscoverySensors:
         mock_config_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Submit without explicitly setting discovery scan interval
         result = await hass.config_entries.options.async_configure(
@@ -1661,6 +1779,12 @@ class TestOptionsFlowDiscoverySensors:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
 
         # Update with new scan interval

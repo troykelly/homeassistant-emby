@@ -55,6 +55,12 @@ class TestOptionsFlowWebSocketToggle:
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
         # WebSocket should be enabled by default in schema
         schema = result["data_schema"]
@@ -70,6 +76,12 @@ class TestOptionsFlowWebSocketToggle:
         mock_config_entry_options.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -102,6 +114,12 @@ class TestOptionsFlowWebSocketToggle:
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         # Should show form with current value (False in options)
         assert result["type"] is FlowResultType.FORM
 
@@ -120,6 +138,12 @@ class TestOptionsFlowDeviceFiltering:
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
 
     @pytest.mark.asyncio
@@ -132,6 +156,12 @@ class TestOptionsFlowDeviceFiltering:
         mock_config_entry_options.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -158,6 +188,12 @@ class TestOptionsFlowScanInterval:
         mock_config_entry_options.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -192,6 +228,12 @@ class TestOptionsFlowTranscoding:
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
@@ -214,6 +256,12 @@ class TestOptionsFlowTranscoding:
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
@@ -235,6 +283,12 @@ class TestOptionsFlowTranscoding:
         mock_config_entry_options.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
@@ -260,6 +314,12 @@ class TestOptionsFlowTranscoding:
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         result = await hass.config_entries.options.async_configure(
             result["flow_id"],
             {
@@ -281,6 +341,12 @@ class TestOptionsFlowTranscoding:
         mock_config_entry_options.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_config_entry_options.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Just submit form with required fields, should use default profile
         result = await hass.config_entries.options.async_configure(

@@ -79,6 +79,12 @@ class TestOptionsFlowPollingIntervals:
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
 
+        assert result["type"] == "menu"
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         # Verify form is shown with library interval field
         assert result["type"] == "form"
         schema = result["data_schema"]
@@ -108,6 +114,12 @@ class TestOptionsFlowPollingIntervals:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] == "menu"
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Verify form is shown with server interval field
         assert result["type"] == "form"
@@ -139,6 +151,12 @@ class TestOptionsFlowPollingIntervals:
         mock_entry.add_to_hass(hass)
 
         result = await hass.config_entries.options.async_init(mock_entry.entry_id)
+
+        assert result["type"] == "menu"
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
 
         # Simulate user input with custom intervals
         user_input = {

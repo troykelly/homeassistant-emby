@@ -64,7 +64,7 @@ def test_complete_catalog_parity(catalog: Path) -> None:
 @pytest.mark.parametrize("catalog", CATALOGS, ids=lambda path: path.stem)
 def test_interval_labels_have_units_and_actual_ranges(catalog: Path) -> None:
     """Every interval carries the real bounds and default, not a raw key or English leak."""
-    options = json.loads(catalog.read_text(encoding="utf-8"))["options"]["step"]["init"]
+    options = json.loads(catalog.read_text(encoding="utf-8"))["options"]["step"]["general"]
     unit = {
         "strings": "seconds",
         "en": "seconds",
@@ -114,8 +114,8 @@ def test_interval_labels_have_units_and_actual_ranges(catalog: Path) -> None:
 @pytest.mark.parametrize("catalog", CATALOGS, ids=lambda path: path.stem)
 def test_interval_labels_are_compact_and_localized(catalog: Path) -> None:
     """Guard against long float labels wrapping over values on narrow native dialogs."""
-    options = json.loads(catalog.read_text(encoding="utf-8"))["options"]["step"]["init"]
-    english = json.loads(CATALOGS[0].read_text(encoding="utf-8"))["options"]["step"]["init"]
+    options = json.loads(catalog.read_text(encoding="utf-8"))["options"]["step"]["general"]
+    english = json.loads(CATALOGS[0].read_text(encoding="utf-8"))["options"]["step"]["general"]
     for key, label in options["data"].items():
         if "interval" not in key:
             continue
@@ -155,7 +155,7 @@ async def test_runtime_options_and_profile_discovery_scope(
 ) -> None:
     """The native forms read the corrected copy from the current locale."""
     options = await async_get_translations(hass, language, "options", {DOMAIN})
-    prefix = f"component.{DOMAIN}.options.step.init."
+    prefix = f"component.{DOMAIN}.options.step.general."
     description = options[f"{prefix}data_description.enable_discovery_sensors"]
     if language == "en":
         for phrase in (

@@ -26,10 +26,29 @@ artwork proxy. It does not pick another poster or personalize recommendations.
   Check the actual dashboard cards on that account: a card that fetches a
   signed image without viewer authentication does not use the tablet mapping.
 
+### Set up an artwork policy
+
+As a Home Assistant administrator, open **Settings → Devices & services →
+Emby Media → Configure → Artwork access** for the server. Enable the policy,
+review the two independent allowances below, and add mappings using the named
+Home Assistant users and Emby profiles. Missing or disabled accounts are
+marked separately from failed lookups. Neither condition automatically removes
+a saved restriction. Disabling the policy retains the saved settings for
+re-enabling later. This is separate from selecting the browsing profile.
+
+Existing YAML policies still work and take precedence. The Artwork access
+screen displays their effective settings and server ID without offering edits.
+Removing YAML and restarting resumes any previously saved native policy, or
+the normal Home Assistant-authenticated behavior if none was saved. If you want
+to move a YAML policy into Options, plan the change using the
+[migration guidance](CONFIGURATION.md#artwork-access-by-home-assistant-user)
+before removing it; settings are never copied automatically.
+
 ### Choose the compatibility settings
 
 The two exceptions below independently default to `true` for a server with a
-policy. Turning off one does not turn off the other.
+policy. Turning off one does not turn off the other. In Options, these are
+**Allow unmapped users** and **Allow shared signed URLs**.
 
 | Setting | `true` (default) | `false` |
 |---------|------------------|---------|

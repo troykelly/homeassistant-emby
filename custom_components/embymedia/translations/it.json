@@ -640,8 +640,8 @@
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Opzioni Emby",
+      "general": {
+        "title": "Impostazioni generali",
         "description": "Configura le impostazioni opzionali per l'integrazione Emby.",
         "data": {
           "scan_interval": "Intervallo di polling (secondi)",
@@ -683,7 +683,120 @@
           "library_scan_interval": "Aggiorna le statistiche della libreria, come il numero di elementi, ogni 3600–86400 secondi (valore predefinito: 3600).",
           "server_scan_interval": "Aggiorna le informazioni del server e lo stato delle attività ogni 300–3600 secondi (valore predefinito: 300)."
         }
+      },
+      "init": {
+        "title": "Accesso alle immagini / Impostazioni generali",
+        "menu_options": {
+          "general": "Impostazioni generali",
+          "artwork": "Accesso alle immagini"
+        }
+      },
+      "artwork": {
+        "title": "Accesso alle immagini",
+        "description": "Criterio attivo. Queste impostazioni valgono per le immagini, non per la navigazione dei media.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.\n\nEntrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client.",
+        "menu_options": {
+          "artwork_enable": "Attiva criterio",
+          "artwork_defaults": "Modifica autorizzazioni",
+          "artwork_add": "Aggiungi associazione",
+          "artwork_edit": "Modifica associazione",
+          "artwork_remove": "Rimuovi associazione",
+          "artwork_disable": "Disattiva criterio"
+        }
+      },
+      "artwork_off": {
+        "title": "Accesso alle immagini",
+        "description": "Criterio inattivo. Le impostazioni salvate sono sotto. L’autenticazione Home Assistant resta necessaria.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.\n\nEntrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client.",
+        "menu_options": {
+          "artwork_enable": "Attiva criterio",
+          "artwork_defaults": "Modifica autorizzazioni",
+          "artwork_add": "Aggiungi associazione",
+          "artwork_edit": "Modifica associazione",
+          "artwork_remove": "Rimuovi associazione",
+          "artwork_disable": "Disattiva criterio"
+        }
+      },
+      "artwork_unavailable": {
+        "title": "Accesso alle immagini",
+        "description": "Criterio attivo. Queste impostazioni valgono per le immagini, non per la navigazione dei media. Impossibile verificare gli account. Le associazioni e restrizioni esistenti rimangono. Riprova.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.\n\nEntrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client.",
+        "menu_options": {
+          "artwork_enable": "Attiva criterio",
+          "artwork_defaults": "Modifica autorizzazioni",
+          "artwork_add": "Aggiungi associazione",
+          "artwork_edit": "Modifica associazione",
+          "artwork_remove": "Rimuovi associazione",
+          "artwork_disable": "Disattiva criterio"
+        }
+      },
+      "artwork_yaml": {
+        "title": "Accesso alle immagini",
+        "description": "YAML controlla questo server in sola lettura. Rimuovendo il criterio YAML e riavviando, si ripristina il criterio nativo salvato.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.\n\nEntrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client."
+      },
+      "artwork_enable": {
+        "title": "Attiva criterio",
+        "description": "Entrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.",
+        "data": {
+          "allow_unmapped_users": "Consenti utenti non associati",
+          "allow_shared_urls": "Consenti URL firmati condivisi"
+        }
+      },
+      "artwork_defaults": {
+        "title": "Modifica autorizzazioni",
+        "description": "Entrambe le autorizzazioni sono attive per impostazione predefinita. Disattivale entrambe per richiedere un’associazione verificata. Gli URL firmati possono aggirare le restrizioni del profilo; disattivarli può impedire la visualizzazione delle immagini in alcuni client.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.",
+        "data": {
+          "allow_unmapped_users": "Consenti utenti non associati",
+          "allow_shared_urls": "Consenti URL firmati condivisi",
+          "confirm": "Conferma modifica"
+        }
+      },
+      "artwork_add": {
+        "title": "Aggiungi associazione",
+        "description": "Controlla le associazioni salvate. Un trattino indica un account assente o disattivato.",
+        "data": {
+          "ha_user": "Utente Home Assistant",
+          "emby_profile": "Profilo Emby"
+        }
+      },
+      "artwork_edit": {
+        "title": "Modifica associazione",
+        "description": "Controlla le associazioni salvate. Un trattino indica un account assente o disattivato.",
+        "data": {
+          "ha_user": "Utente Home Assistant"
+        }
+      },
+      "artwork_replace": {
+        "title": "Modifica associazione",
+        "description": "Rimuovere o sostituire un’associazione può ampliare l’accesso se gli utenti non associati sono consentiti.",
+        "data": {
+          "ha_user": "Utente Home Assistant",
+          "emby_profile": "Profilo Emby",
+          "confirm": "Conferma modifica"
+        }
+      },
+      "artwork_remove": {
+        "title": "Rimuovi associazione",
+        "description": "Rimuovere o sostituire un’associazione può ampliare l’accesso se gli utenti non associati sono consentiti.\n\nID server: {server_id}\n\nConsenti utenti non associati: {allow_unmapped_users} · Consenti URL firmati condivisi: {allow_shared_urls}\n\nAssociazioni: {mappings}\n\nControlla le associazioni salvate. Un trattino indica un account assente o disattivato.",
+        "data": {
+          "ha_user": "Utente Home Assistant",
+          "confirm": "Conferma modifica"
+        }
+      },
+      "artwork_disable": {
+        "title": "Disattiva criterio",
+        "description": "La disattivazione sospende le restrizioni sulle immagini ma conserva le impostazioni.",
+        "data": {
+          "confirm": "Conferma modifica"
+        }
       }
+    },
+    "error": {
+      "artwork_lookup_failed": "Impossibile verificare gli account. Le associazioni e restrizioni esistenti rimangono. Riprova.",
+      "artwork_no_choices": "Nessun account o profilo idoneo disponibile.",
+      "artwork_choice_stale": "Un account o profilo selezionato non è più disponibile. Controlla nuovamente le scelte.",
+      "artwork_confirm_required": "Conferma la modifica di accesso."
+    },
+    "abort": {
+      "artwork_yaml_read_only": "YAML controlla questo server in sola lettura. Rimuovendo il criterio YAML e riavviando, si ripristina il criterio nativo salvato.",
+      "artwork_options_changed": "Le impostazioni sono cambiate durante l’operazione. Riapri le opzioni."
     }
   }
 }
