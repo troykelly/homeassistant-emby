@@ -422,7 +422,6 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             self._check_discovery_active()
 
             connection_error: EmbyConnectionError | None = None
-            has_data = False
             for task in (
                 next_up,
                 continuing,
@@ -447,16 +446,18 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                     )
                 elif isinstance(result, BaseException):
                     raise result
-                elif result is not None:
-                    has_data = True
-            if connection_error is not None and not has_data:
-                raise connection_error
 
             if generation == self._discovery_generation:
                 for key in requested - fetched.keys():
                     self._discovery_cache.delete(key)
                 for key, value in fetched.items():
                     self._discovery_cache.set(key, value)
+
+            # A cache hit is not evidence that Emby is reachable. If no new
+            # request succeeded, surface the connection error without dropping
+            # fresh cached siblings or forcing them to be fetched again.
+            if connection_error is not None and not fetched:
+                raise connection_error
 
             return EmbyDiscoveryData(
                 next_up=self._section(next_up.result(), _EMPTY_NEXT_UP),

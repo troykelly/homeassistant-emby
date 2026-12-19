@@ -541,11 +541,16 @@ async def test_successful_sections_expire_independently_of_failed_section(
 
         clock.return_value += DISCOVERY_CACHE_TTL - 1
         await coordinator.async_refresh()
+        # At this point the only network request failed. Cached siblings are
+        # useful but cannot establish connectivity.
+        assert coordinator.last_update_success is (error is EmbyServerError)
         assert coordinator.data["next_up"][0]["Id"] == "original"
         assert (healthy.await_count, failing.await_count) == (1, 2)
+        assert coordinator.get_cache_stats()["entries"] == 7
 
         clock.return_value += 2
         await coordinator.async_refresh()
+        assert coordinator.last_update_success
         assert coordinator.data["next_up"][0]["Id"] == "after-expiry"
         assert coordinator.data["suggestions"][0]["Id"] == "recovered"
 
@@ -553,6 +558,35 @@ async def test_successful_sections_expire_independently_of_failed_section(
         await coordinator.async_refresh()
         assert coordinator.data["next_up"][0]["Id"] == "after-event"
         assert (healthy.await_count, failing.await_count) == (3, 4)
+
+
+async def test_discovery_recovers_by_retrying_only_failed_transport_request(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """Reuse still-fresh sections when the only failed request recovers."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    mock_client.async_get_suggestions.side_effect = [
+        EmbyConnectionError("suggestions unreachable"),
+        EmbyConnectionError("transport unavailable"),
+        EmbyConnectionError("transport still unavailable"),
+        [{"Id": "recovered"}],
+    ]
+
+    await coordinator.async_refresh()
+    # Other requests succeeded in this poll, so the first snapshot is usable.
+    assert coordinator.last_update_success
+    for _ in range(2):
+        await coordinator.async_refresh()
+        assert not coordinator.last_update_success
+
+    await coordinator.async_refresh()
+    assert coordinator.last_update_success
+    assert coordinator.data["suggestions"][0]["Id"] == "recovered"
+    assert mock_client.async_get_suggestions.await_count == 4
+    mock_client.async_get_next_up.assert_awaited_once()
+    assert mock_client.async_get_user_item_count.await_count == 3
 
 
 async def test_discovery_retries_only_the_failed_count(
