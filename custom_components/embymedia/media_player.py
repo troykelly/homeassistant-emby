@@ -79,6 +79,9 @@ _MEDIA_TYPE_MAP: dict[EmbyMediaType, MediaType] = {
 }
 
 _WEB_GENERAL_COMMANDS = frozenset({"SetVolume", "ToggleMute", "SetRepeatMode", "SetShuffle"})
+_ANDROID_TV_GENERAL_COMMANDS = frozenset(
+    {"DisplayContent", "Mute", "Unmute", "ToggleMute", "DisplayMessage", "PlayMediaSource"}
+)
 # Emby Playstate commands that do not map to the five transport flags below.
 _OTHER_PLAYSTATE_COMMANDS = frozenset(
     {"FastForward", "PlayPause", "Rewind", "Seek", "SeekRelative"}
@@ -221,17 +224,23 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ("NextTrack", MediaPlayerEntityFeature.NEXT_TRACK),
             ("PreviousTrack", MediaPlayerEntityFeature.PREVIOUS_TRACK),
         )
-        # Emby Web 4.10.2.0 accepted these five Playstate commands even though
-        # its reported capabilities listed only general commands (issue #568).
-        web_transport = (
+        # Emby Web (#568) and AndroidTv (#625) report general commands separately
+        # from Playstate commands. Match their observed capability profiles only;
+        # any explicitly reported Playstate command takes precedence.
+        known_general_profile = (
             session.client_name == "Emby Web"
             and {"Audio", "Video"}.issubset(session.playable_media_types)
             and _WEB_GENERAL_COMMANDS.issubset(commands)
+        ) or (
+            session.client_name == "AndroidTv" and _ANDROID_TV_GENERAL_COMMANDS.issubset(commands)
+        )
+        general_command_transport = (
+            known_general_profile
             and not _OTHER_PLAYSTATE_COMMANDS.intersection(commands)
             and not any(command in commands for command, _ in transport_gates)
         )
         for command, flag in transport_gates:
-            if not commands or web_transport or command in commands:
+            if not commands or general_command_transport or command in commands:
                 features |= flag
 
         # Volume control if supported

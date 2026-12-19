@@ -236,7 +236,8 @@ async def test_virtual_browse_discards_in_flight_old_profile(
             entry.config_entry, data={CONF_USER_ID: USER_B}
         )
 
-    async def verify() -> list[dict[str, object]]:
+    async def verify(*, coalesce: bool) -> list[dict[str, object]]:
+        assert coalesce is True
         change_profile()
         return previous_users
 
