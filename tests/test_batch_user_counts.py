@@ -115,11 +115,11 @@ class TestBatchUserCountsMethod:
 
 
 class TestDiscoveryCoordinatorUsessBatchCounts:
-    """Test that discovery coordinator uses batch counts method."""
+    """Test discovery coordinator fetches independent counts."""
 
     @pytest.mark.asyncio
-    async def test_discovery_coordinator_uses_batch_counts(self, hass) -> None:
-        """Test that EmbyDiscoveryCoordinator uses async_get_all_user_counts."""
+    async def test_discovery_coordinator_uses_individual_counts(self, hass) -> None:
+        """Test discovery counts are fetched independently."""
         from custom_components.embymedia.coordinator_discovery import (
             EmbyDiscoveryCoordinator,
         )
@@ -129,14 +129,12 @@ class TestDiscoveryCoordinatorUsessBatchCounts:
         mock_client.async_get_resumable_items = AsyncMock(return_value=[])
         mock_client.async_get_latest_media = AsyncMock(return_value=[])
         mock_client.async_get_suggestions = AsyncMock(return_value=[])
-        mock_client.async_get_all_user_counts = AsyncMock(
-            return_value={
-                "favorites_count": 10,
-                "played_count": 50,
-                "resumable_count": 5,
-                "playlist_count": 3,
-            }
-        )
+
+        async def count(*, user_id: str, filters: str) -> int:
+            return {"IsFavorite": 10, "IsPlayed": 50, "IsResumable": 5}[filters]
+
+        mock_client.async_get_user_item_count = AsyncMock(side_effect=count)
+        mock_client.async_get_playlist_count = AsyncMock(return_value=3)
 
         mock_config_entry = MagicMock()
         mock_config_entry.options = {}
@@ -151,8 +149,9 @@ class TestDiscoveryCoordinatorUsessBatchCounts:
 
         result = await coordinator._async_update_data()
 
-        # Verify batch method was called
-        mock_client.async_get_all_user_counts.assert_called_once_with(user_id="user-123")
+        # Verify each count was requested
+        assert mock_client.async_get_user_item_count.await_count == 3
+        mock_client.async_get_playlist_count.assert_awaited_once_with(user_id="user-123")
 
         # Verify result contains correct counts
         assert result["user_counts"]["favorites_count"] == 10

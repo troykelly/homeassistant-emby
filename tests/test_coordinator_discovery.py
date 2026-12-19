@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from datetime import timedelta
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
 from custom_components.embymedia.const import (
     DEFAULT_DISCOVERY_SCAN_INTERVAL,
+    DISCOVERY_CACHE_TTL,
     DOMAIN,
 )
 from custom_components.embymedia.coordinator_discovery import (
@@ -31,15 +34,8 @@ def mock_client() -> MagicMock:
     client.async_get_resumable_items = AsyncMock(return_value=[])
     client.async_get_latest_media = AsyncMock(return_value=[])
     client.async_get_suggestions = AsyncMock(return_value=[])
-    # Batch user counts method (#291)
-    client.async_get_all_user_counts = AsyncMock(
-        return_value={
-            "favorites_count": 0,
-            "played_count": 0,
-            "resumable_count": 0,
-            "playlist_count": 0,
-        }
-    )
+    client.async_get_user_item_count = AsyncMock(return_value=0)
+    client.async_get_playlist_count = AsyncMock(return_value=0)
     return client
 
 
@@ -205,9 +201,15 @@ class TestEmbyDiscoveryCoordinatorUpdate:
         mock_config_entry: MagicMock,
     ) -> None:
         """Test async_update_data raises UpdateFailed on connection error."""
-        mock_client.async_get_next_up = AsyncMock(
-            side_effect=EmbyConnectionError("Connection failed")
-        )
+        for method in (
+            mock_client.async_get_next_up,
+            mock_client.async_get_resumable_items,
+            mock_client.async_get_latest_media,
+            mock_client.async_get_suggestions,
+            mock_client.async_get_user_item_count,
+            mock_client.async_get_playlist_count,
+        ):
+            method.side_effect = EmbyConnectionError("Connection failed")
 
         coordinator = EmbyDiscoveryCoordinator(
             hass=hass,
@@ -300,22 +302,17 @@ class TestEmbyDiscoveryCoordinatorParallelExecution:
             await asyncio.sleep(delay_seconds)
             return []
 
-        async def slow_batch_counts(*args: object, **kwargs: object) -> dict[str, int]:
-            """Simulate a slow batch counts API call."""
+        async def slow_count(*args: object, **kwargs: object) -> int:
             await asyncio.sleep(delay_seconds)
-            return {
-                "favorites_count": 0,
-                "played_count": 0,
-                "resumable_count": 0,
-                "playlist_count": 0,
-            }
+            return 0
 
         mock_client = MagicMock()
         mock_client.async_get_next_up = AsyncMock(side_effect=slow_api_call)
         mock_client.async_get_resumable_items = AsyncMock(side_effect=slow_api_call)
         mock_client.async_get_latest_media = AsyncMock(side_effect=slow_api_call)
         mock_client.async_get_suggestions = AsyncMock(side_effect=slow_api_call)
-        mock_client.async_get_all_user_counts = AsyncMock(side_effect=slow_batch_counts)
+        mock_client.async_get_user_item_count = AsyncMock(side_effect=slow_count)
+        mock_client.async_get_playlist_count = AsyncMock(side_effect=slow_count)
 
         coordinator = EmbyDiscoveryCoordinator(
             hass=hass,
@@ -370,7 +367,8 @@ class TestEmbyDiscoveryCoordinatorParallelExecution:
         mock_client.async_get_latest_media.assert_called_once_with(user_id="user456")
         mock_client.async_get_suggestions.assert_called_once_with(user_id="user456")
         # Batch user counts replaces 4 individual calls (#291)
-        mock_client.async_get_all_user_counts.assert_called_once_with(user_id="user456")
+        assert mock_client.async_get_user_item_count.await_count == 3
+        mock_client.async_get_playlist_count.assert_awaited_once_with(user_id="user456")
 
 
 class TestEmbyDiscoveryCoordinatorPartialFailure:
@@ -417,7 +415,10 @@ class TestEmbyDiscoveryCoordinatorPartialFailure:
         mock_config_entry: MagicMock,
     ) -> None:
         """A 500 from the user counts batch defaults counts to zero instead of raising."""
-        mock_client.async_get_all_user_counts = AsyncMock(
+        mock_client.async_get_user_item_count = AsyncMock(
+            side_effect=EmbyServerError("Server error: 500 Internal Server Error")
+        )
+        mock_client.async_get_playlist_count = AsyncMock(
             side_effect=EmbyServerError("Server error: 500 Internal Server Error")
         )
 
@@ -494,9 +495,15 @@ class TestEmbyDiscoveryCoordinatorPartialFailure:
         mock_config_entry: MagicMock,
     ) -> None:
         """A connection failure is still fatal so setup retries when the server is down."""
-        mock_client.async_get_next_up = AsyncMock(
-            side_effect=EmbyConnectionError("Connection failed")
-        )
+        for method in (
+            mock_client.async_get_next_up,
+            mock_client.async_get_resumable_items,
+            mock_client.async_get_latest_media,
+            mock_client.async_get_suggestions,
+            mock_client.async_get_user_item_count,
+            mock_client.async_get_playlist_count,
+        ):
+            method.side_effect = EmbyConnectionError("Connection failed")
 
         coordinator = EmbyDiscoveryCoordinator(
             hass=hass,
@@ -508,3 +515,169 @@ class TestEmbyDiscoveryCoordinatorPartialFailure:
 
         with pytest.raises(UpdateFailed):
             await coordinator._async_update_data()
+
+
+@pytest.mark.parametrize("error", [EmbyServerError, EmbyConnectionError])
+async def test_successful_sections_expire_independently_of_failed_section(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MagicMock,
+    error: type[Exception],
+) -> None:
+    """Retry one failed family while preserving the original TTL on siblings."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    healthy = mock_client.async_get_next_up
+    healthy.side_effect = [[{"Id": "original"}], [{"Id": "after-expiry"}], [{"Id": "after-event"}]]
+    failing = mock_client.async_get_suggestions
+    failing.side_effect = [error("section down"), error("still down"), [{"Id": "recovered"}], []]
+
+    with patch("custom_components.embymedia.cache.time.time", return_value=1000) as clock:
+        await coordinator.async_refresh()
+        assert coordinator.last_update_success
+        assert coordinator.data["next_up"][0]["Id"] == "original"
+        assert coordinator.data["suggestions"] == []
+
+        clock.return_value += DISCOVERY_CACHE_TTL - 1
+        await coordinator.async_refresh()
+        assert coordinator.data["next_up"][0]["Id"] == "original"
+        assert (healthy.await_count, failing.await_count) == (1, 2)
+
+        clock.return_value += 2
+        await coordinator.async_refresh()
+        assert coordinator.data["next_up"][0]["Id"] == "after-expiry"
+        assert coordinator.data["suggestions"][0]["Id"] == "recovered"
+
+        coordinator.on_library_changed()
+        await coordinator.async_refresh()
+        assert coordinator.data["next_up"][0]["Id"] == "after-event"
+        assert (healthy.await_count, failing.await_count) == (3, 4)
+
+
+async def test_discovery_retries_only_the_failed_count(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """Count failures must not discard or refetch their successful siblings."""
+    calls: Counter[str] = Counter()
+
+    async def count(*, user_id: str, filters: str) -> int:
+        calls[filters] += 1
+        if filters == "IsFavorite" and calls[filters] == 1:
+            raise EmbyServerError("count failed")
+        return 4
+
+    mock_client.async_get_user_item_count = AsyncMock(side_effect=count)
+    mock_client.async_get_playlist_count = AsyncMock(return_value=1)
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    first = await coordinator._async_update_data()
+    assert first["user_counts"] == {
+        "favorites_count": 0,
+        "played_count": 4,
+        "resumable_count": 4,
+        "playlist_count": 1,
+    }
+    second = await coordinator._async_update_data()
+    assert second["user_counts"]["favorites_count"] == 4
+    assert calls == {"IsFavorite": 2, "IsPlayed": 1, "IsResumable": 1}
+    mock_client.async_get_playlist_count.assert_awaited_once()
+
+
+async def test_discovery_budget_covers_all_users_and_count_requests(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """Many recurring refreshes cannot multiply the entry's leaf request fanout."""
+    active = peak = 0
+    calls: Counter[str] = Counter()
+
+    async def record(user_id: str) -> None:
+        nonlocal peak, active
+        calls[user_id] += 1
+        active += 1
+        peak = max(peak, active)
+        try:
+            await asyncio.sleep(0)
+        finally:
+            active -= 1
+
+    async def count(user_id: str, filters: str = "") -> int:
+        await record(user_id)
+        return 1
+
+    async def items(user_id: str) -> list[object]:
+        await record(user_id)
+        return []
+
+    for method in (
+        mock_client.async_get_next_up,
+        mock_client.async_get_resumable_items,
+        mock_client.async_get_latest_media,
+        mock_client.async_get_suggestions,
+    ):
+        method.side_effect = items
+    mock_client.async_get_user_item_count = AsyncMock(side_effect=count)
+    mock_client.async_get_playlist_count = AsyncMock(side_effect=count)
+
+    users = [f"user-{index}" for index in range(12)]
+    slots = asyncio.Semaphore(8)
+    coordinators = [
+        EmbyDiscoveryCoordinator(
+            hass, mock_client, "server", mock_config_entry, user, request_slots=slots
+        )
+        for user in users
+    ]
+    await asyncio.gather(*(coordinator.async_refresh() for coordinator in coordinators))
+    assert calls == dict.fromkeys(users, 8)
+    assert peak == 8
+    for coordinator in coordinators:
+        coordinator.on_library_changed()
+    await asyncio.gather(*(coordinator.async_refresh() for coordinator in coordinators))
+    assert calls == dict.fromkeys(users, 16)
+    assert peak == 8
+
+
+async def test_discovery_budget_isolated_and_released_on_cancel(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """Cancel both queued and active leaf requests; another entry is independent."""
+    slots = asyncio.Semaphore(1)
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    release = asyncio.Event()
+
+    async def items(user_id: str) -> list[object]:
+        if user_id == "blocked":
+            started.set()
+            try:
+                await release.wait()
+            finally:
+                finished.set()
+        return []
+
+    mock_client.async_get_next_up.side_effect = items
+    blocked = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "blocked", request_slots=slots
+    )
+    other = EmbyDiscoveryCoordinator(hass, mock_client, "server", MagicMock(), "independent")
+    task = asyncio.create_task(blocked.async_refresh())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(other.async_refresh(), 2)
+        assert other.last_update_success
+        assert mock_client.async_get_playlist_count.await_count == 1
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert finished.is_set()
+        assert not slots.locked()
+        assert blocked.get_cache_stats()["entries"] == 0
+        assert mock_client.async_get_playlist_count.await_count == 1
+        release.set()
+        await asyncio.wait_for(blocked.async_refresh(), 2)
+        assert blocked.last_update_success
+        assert blocked.get_cache_stats()["entries"] == 8
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

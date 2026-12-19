@@ -155,6 +155,7 @@ def add_coordinator_mocks(client: MagicMock) -> None:
     )
     client.async_get_virtual_folders = AsyncMock(return_value=[])
     client.async_get_user_item_count = AsyncMock(return_value=0)
+    client.async_get_playlist_count = AsyncMock(return_value=0)
     client.async_get_playlists = AsyncMock(return_value=[])
     client.async_get_collections = AsyncMock(return_value=[])
 

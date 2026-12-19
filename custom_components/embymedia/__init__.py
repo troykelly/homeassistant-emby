@@ -74,7 +74,7 @@ from .const import (
     get_configured_user_id,
 )
 from .coordinator import EmbyDataUpdateCoordinator
-from .coordinator_discovery import EmbyDiscoveryCoordinator
+from .coordinator_discovery import DISCOVERY_REQUEST_LIMIT, EmbyDiscoveryCoordinator
 from .coordinator_sensors import EmbyLibraryCoordinator, EmbyServerCoordinator
 from .exceptions import (
     EmbyAuthenticationError,
@@ -295,7 +295,7 @@ def _async_schedule_discovery_refreshes(
     entry: EmbyConfigEntry,
     coordinators: dict[str, EmbyDiscoveryCoordinator],
 ) -> None:
-    """Refresh at most two users per entry at setup; cancel all work on unload."""
+    """Admit two initial user refreshes at a time in entry-managed tasks."""
     slots = asyncio.Semaphore(2)
 
     async def refresh(coordinator: EmbyDiscoveryCoordinator) -> None:
@@ -409,6 +409,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     )
 
     if enable_discovery:
+        request_slots = asyncio.Semaphore(DISCOVERY_REQUEST_LIMIT)
         if user_id:
             # Single user mode - create coordinator for selected user only
             discovery_coordinators[str(user_id)] = EmbyDiscoveryCoordinator(
@@ -419,6 +420,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
                 user_id=str(user_id),
                 scan_interval=discovery_scan_interval,
                 families=enabled_discovery_families(server_id, str(user_id), disabled_unique_ids),
+                request_slots=request_slots,
             )
         else:
             # Admin context - create coordinators for ALL users
@@ -439,6 +441,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
                             families=enabled_discovery_families(
                                 server_id, uid, disabled_unique_ids
                             ),
+                            request_slots=request_slots,
                         )
                 _LOGGER.debug(
                     "Created discovery coordinators for %d users",

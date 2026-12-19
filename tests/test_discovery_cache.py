@@ -37,15 +37,7 @@ def mock_client() -> MagicMock:
     client.async_get_suggestions = AsyncMock(return_value=[])
     client.async_get_user_item_count = AsyncMock(return_value=0)
     client.async_get_playlists = AsyncMock(return_value=[])
-    # Batch user counts method added in Issue #291
-    client.async_get_all_user_counts = AsyncMock(
-        return_value={
-            "favorites_count": 0,
-            "played_count": 0,
-            "resumable_count": 0,
-            "playlist_count": 0,
-        }
-    )
+    client.async_get_playlist_count = AsyncMock(return_value=0)
     return client
 
 
@@ -598,7 +590,7 @@ async def test_invalidation_during_discovery_io(
     expected = "old" if kind == "other_user" else "fresh"
     calls = 1 if kind == "other_user" else 2
     assert result["next_up"][0]["Id"] == expected
-    assert coordinator.get_cache_stats()["entries"] == 1
+    assert coordinator.get_cache_stats()["entries"] == 8
     assert await coordinator._async_update_data() == result
     assert mock_client.async_get_next_up.await_count == calls
 
@@ -674,7 +666,7 @@ async def test_invalidated_discovery_load_cleanup(
         mock_client.async_get_next_up.side_effect = None
         mock_client.async_get_next_up.return_value = [{"Id": "fresh", "Name": "Episode"}]
         assert (await coordinator._async_update_data())["next_up"][0]["Id"] == "fresh"
-        assert coordinator.get_cache_stats()["entries"] == 1
+        assert coordinator.get_cache_stats()["entries"] == 8
         await coordinator.async_shutdown()
         assert coordinator.get_cache_stats()["entries"] == 0
     with pytest.raises(UpdateFailed, match="shut down"):

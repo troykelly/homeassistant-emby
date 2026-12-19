@@ -9,7 +9,7 @@ import asyncio
 import copy
 import logging
 from datetime import timedelta
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, TypedDict, cast
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
@@ -26,7 +26,6 @@ from .const import (
     NextUpItem,
     ResumableItem,
     SuggestionItem,
-    UserCountsResult,
 )
 from .exceptions import EmbyConnectionError, EmbyError, EmbyServerError
 from .families import DiscoveryFamily
@@ -40,18 +39,14 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
+DISCOVERY_REQUEST_LIMIT = 8
+
 # Typed empty defaults for skipped families (#366). Explicit types let mypy
 # infer each section's element type rather than resolving a bare ``[]`` to Never.
 _EMPTY_NEXT_UP: list[NextUpItem] = []
 _EMPTY_RESUMABLE: list[ResumableItem] = []
 _EMPTY_LATEST: list[LatestMediaItem] = []
 _EMPTY_SUGGESTIONS: list[SuggestionItem] = []
-_EMPTY_USER_COUNTS: UserCountsResult = UserCountsResult(
-    favorites_count=0,
-    played_count=0,
-    resumable_count=0,
-    playlist_count=0,
-)
 
 
 class EmbyUserCounts(TypedDict):
@@ -129,6 +124,8 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         scan_interval: int = DEFAULT_DISCOVERY_SCAN_INTERVAL,
         user_name: str | None = None,
         families: frozenset[DiscoveryFamily] | None = None,
+        *,
+        request_slots: asyncio.Semaphore | None = None,
     ) -> None:
         """Initialize the discovery coordinator.
 
@@ -142,6 +139,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             user_name: Optional user name for display purposes.
             families: Optional families to fetch for this user. None fetches
                 every family. Families with no enabled consumer are skipped (#366).
+            request_slots: Shared request budget for all users of the entry.
         """
         super().__init__(
             hass,
@@ -159,6 +157,11 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         self._discovery_cache = BrowseCache(ttl_seconds=float(DISCOVERY_CACHE_TTL))
         self._discovery_generation: int = 0
         self._discovery_refresh_lock: asyncio.Lock = asyncio.Lock()
+        self._request_slots = (
+            request_slots
+            if request_slots is not None
+            else asyncio.Semaphore(DISCOVERY_REQUEST_LIMIT)
+        )
         self.families = families if families is not None else frozenset(DiscoveryFamily)
 
     @property
@@ -258,31 +261,11 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         if not self._shutdown_requested:
             super().async_update_listeners()
 
-    async def _fetch_or_skip[T](
-        self,
-        family: DiscoveryFamily,
-        fetch: Callable[[], Awaitable[T]],
-        empty: T,
-    ) -> T:
-        """Run a family's fetch only when it has an enabled consumer (#366).
-
-        Args:
-            family: The family this fetch serves.
-            fetch: Zero-argument coroutine factory for the family's data.
-            empty: Value returned without fetching when no consumer is enabled.
-
-        Returns:
-            The fetched data, or ``empty`` when the family is skipped.
-        """
-        if family not in self.families:
-            return copy.copy(empty)
-        return await fetch()
-
     @staticmethod
-    def _section[T](result: T | BaseException, default: T) -> T:
+    def _section[T](result: T | BaseException | None, default: T) -> T:
         """Return a section's value, or the default when it failed with a server error."""
-        if isinstance(result, BaseException):
-            return default
+        if result is None or isinstance(result, BaseException):
+            return copy.copy(default)
         return result
 
     async def async_force_refresh(self) -> EmbyDiscoveryData:
@@ -321,8 +304,8 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
 
         If another invalidation arrives during the retry, the coordinator may
         publish that second snapshot to keep entities available. It is never
-        cached: the next poll fetches again and only caches a fresh, complete
-        result. This avoids a retry storm when events keep arriving.
+        cached: the next poll fetches again and caches only fresh, successful
+        sections. This avoids a retry storm when events keep arriving.
         """
         async with self._discovery_refresh_lock:
             return await self._async_load_discovery_locked(bypass_cache=bypass_cache)
@@ -331,35 +314,13 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         """Read or fill the cache without letting an older load overwrite it."""
         self._check_discovery_active()
 
-        cache_key = f"discovery_{self._user_id}"
-
-        # Check cache first (unless bypassing)
-        if not bypass_cache:
-            cached_data = self._discovery_cache.get(cache_key)
-            if cached_data is not None:
-                _LOGGER.debug(
-                    "Discovery cache hit for user %s",
-                    self._user_id,
-                )
-                return cached_data  # type: ignore[return-value]
-
-        _LOGGER.debug(
-            "Discovery cache miss for user %s - fetching from API",
-            self._user_id,
-        )
-
         generation = self._discovery_generation
-        data, degraded = await self._async_fetch_discovery()
+        data = await self._async_fetch_discovery(generation, bypass_cache=bypass_cache)
         if generation != self._discovery_generation:
             # Events before this point need only one fresh snapshot. If more
             # events arrive during the retry, leave the cache empty for the next
             # poll rather than prolonging this refresh without bound.
-            generation = self._discovery_generation
-            data, degraded = await self._async_fetch_discovery()
-
-        # Do not cache a partial or invalidated result.
-        if not degraded and generation == self._discovery_generation:
-            self._discovery_cache.set(cache_key, data)
+            data = await self._async_fetch_discovery(self._discovery_generation, bypass_cache=True)
         return data
 
     def _check_discovery_active(self) -> None:
@@ -367,56 +328,118 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         if self._shutdown_requested:
             raise UpdateFailed("Discovery coordinator has shut down")
 
-    async def _async_fetch_discovery(self) -> tuple[EmbyDiscoveryData, bool]:
-        """Fetch one snapshot and indicate whether a section failed."""
+    async def _async_fetch_discovery(
+        self, generation: int, *, bypass_cache: bool
+    ) -> EmbyDiscoveryData:
+        """Read each enabled leaf from its own TTL cache or the entry's API budget."""
+        requested: set[str] = set()
+        fetched: dict[str, object] = {}
+
+        async def section[T](
+            family: DiscoveryFamily, key: str, fetch: Callable[[], Awaitable[T]]
+        ) -> T | Exception | None:
+            if family not in self.families:
+                return None
+            if not bypass_cache:
+                cached = self._discovery_cache.get(key)
+                if cached is not None:
+                    # Each key has exactly one fetcher and result type.
+                    return cast("T", cached)
+            async with self._request_slots:
+                try:
+                    self._check_discovery_active()
+                    requested.add(key)
+                    value = await fetch()
+                except Exception as err:
+                    return err
+                fetched[key] = value
+                return value
+
         try:
-            # Fetch all discovery sections in parallel. A server error (HTTP 5xx)
-            # on one section (seen on Emby 4.9.x for Suggestions and some item
-            # count queries, #332) must not fail the whole refresh, so each
-            # section is gathered with return_exceptions and a failed section
-            # degrades to empty data. Connection and other errors stay fatal.
-            # Families with no enabled consumer are not fetched; they resolve to
-            # the same empty defaults used for a degraded section (#366).
-            results: tuple[
-                list[NextUpItem] | BaseException,
-                list[ResumableItem] | BaseException,
-                list[LatestMediaItem] | BaseException,
-                list[SuggestionItem] | BaseException,
-                UserCountsResult | BaseException,
-            ] = await asyncio.gather(
-                self._fetch_or_skip(
-                    DiscoveryFamily.NEXT_UP,
-                    lambda: self.client.async_get_next_up(user_id=self._user_id),
-                    _EMPTY_NEXT_UP,
-                ),
-                self._fetch_or_skip(
-                    DiscoveryFamily.CONTINUE_WATCHING,
-                    lambda: self.client.async_get_resumable_items(user_id=self._user_id),
-                    _EMPTY_RESUMABLE,
-                ),
-                self._fetch_or_skip(
-                    DiscoveryFamily.RECENTLY_ADDED,
-                    lambda: self.client.async_get_latest_media(user_id=self._user_id),
-                    _EMPTY_LATEST,
-                ),
-                self._fetch_or_skip(
-                    DiscoveryFamily.SUGGESTIONS,
-                    lambda: self.client.async_get_suggestions(user_id=self._user_id),
-                    _EMPTY_SUGGESTIONS,
-                ),
-                self._fetch_or_skip(
-                    DiscoveryFamily.USER_COUNTS,
-                    lambda: self.client.async_get_all_user_counts(user_id=self._user_id),
-                    _EMPTY_USER_COUNTS,
-                ),
-                return_exceptions=True,
-            )
+            async with asyncio.TaskGroup() as tasks:
+                next_up = tasks.create_task(
+                    section(
+                        DiscoveryFamily.NEXT_UP,
+                        "next_up",
+                        lambda: self.client.async_get_next_up(user_id=self._user_id),
+                    )
+                )
+                continuing = tasks.create_task(
+                    section(
+                        DiscoveryFamily.CONTINUE_WATCHING,
+                        "continue_watching",
+                        lambda: self.client.async_get_resumable_items(user_id=self._user_id),
+                    )
+                )
+                latest = tasks.create_task(
+                    section(
+                        DiscoveryFamily.RECENTLY_ADDED,
+                        "recently_added",
+                        lambda: self.client.async_get_latest_media(user_id=self._user_id),
+                    )
+                )
+                suggestions = tasks.create_task(
+                    section(
+                        DiscoveryFamily.SUGGESTIONS,
+                        "suggestions",
+                        lambda: self.client.async_get_suggestions(user_id=self._user_id),
+                    )
+                )
+                favorites = tasks.create_task(
+                    section(
+                        DiscoveryFamily.USER_COUNTS,
+                        "favorites_count",
+                        lambda: self.client.async_get_user_item_count(
+                            user_id=self._user_id, filters="IsFavorite"
+                        ),
+                    )
+                )
+                played = tasks.create_task(
+                    section(
+                        DiscoveryFamily.USER_COUNTS,
+                        "played_count",
+                        lambda: self.client.async_get_user_item_count(
+                            user_id=self._user_id, filters="IsPlayed"
+                        ),
+                    )
+                )
+                resumable = tasks.create_task(
+                    section(
+                        DiscoveryFamily.USER_COUNTS,
+                        "resumable_count",
+                        lambda: self.client.async_get_user_item_count(
+                            user_id=self._user_id, filters="IsResumable"
+                        ),
+                    )
+                )
+                playlists = tasks.create_task(
+                    section(
+                        DiscoveryFamily.USER_COUNTS,
+                        "playlist_count",
+                        lambda: self.client.async_get_playlist_count(user_id=self._user_id),
+                    )
+                )
             self._check_discovery_active()
 
-            degraded = False
-            for result in results:
-                if isinstance(result, EmbyServerError):
-                    degraded = True
+            connection_error: EmbyConnectionError | None = None
+            has_data = False
+            for task in (
+                next_up,
+                continuing,
+                latest,
+                suggestions,
+                favorites,
+                played,
+                resumable,
+                playlists,
+            ):
+                result = task.result()
+                if isinstance(result, EmbyConnectionError):
+                    connection_error = result
+                    _LOGGER.debug(
+                        "Discovery request failed for user %s: %s", self._user_name, result
+                    )
+                elif isinstance(result, EmbyServerError):
                     _LOGGER.warning(
                         "Discovery section unavailable for user %s (server error): %s",
                         self._user_name,
@@ -424,38 +447,29 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                     )
                 elif isinstance(result, BaseException):
                     raise result
+                elif result is not None:
+                    has_data = True
+            if connection_error is not None and not has_data:
+                raise connection_error
 
-            next_up = self._section(results[0], [])
-            continue_watching = self._section(results[1], [])
-            recently_added = self._section(results[2], [])
-            suggestions = self._section(results[3], [])
-            user_counts_result = self._section(
-                results[4],
-                UserCountsResult(
-                    favorites_count=0,
-                    played_count=0,
-                    resumable_count=0,
-                    playlist_count=0,
+            if generation == self._discovery_generation:
+                for key in requested - fetched.keys():
+                    self._discovery_cache.delete(key)
+                for key, value in fetched.items():
+                    self._discovery_cache.set(key, value)
+
+            return EmbyDiscoveryData(
+                next_up=self._section(next_up.result(), _EMPTY_NEXT_UP),
+                continue_watching=self._section(continuing.result(), _EMPTY_RESUMABLE),
+                recently_added=self._section(latest.result(), _EMPTY_LATEST),
+                suggestions=self._section(suggestions.result(), _EMPTY_SUGGESTIONS),
+                user_counts=EmbyUserCounts(
+                    favorites_count=self._section(favorites.result(), 0),
+                    played_count=self._section(played.result(), 0),
+                    resumable_count=self._section(resumable.result(), 0),
+                    playlist_count=self._section(playlists.result(), 0),
                 ),
             )
-
-            user_counts = EmbyUserCounts(
-                favorites_count=user_counts_result["favorites_count"],
-                played_count=user_counts_result["played_count"],
-                resumable_count=user_counts_result["resumable_count"],
-                playlist_count=user_counts_result["playlist_count"],
-            )
-
-            data = EmbyDiscoveryData(
-                next_up=next_up,
-                continue_watching=continue_watching,
-                recently_added=recently_added,
-                suggestions=suggestions,
-                user_counts=user_counts,
-            )
-
-            return data, degraded
-
         except EmbyConnectionError as err:
             raise UpdateFailed(f"Failed to connect to Emby server: {err}") from err
         except EmbyError as err:
