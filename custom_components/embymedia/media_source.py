@@ -6,6 +6,7 @@ to be played on any Home Assistant media player, not just Emby clients.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections import OrderedDict
@@ -118,6 +119,9 @@ def _mime_for_container(container: str, item_label: str) -> str:
 # Expired sessions are not stopped on cleanup; the server reaps them itself.
 SESSION_TTL_SECONDS: float = 3600.0
 MAX_TRACKED_SESSIONS_PER_ENTRY: int = 50
+# Issue #602: one budget for the entire entry, including queued stops.
+TRANSCODE_CLEANUP_CONCURRENCY: int = 4
+TRANSCODE_CLEANUP_TIMEOUT: float = 5.0
 
 
 @dataclass(frozen=True)
@@ -409,11 +413,11 @@ class EmbyMediaSource(MediaSource):
         entry_id: str,
         coordinator: EmbyDataUpdateCoordinator,
     ) -> None:
-        """Stop and release every live session owned by one config entry.
+        """Best-effort stop and release live sessions owned by one config entry.
 
         Called on that entry's unload. Only this entry's records are touched,
-        and stops go through the entry's own coordinator client. A failed stop
-        is logged and the record is still released.
+        and stops go through its own client. Unfinished stops are cancelled at
+        the shared deadline. Records are released even if unload is cancelled.
 
         Args:
             entry_id: The config entry being unloaded.
@@ -430,25 +434,37 @@ class EmbyMediaSource(MediaSource):
             entry_id,
         )
 
-        for play_session_id, record in list(sessions.items()):
-            try:
-                await coordinator.client.async_stop_transcoding(
-                    device_id=record.device_id,
-                    play_session_id=play_session_id,
-                )
-                _LOGGER.debug(
-                    "Stopped transcoding session %s for device %s",
-                    play_session_id,
-                    record.device_id,
-                )
-            except Exception:
-                _LOGGER.warning(
-                    "Failed to stop transcoding session %s",
-                    play_session_id,
-                    exc_info=True,
-                )
+        # Snapshot the records; playback completion can mutate the registry
+        # while stops are in flight. Workers consume the same iterator.
+        pending = iter(tuple(sessions.items()))
 
-        self._active_sessions.pop(entry_id, None)
+        async def stop_sessions() -> None:
+            for play_session_id, record in pending:
+                try:
+                    await coordinator.client.async_stop_transcoding(
+                        device_id=record.device_id,
+                        play_session_id=play_session_id,
+                    )
+                    _LOGGER.debug(
+                        "Stopped transcoding session %s for device %s",
+                        play_session_id,
+                        record.device_id,
+                    )
+                except Exception:
+                    _LOGGER.warning(
+                        "Failed to stop transcoding session %s",
+                        play_session_id,
+                        exc_info=True,
+                    )
+
+        try:
+            async with asyncio.timeout(TRANSCODE_CLEANUP_TIMEOUT), asyncio.TaskGroup() as workers:
+                for _ in range(min(len(sessions), TRANSCODE_CLEANUP_CONCURRENCY)):
+                    workers.create_task(stop_sessions())
+        except TimeoutError:
+            _LOGGER.warning("Reached transcode cleanup deadline for entry %s", entry_id)
+        finally:
+            self._active_sessions.pop(entry_id, None)
 
     def _get_coordinators(self) -> dict[str, EmbyDataUpdateCoordinator]:
         """Get all configured Emby coordinators.

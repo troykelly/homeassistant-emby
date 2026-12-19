@@ -7,6 +7,7 @@ entry's records and uses that entry's own client.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -243,6 +244,115 @@ class TestExpiry:
 
 class TestUnloadSafety:
     """Issue #347 review blocker: unload must never fail because of session cleanup."""
+
+    async def test_workers_drain_all_sessions_when_time_allows(self, hass: HomeAssistant) -> None:
+        """Failure of one stop does not prevent the workers from draining the queue."""
+        source = _source(hass)
+        coordinator = _coordinator()
+        for index in range(MAX_TRACKED_SESSIONS_PER_ENTRY):
+            source.register_session(ENTRY_A, f"play-{index}", "device-a")
+
+        peak = active = 0
+        attempted: set[str] = set()
+
+        async def stop(*, device_id: str, play_session_id: str) -> None:
+            nonlocal peak, active
+            assert device_id == "device-a"
+            attempted.add(play_session_id)
+            active += 1
+            peak = max(active, peak)
+            try:
+                await asyncio.sleep(0)
+                if play_session_id == "play-0":
+                    raise RuntimeError("down")
+            finally:
+                active -= 1
+
+        coordinator.client.async_stop_transcoding.side_effect = stop
+        await source.async_cleanup_entry_sessions(ENTRY_A, coordinator)
+        assert peak == 4
+        assert active == 0
+        assert attempted == {f"play-{i}" for i in range(MAX_TRACKED_SESSIONS_PER_ENTRY)}
+        assert (
+            coordinator.client.async_stop_transcoding.await_count == MAX_TRACKED_SESSIONS_PER_ENTRY
+        )
+        assert source.get_active_sessions(ENTRY_A) == {}
+
+    @pytest.mark.parametrize("cancel", [False, True])
+    async def test_hung_stops_are_bounded_and_drained(
+        self,
+        hass: HomeAssistant,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        cancel: bool,
+    ) -> None:
+        """Hung requests neither block unload indefinitely nor survive its return."""
+        source = _source(hass)
+        hass.data[DATA_EMBY_MEDIA_SOURCE] = source
+        # Exercise the actual deadline with a short budget in the test.
+        monkeypatch.setattr(
+            "custom_components.embymedia.media_source.TRANSCODE_CLEANUP_TIMEOUT",
+            5 if cancel else 0.1,
+        )
+        for index in range(MAX_TRACKED_SESSIONS_PER_ENTRY):
+            source.register_session(ENTRY_A, f"play-{index}", "device-a")
+        source.register_session(ENTRY_B, "play-0", "device-b")
+        entry = MagicMock()
+        entry.entry_id = ENTRY_A
+        coordinator = _coordinator()
+        entry.runtime_data.session_coordinator = coordinator
+
+        ready = asyncio.Event()
+        never = asyncio.Event()
+        started: set[str] = set()
+        finished: set[str] = set()
+        workers: set[asyncio.Task[object]] = set()
+
+        async def stop(*, device_id: str, play_session_id: str) -> None:
+            assert device_id == "device-a"
+            worker = asyncio.current_task()
+            assert worker is not None
+            workers.add(worker)
+            started.add(play_session_id)
+            if len(started) == 4:
+                ready.set()
+            try:
+                await never.wait()
+            finally:
+                # Cancellation must be joined, not just requested.
+                await asyncio.sleep(0)
+                finished.add(play_session_id)
+
+        coordinator.client.async_stop_transcoding.side_effect = stop
+        unload_services = AsyncMock()
+        with (
+            patch.object(
+                hass.config_entries, "async_unload_platforms", AsyncMock(return_value=True)
+            ),
+            patch("custom_components.embymedia.async_unload_services", unload_services),
+            patch.object(hass.config_entries, "async_entries", return_value=[]),
+        ):
+            task = asyncio.create_task(async_unload_entry(hass, entry))
+            try:
+                if cancel:
+                    await asyncio.wait_for(ready.wait(), timeout=1)
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await asyncio.wait_for(task, timeout=1)
+                    unload_services.assert_not_awaited()
+                else:
+                    assert await asyncio.wait_for(task, timeout=1) is True
+                    unload_services.assert_awaited_once_with(hass)
+                    assert "transcode cleanup deadline" in caplog.text
+                assert started == finished == {f"play-{i}" for i in range(4)}
+                assert all(worker.done() for worker in workers)
+            finally:
+                never.set()
+                await asyncio.gather(task, return_exceptions=True)
+
+        assert coordinator.client.async_stop_transcoding.await_count == 4
+        assert source.get_active_sessions(ENTRY_A) == {}
+        assert source.get_active_sessions(ENTRY_B) == {"play-0": "device-b"}
 
     @pytest.mark.asyncio
     async def test_unload_returns_true_when_cleanup_raises(self, hass: HomeAssistant) -> None:
