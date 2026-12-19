@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+from threading import get_ident
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import aiohttp
 import pytest
 
+from custom_components.embymedia import api
 from custom_components.embymedia.api import (
     EmbyClient,
     seconds_to_ticks,
@@ -106,47 +110,119 @@ class TestBaseUrl:
 class TestHeaders:
     """Test HTTP headers generation."""
 
-    def test_headers_include_auth(self) -> None:
+    async def test_headers_include_auth(self) -> None:
         """Test auth header included when required."""
         client = EmbyClient(
             host="emby.local",
             port=8096,
             api_key="my-secret-key",
         )
-        headers = client._get_headers(include_auth=True)
+        headers = await client._async_get_headers(include_auth=True)
         assert "X-Emby-Token" in headers
         assert headers["X-Emby-Token"] == "my-secret-key"
 
-    def test_headers_exclude_auth(self) -> None:
+    async def test_headers_exclude_auth(self) -> None:
         """Test auth header excluded when not required."""
         client = EmbyClient(
             host="emby.local",
             port=8096,
             api_key="my-secret-key",
         )
-        headers = client._get_headers(include_auth=False)
+        headers = await client._async_get_headers(include_auth=False)
         assert "X-Emby-Token" not in headers
 
-    def test_user_agent_header(self) -> None:
-        """Test User-Agent header is set."""
-        client = EmbyClient(
-            host="emby.local",
-            port=8096,
-            api_key="test-key",
-        )
-        headers = client._get_headers()
-        assert "User-Agent" in headers
-        assert "HomeAssistant/Emby" in headers["User-Agent"]
-
-    def test_accept_header(self) -> None:
+    async def test_accept_header(self) -> None:
         """Test Accept header is set."""
         client = EmbyClient(
             host="emby.local",
             port=8096,
             api_key="test-key",
         )
-        headers = client._get_headers()
+        headers = await client._async_get_headers()
         assert headers["Accept"] == "application/json"
+
+
+def _mock_http_session() -> MagicMock:
+    """Return a session that accepts requests without using the network."""
+    response = MagicMock(status=200, reason="OK")
+    response.json = AsyncMock(return_value={})
+    response.__aenter__.return_value = response
+    session = MagicMock(closed=False)
+    session.request.return_value = response
+    session.post.return_value = response
+    session.delete.return_value = response
+    return session
+
+
+async def test_wire_user_agent_matches_manifest() -> None:
+    """Send the release version with the existing positional constructor."""
+    manifest = Path(api.__file__).with_name("manifest.json")
+    version = json.loads(manifest.read_text(encoding="utf-8"))["version"]
+    session = _mock_http_session()
+    client = EmbyClient("emby.local", 8096, "test-key", False, True, 30, session)
+
+    await client.async_get_public_info()
+    await client._request_post("/Library/Refresh")
+    await client._request_post_json("/Items/1/PlaybackInfo")
+    await client._request_delete("/Items/1")
+
+    calls = (
+        session.request.call_args_list + session.post.call_args_list + session.delete.call_args_list
+    )
+    assert len(calls) == 4
+    for call in calls:
+        assert call.kwargs["headers"]["User-Agent"] == f"HomeAssistant/Emby/{version}"
+
+
+@pytest.mark.parametrize(
+    ("manifest_text", "version"),
+    [
+        ('{"version": "91.2.3"}', "91.2.3"),
+        (None, "unknown"),
+        ("not JSON", "unknown"),
+        ("[]", "unknown"),
+        ("{}", "unknown"),
+        ('{"version": 12}', "unknown"),
+    ],
+)
+async def test_wire_user_agent_reads_installed_manifest_off_loop(
+    manifest_text: str | None,
+    version: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Load the installed version off the loop and reuse it for later requests."""
+    manifest = tmp_path / "manifest.json"
+    if manifest_text is not None:
+        manifest.write_text(manifest_text, encoding="utf-8")
+    monkeypatch.setattr(api, "__file__", str(tmp_path / "api.py"))
+    test_thread = get_ident()
+    read_threads: list[int] = []
+    original_read_text = Path.read_text
+
+    def record_manifest_read(
+        path: Path,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> str:
+        if path == manifest:
+            read_threads.append(get_ident())
+        return original_read_text(path, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, "read_text", record_manifest_read)
+    session = _mock_http_session()
+    client = EmbyClient("emby.local", 8096, "test-key", session=session)
+    assert read_threads == []
+
+    await client.async_get_public_info()
+    await client.async_get_public_info()
+
+    assert len(session.request.call_args_list) == 2
+    for call in session.request.call_args_list:
+        assert call.kwargs["headers"]["User-Agent"] == f"HomeAssistant/Emby/{version}"
+    assert len(read_threads) == 1
+    assert read_threads[0] != test_thread
 
 
 class TestValidateConnection:

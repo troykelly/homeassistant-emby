@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
 
 import aiohttp
@@ -87,8 +89,19 @@ YEARS_FALLBACK_MAX_PAGES = 200
 COUNT_PAGE_SIZE = 100
 COUNT_FALLBACK_MAX_PAGES = 200
 
-# Version for User-Agent header
-__version__ = "0.5.1"
+
+def _read_integration_version() -> str:
+    """Read the version shipped with this integration, not the Python environment."""
+    try:
+        manifest_path = Path(__file__).with_name("manifest.json")
+        manifest: object = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unknown"
+    if isinstance(manifest, dict):
+        version: object = manifest.get("version")
+        if isinstance(version, str) and version:
+            return version
+    return "unknown"
 
 
 def _require_item_list(response: object) -> list[dict[str, object]]:
@@ -223,6 +236,7 @@ class EmbyClient:
         self._timeout = aiohttp.ClientTimeout(total=timeout)
         self._session = session
         self._owns_session = session is None
+        self._integration_version: str | None = None
         self._server_id: str | None = None
         # Remember unsupported /Years scopes for this client lifetime. Only a
         # not-found response marks a scope unsupported; other errors may recover.
@@ -335,7 +349,7 @@ class EmbyClient:
         """Reset request coalescer statistics."""
         self._coalescer.reset_stats()
 
-    def _get_headers(self, include_auth: bool = True) -> dict[str, str]:
+    async def _async_get_headers(self, include_auth: bool = True) -> dict[str, str]:
         """Build headers for API requests.
 
         Args:
@@ -344,8 +358,10 @@ class EmbyClient:
         Returns:
             Dictionary of HTTP headers.
         """
+        if self._integration_version is None:
+            self._integration_version = await asyncio.to_thread(_read_integration_version)
         headers = {
-            "User-Agent": USER_AGENT_TEMPLATE.format(version=__version__),
+            "User-Agent": USER_AGENT_TEMPLATE.format(version=self._integration_version),
             "Accept": "application/json",
         }
         if include_auth:
@@ -404,7 +420,7 @@ class EmbyClient:
             EmbySSLError: SSL certificate error.
         """
         url = f"{self.base_url}{endpoint}"
-        headers = self._get_headers(include_auth)
+        headers = await self._async_get_headers(include_auth)
         ssl_context = self._get_ssl_context()
 
         _LOGGER.debug(
@@ -705,7 +721,7 @@ class EmbyClient:
             EmbyAuthenticationError: Authentication failed.
         """
         url = f"{self.base_url}{endpoint}"
-        headers = self._get_headers()
+        headers = await self._async_get_headers()
         ssl_context = self._get_ssl_context()
 
         _LOGGER.debug(
@@ -794,7 +810,7 @@ class EmbyClient:
             EmbyServerError: Server error.
         """
         url = f"{self.base_url}{endpoint}"
-        headers = self._get_headers()
+        headers = await self._async_get_headers()
         headers["Content-Type"] = "application/json"
         ssl_context = self._get_ssl_context()
 
@@ -882,7 +898,7 @@ class EmbyClient:
             EmbyAuthenticationError: Authentication failed.
         """
         url = f"{self.base_url}{endpoint}"
-        headers = self._get_headers()
+        headers = await self._async_get_headers()
         ssl_context = self._get_ssl_context()
 
         _LOGGER.debug("Emby API DELETE request: %s", endpoint)
