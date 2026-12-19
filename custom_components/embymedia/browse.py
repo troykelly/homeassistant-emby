@@ -192,6 +192,7 @@ def emby_types_for_search(query: SearchMediaQuery) -> frozenset[str] | None:
 # Mapping from Emby item types to Home Assistant MediaClass
 _EMBY_TYPE_TO_MEDIA_CLASS: dict[str, MediaClass] = {
     "Movie": MediaClass.MOVIE,
+    "Video": MediaClass.VIDEO,
     "Series": MediaClass.TV_SHOW,
     "Season": MediaClass.SEASON,
     "Episode": MediaClass.EPISODE,
@@ -209,6 +210,7 @@ _EMBY_TYPE_TO_MEDIA_CLASS: dict[str, MediaClass] = {
 _PLAYABLE_TYPES: frozenset[str] = frozenset(
     {
         "Movie",
+        "Video",
         "Episode",
         "Audio",
         "TvChannel",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Iterator
 from datetime import timedelta
+from functools import partial
 from http import HTTPStatus
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -12,12 +13,17 @@ from urllib.parse import parse_qs, urlsplit
 import aiohttp
 import pytest
 from aiohttp import web
-from homeassistant.components.http.auth import SIGN_QUERY_PARAM, STORAGE_KEY
+from aiohttp.test_utils import make_mocked_request
+from homeassistant.components.http.auth import SIGN_QUERY_PARAM, STORAGE_KEY, async_setup_auth
 from homeassistant.components.http.const import KEY_HASS_REFRESH_TOKEN_ID
+from homeassistant.components.media_player import MediaClass
+from homeassistant.components.media_source import MediaSourceItem, Unresolvable
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.http import KEY_HASS, request_handler_factory
 
-from custom_components.embymedia.const import DOMAIN
+from custom_components.embymedia.const import DOMAIN, EmbyBrowseItem, EmbyItemsResponse
+from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+from custom_components.embymedia.media_source import EmbyMediaSource
 from custom_components.embymedia.stream_proxy import (
     STREAM_SIGN_EXPIRY,
     EmbyStreamProxyView,
@@ -401,6 +407,136 @@ class TestProxyUpstream:
         assert result.headers["Content-Range"] == "bytes 100-199/1000"
         assert result.headers["Accept-Ranges"] == "bytes"
         assert b"".join(written) == b"x" * 100
+
+    async def test_home_video_browse_and_signed_range_without_player(
+        self, hass: HomeAssistant, entry: MockConfigEntry, coordinator: MagicMock
+    ) -> None:
+        """Walk 205 home-video folders and stream the last clip without a target."""
+        profile = "configured-user"
+        coordinator.config_entry = MagicMock(
+            data={"user_id": profile}, options={}, entry_id=entry.entry_id
+        )
+        coordinator.data = {}
+        coordinator.server_name = "Emby"
+        coordinator.hass = hass
+        coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": profile}])
+        coordinator.client.async_get_user_views = AsyncMock(
+            return_value=[{"Id": "home", "Name": "Home Videos", "CollectionType": "homevideos"}]
+        )
+        coordinator.client.async_get_playback_info = AsyncMock(
+            return_value={"MediaSources": [{"Container": "mp4", "SupportsDirectPlay": True}]}
+        )
+        coordinator.get_stream_url.side_effect = partial(
+            EmbyDataUpdateCoordinator.get_stream_url, coordinator
+        )
+        folders: list[EmbyBrowseItem] = [
+            {"Id": f"folder-{i}", "Name": f"Day Trip {i}", "Type": "Folder"} for i in range(205)
+        ]
+        movies: list[EmbyBrowseItem] = [
+            {"Id": f"movie-{i}", "Name": f"Movie {i}", "Type": "Movie"} for i in range(14)
+        ]
+
+        async def items(
+            user_id: str, *, parent_id: str, limit: int, start_index: int
+        ) -> EmbyItemsResponse:
+            assert user_id == profile
+            if parent_id == "home":
+                children = folders + movies
+            else:
+                index = int(parent_id.removeprefix("folder-"))
+                children = [{"Id": f"clip-{index}", "Name": f"Clip {index}", "Type": "Video"}]
+                if index == 204:
+                    children.extend(
+                        [
+                            {"Id": "photo", "Name": "Photo", "Type": "Photo"},
+                            {"Id": "unknown", "Name": "Unknown", "Type": "Unknown"},
+                        ]
+                    )
+            return {
+                "Items": children[start_index : start_index + limit],
+                "TotalRecordCount": len(children),
+            }
+
+        coordinator.client.async_get_items = AsyncMock(side_effect=items)
+        source = EmbyMediaSource(hass)
+        root = await source.async_browse_media(MediaSourceItem(hass, DOMAIN, None, None))
+        pending = list(root.children)
+        playable: dict[str, MediaClass | str] = {}
+        source_prefix = f"media-source://{DOMAIN}/{SERVER_ID}"
+        terminal_id = f"{source_prefix}/video/clip-204"
+        while pending:
+            node = pending.pop()
+            if node.title == "Previous page":
+                continue
+            if node.can_expand:
+                assert not node.can_play
+                result = await source.async_browse_media(
+                    MediaSourceItem.from_uri(hass, node.media_content_id, None)
+                )
+                pending.extend(result.children)
+            elif node.can_play:
+                assert node.media_content_type == "video/"
+                playable[node.media_content_id] = node.media_class
+        assert playable == {
+            **{f"{source_prefix}/video/clip-{i}": MediaClass.VIDEO for i in range(205)},
+            **{f"{source_prefix}/movie/movie-{i}": MediaClass.MOVIE for i in range(14)},
+        }
+
+        app = web.Application()
+        app[KEY_HASS] = hass
+        await async_setup_auth(hass, app)
+        resolved = await source.async_resolve_media(
+            MediaSourceItem.from_uri(hass, terminal_id, None)
+        )
+        assert resolved.mime_type == "video/mp4"
+        coordinator.client.async_get_playback_info.assert_awaited_once()
+        assert coordinator.client.async_get_playback_info.call_args.args == ("clip-204", profile)
+        assert urlsplit(resolved.url).path == f"/api/embymedia/stream/{SERVER_ID}/video/clip-204"
+        query = parse_qs(urlsplit(resolved.url).query)
+        assert SIGN_QUERY_PARAM in query
+        assert query["UserId"] == [profile]
+        assert SECRET_KEY not in resolved.url
+
+        data = b"v" * 1024
+        session, calls = _session_returning(
+            _upstream(
+                status=HTTPStatus.PARTIAL_CONTENT,
+                headers={"Content-Type": "video/mp4", "Content-Range": "bytes 0-1023/2048"},
+                chunks=[data],
+            )
+        )
+        request = make_mocked_request(
+            "GET", resolved.url, headers={"Range": "bytes=0-1023"}, app=app
+        )
+        request["ha_supervisor_unix_socket"] = False
+        request.match_info.update(server_id=SERVER_ID, kind="video", item_id="clip-204")
+        view = EmbyStreamProxyView()
+        handler = request_handler_factory(hass, view, view.get)
+        with (
+            patch(
+                "custom_components.embymedia.stream_proxy.async_get_clientsession",
+                return_value=session,
+            ),
+            patch.object(web.StreamResponse, "prepare", new_callable=AsyncMock),
+            patch.object(web.StreamResponse, "write", new_callable=AsyncMock) as write,
+            patch.object(web.StreamResponse, "write_eof", new_callable=AsyncMock),
+        ):
+            response = await app.middlewares[-1](request, handler)
+        assert response.status == HTTPStatus.PARTIAL_CONTENT
+        assert response.headers["Content-Type"] == "video/mp4"
+        assert response.headers["Content-Range"] == "bytes 0-1023/2048"
+        write.assert_awaited_once_with(data)
+        assert calls[0][0].startswith("http://emby.local:8096/Videos/clip-204/stream?")
+        assert calls[0][1]["headers"] == {"X-Emby-Token": SECRET_KEY, "Range": "bytes=0-1023"}
+
+        # Browse must still revalidate the configured profile, not borrow a session.
+        coordinator.client.async_get_users.return_value = [{"Id": "other-user"}]
+        with pytest.raises(Unresolvable, match="no longer exists"):
+            await source.async_browse_media(
+                MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/library/home", None)
+            )
+        assert not hass.states.async_all("media_player")
+        coordinator.client.async_play_items.assert_not_called()
 
     async def test_body_is_streamed_in_chunks(
         self, hass: HomeAssistant, entry: MockConfigEntry

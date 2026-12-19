@@ -1834,7 +1834,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             content_id = encode_content_id("playlist", item["Id"])
         elif item_type == "BoxSet":
             content_id = encode_content_id("collection", item["Id"])
-        elif item_type in ("Movie", "Episode", "Audio", "TvChannel"):
+        elif item_type in ("Movie", "Video", "Episode", "Audio", "TvChannel"):
             content_id = encode_content_id("item", item["Id"])
         else:
             content_id = encode_content_id("library", item["Id"])

@@ -573,6 +573,54 @@ class TestBrowseMediaThumbnails:
         # Folder should be expandable
         assert result.children[0].can_expand is True
 
+    @pytest.mark.asyncio
+    async def test_home_video_folder_leaf_types(
+        self, mock_coordinator_for_browse: MagicMock
+    ) -> None:
+        """The player exposes a Video as a playable video, not a library."""
+        from custom_components.embymedia.media_player import EmbyMediaPlayer
+
+        client = mock_coordinator_for_browse.client
+        client.async_get_user_views.return_value = [
+            {"Id": "home", "Name": "Home Videos", "CollectionType": "homevideos"}
+        ]
+        client.async_get_items.side_effect = [
+            {"Items": [{"Id": "folder", "Name": "Day Trips", "Type": "Folder"}]},
+            {
+                "Items": [
+                    {"Id": "clip", "Name": "Day at the lake", "Type": "Video"},
+                    {"Id": "movie", "Name": "Movie", "Type": "Movie"},
+                    {"Id": "photo", "Name": "Photo", "Type": "Photo"},
+                    {"Id": "other", "Name": "Unknown", "Type": "Unknown"},
+                ]
+            },
+        ]
+        player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
+        root = await player.async_browse_media()
+        library = root.children[0]
+        assert library.media_content_id == "library:home"
+        folder = (
+            await player.async_browse_media(media_content_id=library.media_content_id)
+        ).children[0]
+        assert folder.media_content_id == "library:folder"
+        assert folder.can_expand and not folder.can_play
+
+        result = await player.async_browse_media(media_content_id=folder.media_content_id)
+        clip, movie, photo, other = result.children
+        assert clip.title == "Day at the lake"
+        assert clip.can_play and not clip.can_expand
+        assert clip.media_class == MediaClass.VIDEO
+        assert clip.media_content_type == MediaType.VIDEO
+        assert clip.media_content_id == "item:clip"
+        assert movie.can_play and not movie.can_expand
+        assert movie.media_content_id == "item:movie"
+        assert movie.media_class == MediaClass.MOVIE
+        for leaf in (photo, other):
+            assert not leaf.can_play and not leaf.can_expand
+        assert client.async_get_items.call_args.args == ("user-xyz-789",)
+        assert client.async_get_items.call_args.kwargs == {"parent_id": "folder"}
+        client.async_play_items.assert_not_called()
+
 
 # =============================================================================
 # Tests for async_play_media in EmbyMediaPlayer
