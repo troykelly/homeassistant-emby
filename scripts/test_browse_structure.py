@@ -70,8 +70,7 @@ async def main() -> None:
             for item in result.get("Items", []):
                 img_tags = item.get("ImageTags", {})
                 print(
-                    f"  - {item.get('Name')} ({item.get('Type')}) "
-                    f"Images: {list(img_tags.keys())}"
+                    f"  - {item.get('Name')} ({item.get('Type')}) Images: {list(img_tags.keys())}"
                 )
 
         # Find music library
