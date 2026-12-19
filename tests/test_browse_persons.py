@@ -123,19 +123,21 @@ class TestPersonBrowsing:
         mock_coordinator.client = mock_client
 
         # Mock person items response
-        mock_client.async_get_person_items = AsyncMock(
-            return_value=[
-                {
-                    "Id": "movie-1",
-                    "Name": "Forrest Gump",
-                    "Type": "Movie",
-                },
-                {
-                    "Id": "movie-2",
-                    "Name": "Cast Away",
-                    "Type": "Movie",
-                },
-            ]
+        mock_client.async_get_items = AsyncMock(
+            return_value={
+                "Items": [
+                    {
+                        "Id": "movie-1",
+                        "Name": "Forrest Gump",
+                        "Type": "Movie",
+                    },
+                    {
+                        "Id": "movie-2",
+                        "Name": "Cast Away",
+                        "Type": "Movie",
+                    },
+                ]
+            }
         )
 
         # Create media player with mock coordinator

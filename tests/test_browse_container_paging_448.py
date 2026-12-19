@@ -164,7 +164,7 @@ class TestPlaylistPagingIssue448:
         assert titles[0] == "Item 100"
         assert titles[-1] == "Item 199"
         assert len(content) == PAGE_SIZE
-        assert _nav(children, PREVIOUS_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}"]
+        assert _nav(children, PREVIOUS_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}/page/0"]
         assert _nav(children, NEXT_PREFIX) == [f"{SERVER_ID}/playlist/{PLAYLIST_ID}/page/200"]
         coordinator.client.async_get_playlist_items.assert_awaited_with(
             USER_ID, PLAYLIST_ID, start_index=100, limit=BROWSE_PAGE_SIZE + 1
@@ -219,7 +219,7 @@ class TestCollectionPagingIssue448:
 
         second = await _browse(hass, f"{base}/page/100")
         assert len(_content(second)) == PAGE_SIZE
-        assert _nav(second, PREVIOUS_PREFIX) == [base]
+        assert _nav(second, PREVIOUS_PREFIX) == [f"{base}/page/0"]
         assert _nav(second, NEXT_PREFIX) == [f"{base}/page/200"]
 
         last = await _browse(hass, f"{base}/page/200")

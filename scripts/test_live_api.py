@@ -114,7 +114,8 @@ async def main() -> None:
                 print(f"Found {len(episodes)} episodes:")
                 for ep in episodes[:5]:  # Show first 5
                     print(
-                        f"  - E{ep.get('IndexNumber', '?')}: {ep.get('Name')} [ID: {ep.get('Id')}]"
+                        f"  - E{ep.get('IndexNumber', '?')}: {ep.get('Name')} "
+                        f"[ID: {ep.get('Id')}]"
                     )
         else:
             print("No TV series found, skipping seasons/episodes test")

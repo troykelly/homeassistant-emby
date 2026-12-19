@@ -29,12 +29,19 @@ from homeassistant.components.media_source import (
 from homeassistant.util.hass_dict import HassKey
 
 from .browse import (
+    BROWSE_PAGE_SIZE as BROWSE_PAGE_SIZE,
+)
+from .browse import (
     async_browse_error,
+    async_page_links,
     async_require_browse_profile,
     can_expand_emby_type,
     can_play_emby_type,
     emby_types_for_search,
+    has_next_page,
     is_browse_decade,
+    letter_filter,
+    parse_browse_offset,
 )
 from .const import (
     CONF_DIRECT_PLAY,
@@ -123,8 +130,27 @@ class _SessionRecord:
 # Issue #338: browse list views request one bounded page at a time. The page
 # size is a named constant; a next-page node is emitted only while more items
 # exist, so the library is never fetched whole just to count it.
-BROWSE_PAGE_SIZE: int = 100
 _PAGE_SUFFIX_RE = re.compile(r"^(?P<base>.+)/page/(?P<start>\d+)$")
+_PAGED_FOLDERS = frozenset(
+    {"library", "season", "folder", "album", "playlist", "collection", "boxset", "moviecollection"}
+)
+_PAGED_FILTERS = frozenset(
+    {
+        "movieazletter",
+        "movieyearitems",
+        "moviedecadeitems",
+        "moviegenreitems",
+        "moviestudioitems",
+        "tvazletter",
+        "tvyearitems",
+        "tvdecadeitems",
+        "tvgenreitems",
+        "tvstudioitems",
+        "musicartistletter",
+        "musicalbumletter",
+        "musicgenreitems",
+    }
+)
 
 
 def split_page_marker(item_id: str | None) -> tuple[str | None, int]:
@@ -145,7 +171,7 @@ def split_page_marker(item_id: str | None) -> tuple[str | None, int]:
                 "Unmatched page marker in item id %r; browsing from StartIndex 0", item_id
             )
         return item_id, 0
-    return match.group("base"), int(match.group("start"))
+    return match.group("base"), parse_browse_offset(match.group("start"))
 
 
 def has_more_pages(result: EmbyItemsResponse, start_index: int) -> bool:
@@ -164,48 +190,12 @@ def has_more_pages(result: EmbyItemsResponse, start_index: int) -> bool:
     Returns:
         True when a next-page node should be emitted.
     """
-    items = result.get("Items", [])
-    if len(items) < BROWSE_PAGE_SIZE:
-        return False
-    total: object = result.get("TotalRecordCount")
-    if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
-        return True
-    return start_index + len(items) < total
+    return has_next_page(result.get("Items", []), result.get("TotalRecordCount"), start_index)
 
 
-def _page_nodes(
-    coordinator: EmbyDataUpdateCoordinator,
-    content_type: str,
-    base_id: str,
-    start_index: int,
-    has_more: bool,
-    media_content_type: str = "video/",
-) -> list[BrowseMediaSource]:
-    """Build the previous/next navigation nodes for a paged list (issue #338).
-
-    Args:
-        coordinator: The server's coordinator.
-        content_type: The identifier content type for the view.
-        base_id: The view's item id with no page marker.
-        start_index: The StartIndex of the page being shown.
-        has_more: Whether more items follow this page.
-        media_content_type: MIME prefix for the navigation nodes.
-
-    Returns:
-        Previous-page node (when not on the first page) and next-page node (when
-        more items exist), in that order.
-    """
-    nodes: list[BrowseMediaSource] = []
-    if start_index > 0:
-        prev_start = max(0, start_index - BROWSE_PAGE_SIZE)
-        prev_id = base_id if prev_start == 0 else f"{base_id}/page/{prev_start}"
-        nodes.append(
-            _nav_node(coordinator, content_type, prev_id, "Previous page", media_content_type)
-        )
-    if has_more:
-        next_id = f"{base_id}/page/{start_index + BROWSE_PAGE_SIZE}"
-        nodes.append(_nav_node(coordinator, content_type, next_id, "Next page", media_content_type))
-    return nodes
+def _page_id(base_id: str, start_index: int) -> str:
+    """Distinguish navigation links from bookmarks and playable IDs."""
+    return f"{base_id}/page/{start_index}"
 
 
 def _mark_searchable(node: BrowseMediaSource) -> BrowseMediaSource:
@@ -598,13 +588,24 @@ class EmbyMediaSource(MediaSource):
         if item.identifier is None:
             return await self._async_browse_root()
 
-        server_id, content_type, item_id = parse_identifier(item.identifier)
-        item_id, start_index = split_page_marker(item_id)
-        # Preserve the page-one fallback for an invalid trailing marker (#432).
-        if item_id is not None and start_index == 0:
-            base, marker, suffix = item_id.rpartition("/page/")
-            if marker and suffix and "/" not in suffix and "/page/" not in base:
-                item_id = base
+        server_id, content_type, route = parse_identifier(item.identifier)
+        try:
+            item_id, start_index = split_page_marker(route)
+        except ValueError as err:
+            raise await async_browse_error(self.hass, "browse_unknown_folder") from err
+        is_page = route != item_id
+        if route is not None and "/page/" in route:
+            # Preserve the legacy page-one fallback for an invalid trailing marker.
+            if not is_page:
+                base, _, suffix = route.rpartition("/page/")
+                if suffix and "/" not in suffix and "/page/" not in base:
+                    item_id = base
+            parts = item_id.split("/") if item_id else []
+            if not (
+                (len(parts) == 1 and content_type in _PAGED_FOLDERS)
+                or (len(parts) == 2 and content_type in _PAGED_FILTERS)
+            ):
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
 
         coordinator = self._get_coordinator(server_id)
         if coordinator is None:
@@ -612,11 +613,32 @@ class EmbyMediaSource(MediaSource):
 
         user_id = await async_require_browse_profile(coordinator, self.hass)
         try:
-            return await self._async_browse_node(
+            page = await self._async_browse_node(
                 coordinator, user_id, content_type, item_id, start_index
             )
+            if is_page:
+                page.identifier = item.identifier
+                page.media_content_id = item.media_source_id
+            return page
         except EmbyError as err:
             raise await async_browse_error(self.hass, "browse_request_failed") from err
+
+    async def _async_page_nodes(
+        self,
+        coordinator: EmbyDataUpdateCoordinator,
+        content_type: str,
+        base_id: str,
+        start_index: int,
+        has_more: bool,
+        media_content_type: str = "video/",
+    ) -> list[BrowseMediaSource]:
+        """Build native navigation tiles with localized titles."""
+        return [
+            _nav_node(
+                coordinator, content_type, _page_id(base_id, offset), title, media_content_type
+            )
+            for offset, title in await async_page_links(self.hass, start_index, has_more)
+        ]
 
     async def _async_browse_node(
         self,
@@ -915,7 +937,9 @@ class EmbyMediaSource(MediaSource):
             children.append(item_browse)
 
         children.extend(
-            _page_nodes(coordinator, "library", library_id, start_index, page_more, "video/")
+            await self._async_page_nodes(
+                coordinator, "library", library_id, start_index, page_more, "video/"
+            )
         )
         return BrowseMediaSource(
             domain=DOMAIN,
@@ -1048,22 +1072,21 @@ class EmbyMediaSource(MediaSource):
         """Browse movies starting with a letter."""
         children: list[BrowseMediaSource] = []
 
-        name_filter = None if letter == "#" else letter
         result = await coordinator.client.async_get_items(
             user_id,
             parent_id=library_id,
             include_item_types="Movie",
             recursive=True,
-            name_starts_with=name_filter,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
+            **letter_filter(letter),
         )
         page_more = has_more_pages(result, start_index)
         for item in result.get("Items", []):
             children.append(self._item_to_browse_media_source(coordinator, item))
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "movieazletter",
                 f"{library_id}/{letter}",
@@ -1154,7 +1177,7 @@ class EmbyMediaSource(MediaSource):
             children.append(self._item_to_browse_media_source(coordinator, item))
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "movieyearitems",
                 f"{library_id}/{year}",
@@ -1254,7 +1277,7 @@ class EmbyMediaSource(MediaSource):
             children.append(self._item_to_browse_media_source(coordinator, item))
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "moviedecadeitems",
                 f"{library_id}/{decade}",
@@ -1343,7 +1366,7 @@ class EmbyMediaSource(MediaSource):
             children.append(self._item_to_browse_media_source(coordinator, item))
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "moviegenreitems",
                 f"{library_id}/{genre_id}",
@@ -1390,7 +1413,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator, "moviecollection", library_id, start_index, page_more, "video/"
             )
         )
@@ -1472,7 +1495,7 @@ class EmbyMediaSource(MediaSource):
             children.append(self._item_to_browse_media_source(coordinator, item))
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "moviestudioitems",
                 f"{library_id}/{studio_id}",
@@ -1581,15 +1604,14 @@ class EmbyMediaSource(MediaSource):
         """Browse TV shows starting with a letter."""
         children: list[BrowseMediaSource] = []
 
-        name_filter = None if letter == "#" else letter
         result = await coordinator.client.async_get_items(
             user_id,
             parent_id=library_id,
             include_item_types="Series",
             recursive=True,
-            name_starts_with=name_filter,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
+            **letter_filter(letter),
         )
         page_more = has_more_pages(result, start_index)
         for item in result.get("Items", []):
@@ -1598,7 +1620,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "tvazletter",
                 f"{library_id}/{letter}",
@@ -1691,7 +1713,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator, "tvyearitems", f"{library_id}/{year}", start_index, page_more, "video/"
             )
         )
@@ -1782,7 +1804,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "tvdecadeitems",
                 f"{library_id}/{decade}",
@@ -1873,7 +1895,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "tvgenreitems",
                 f"{library_id}/{genre_id}",
@@ -1964,7 +1986,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "tvstudioitems",
                 f"{library_id}/{studio_id}",
@@ -2149,7 +2171,9 @@ class EmbyMediaSource(MediaSource):
 
         base_id = f"{library_id}/{letter}"
         children.extend(
-            _page_nodes(coordinator, "musicartistletter", base_id, start_index, page_more, "audio/")
+            await self._async_page_nodes(
+                coordinator, "musicartistletter", base_id, start_index, page_more, "audio/"
+            )
         )
         return BrowseMediaSource(
             domain=DOMAIN,
@@ -2235,7 +2259,9 @@ class EmbyMediaSource(MediaSource):
 
         base_id = f"{library_id}/{letter}"
         children.extend(
-            _page_nodes(coordinator, "musicalbumletter", base_id, start_index, page_more, "audio/")
+            await self._async_page_nodes(
+                coordinator, "musicalbumletter", base_id, start_index, page_more, "audio/"
+            )
         )
         return BrowseMediaSource(
             domain=DOMAIN,
@@ -2332,7 +2358,7 @@ class EmbyMediaSource(MediaSource):
             )
 
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator,
                 "musicgenreitems",
                 f"{library_id}/{genre_id}",
@@ -2435,7 +2461,7 @@ class EmbyMediaSource(MediaSource):
         is_playlist = content_type == "playlist"
         media_content_type = "audio/" if is_playlist else "video/"
         children.extend(
-            _page_nodes(
+            await self._async_page_nodes(
                 coordinator, content_type, item_id, start_index, page_more, media_content_type
             )
         )
@@ -2536,7 +2562,7 @@ class EmbyMediaSource(MediaSource):
 
         if content_type in ("season", "folder", "album"):
             children.extend(
-                _page_nodes(
+                await self._async_page_nodes(
                     coordinator,
                     content_type,
                     item_id,
@@ -2741,6 +2767,8 @@ class EmbyMediaSource(MediaSource):
 
         if content_type is None or item_id is None:
             raise Unresolvable(f"Invalid identifier format: {item.identifier}")
+        if "/page/" in item_id:
+            raise Unresolvable("Browse pages are not playable")
 
         coordinator = self._get_coordinator(server_id)
         if coordinator is None:
