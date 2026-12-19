@@ -41,12 +41,14 @@ class EmbyMediaStream:
         codec: Codec name (e.g. "hevc", "truehd", "aac"), or None.
         channel_layout: Audio channel layout (e.g. "5.1", "7.1"), or None.
         display_title: Human-readable display title from Emby, or None.
+        index: Stream Index reported by Emby, not its position in MediaStreams.
     """
 
     type: str
     codec: str | None = None
     channel_layout: str | None = None
     display_title: str | None = None
+    index: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,6 +78,7 @@ class EmbyMediaItem:
         album_id: ID of the parent album (for audio) for image fallback.
         parent_backdrop_image_tags: Tuple of backdrop image tags from parent.
         media_streams: Tuple of EmbyMediaStream instances parsed from API.
+        selected_audio_stream_index: Source audio index reported by the session.
     """
 
     item_id: str
@@ -97,6 +100,7 @@ class EmbyMediaItem:
     album_id: str | None = None
     parent_backdrop_image_tags: tuple[str, ...] = field(default_factory=tuple)
     media_streams: tuple[EmbyMediaStream, ...] = field(default_factory=tuple)
+    selected_audio_stream_index: int | None = None
 
     @property
     def media_type_raw(self) -> str:
@@ -121,15 +125,17 @@ class EmbyMediaItem:
 
     @property
     def audio_stream(self) -> EmbyMediaStream | None:
-        """Return the first audio stream, or None if not found.
-
-        Returns:
-            The first EmbyMediaStream with type "Audio", or None.
-        """
+        """Return the selected source audio stream, falling back to the first audio."""
+        first_audio = None
         for stream in self.media_streams:
             if stream.type == "Audio":
-                return stream
-        return None
+                if self.selected_audio_stream_index is not None and (
+                    stream.index == self.selected_audio_stream_index
+                ):
+                    return stream
+                if first_audio is None:
+                    first_audio = stream
+        return first_audio
 
     @property
     def video_codec(self) -> str | None:
@@ -153,7 +159,7 @@ class EmbyMediaItem:
 
     @property
     def audio_codec(self) -> str | None:
-        """Return the audio codec from the first audio stream.
+        """Return the source codec from the selected or fallback audio stream.
 
         Returns:
             Codec string or None if no audio stream.
@@ -163,7 +169,7 @@ class EmbyMediaItem:
 
     @property
     def audio_channel_layout(self) -> str | None:
-        """Return the audio channel layout from the first audio stream.
+        """Return the source layout from the selected or fallback audio stream.
 
         Returns:
             Channel layout string or None if no audio stream.
@@ -173,7 +179,7 @@ class EmbyMediaItem:
 
     @property
     def audio_display_title(self) -> str | None:
-        """Return the audio display title from the first audio stream.
+        """Return the title from the selected or fallback source audio stream.
 
         Returns:
             Display title string or None if no audio stream.
@@ -302,11 +308,19 @@ class EmbySession:
 # =============================================================================
 
 
-def parse_media_item(data: EmbyNowPlayingItem) -> EmbyMediaItem:
+def _parse_stream_index(value: object) -> int | None:
+    """Read a non-negative wire index without treating bools as integers."""
+    return value if type(value) is int and value >= 0 else None
+
+
+def parse_media_item(
+    data: EmbyNowPlayingItem, *, selected_audio_stream_index: int | None = None
+) -> EmbyMediaItem:
     """Parse API response into EmbyMediaItem.
 
     Args:
         data: Raw NowPlayingItem from API response.
+        selected_audio_stream_index: AudioStreamIndex from the session PlayState.
 
     Returns:
         Parsed EmbyMediaItem instance.
@@ -343,6 +357,7 @@ def parse_media_item(data: EmbyNowPlayingItem) -> EmbyMediaItem:
                     codec=str(raw_codec) if isinstance(raw_codec, str) else None,
                     channel_layout=str(raw_layout) if isinstance(raw_layout, str) else None,
                     display_title=str(raw_title) if isinstance(raw_title, str) else None,
+                    index=_parse_stream_index(stream.get("Index")),
                 )
             )
         media_streams = tuple(parsed_streams)
@@ -367,6 +382,7 @@ def parse_media_item(data: EmbyNowPlayingItem) -> EmbyMediaItem:
         album_id=data.get("AlbumId"),
         parent_backdrop_image_tags=tuple(parent_backdrop_tags),
         media_streams=media_streams,
+        selected_audio_stream_index=selected_audio_stream_index,
     )
 
 
@@ -449,7 +465,12 @@ def parse_session(data: EmbySessionResponse) -> EmbySession:
 
     # A non-dict NowPlayingItem (string, list, number) is treated as absent.
     now_playing = (
-        parse_media_item(now_playing_data)
+        parse_media_item(
+            now_playing_data,
+            selected_audio_stream_index=_parse_stream_index(play_state_data.get("AudioStreamIndex"))
+            if play_state_data
+            else None,
+        )
         if isinstance(now_playing_data, dict) and now_playing_data
         else None
     )

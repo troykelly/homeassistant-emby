@@ -16,6 +16,8 @@ import pytest
 from typing_extensions import TypedDict
 
 from custom_components.embymedia.const import EmbyNowPlayingItem, EmbyPlayState, EmbySessionResponse
+from custom_components.embymedia.media_player import EmbyMediaPlayer
+from tests.ha_test_support import MockEntityPlatform
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -101,6 +103,97 @@ def _count_listener_calls(coordinator: EmbyDataUpdateCoordinator) -> MagicMock:
     listener = MagicMock()
     coordinator.async_add_listener(listener)
     return listener
+
+
+def _audio_frame(play_state: EmbyPlayState | None) -> EmbySessionResponse:
+    """Build a session with non-positional source audio indices."""
+    frame = _playing_frame(
+        play_state,
+        NowPlayingItem={
+            "Id": "item-1",
+            "Name": "Test Movie",
+            "Type": "Movie",
+            "MediaStreams": [
+                {"Type": "Video", "Index": 3, "Codec": "hevc"},
+                {
+                    "Type": "Audio",
+                    "Index": 8,
+                    "Codec": "truehd",
+                    "ChannelLayout": "7.1",
+                    "DisplayTitle": "Primary",
+                },
+                {"Type": "Subtitle", "Index": 5},
+                {
+                    "Type": "Audio",
+                    "Index": 0,
+                    "Codec": "aac",
+                    "ChannelLayout": "stereo",
+                    "DisplayTitle": "Commentary",
+                },
+                {"Type": "Audio", "Index": 17, "Codec": "flac"},
+                {"Type": "Audio", "Index": False, "Codec": "bad-index"},
+                {"Type": "Audio", "Index": "0", "Codec": "bad-index"},
+            ],
+        },
+    )
+    frame["TranscodingInfo"] = {"AudioCodec": "opus"}
+    return frame
+
+
+async def test_audio_selection_updates_ha_state_on_same_item(
+    hass: HomeAssistant,
+    coordinator: EmbyDataUpdateCoordinator,
+    mock_emby_client: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pushed track change updates attributes without fetching session or item data."""
+    coordinator.config_entry.runtime_data = MagicMock(server_device_id=None)
+    monkeypatch.setattr(coordinator, "get_image_url", MagicMock(return_value="/test-artwork"))
+    coordinator._process_sessions_data([_audio_frame({"AudioStreamIndex": 8})])
+    platform = MockEntityPlatform(hass, domain="media_player", platform_name="embymedia")
+    player = EmbyMediaPlayer(coordinator, "device-1")
+    await platform.async_add_entities([player])
+
+    initial = hass.states.get(player.entity_id)
+    assert initial is not None
+    assert initial.attributes["audio_codec"] == "truehd"
+
+    coordinator._process_sessions_data([_audio_frame({"AudioStreamIndex": 0})])
+    await hass.async_block_till_done()
+    selected = hass.states.get(player.entity_id)
+    assert selected is not None
+    assert selected.attributes["media_content_id"] == initial.attributes["media_content_id"]
+    assert selected.attributes["audio_codec"] == "aac"
+    assert selected.attributes["audio_channel_layout"] == "stereo"
+    assert selected.attributes["audio_display_title"] == "Commentary"
+    assert selected.attributes["video_codec"] == "hevc"
+    mock_emby_client.async_get_sessions.assert_not_awaited()
+    mock_emby_client.async_get_items.assert_not_awaited()
+    mock_emby_client.async_get_similar_items.assert_not_awaited()
+
+
+@pytest.mark.parametrize("reported", [None, 5, 42, -1, False, "0", 0.0])
+async def test_audio_selection_falls_back_when_index_is_unusable(
+    coordinator: EmbyDataUpdateCoordinator, reported: object
+) -> None:
+    """Do not treat a subtitle, missing index, or non-integer as a selected track."""
+    frame = _audio_frame(None) if reported is None else _audio_frame({"AudioStreamIndex": reported})  # type: ignore[typeddict-item]
+    coordinator._process_sessions_data([frame])
+    player = EmbyMediaPlayer(coordinator, "device-1")
+    assert player.audio_codec == "truehd"
+    assert player.audio_channel_layout == "7.1"
+    assert player.audio_display_title == "Primary"
+
+
+async def test_selected_audio_missing_metadata_does_not_borrow_first_audio_fields(
+    coordinator: EmbyDataUpdateCoordinator,
+) -> None:
+    """A selected stream may legitimately omit individual fields."""
+    coordinator._process_sessions_data([_audio_frame({"AudioStreamIndex": 17})])
+    player = EmbyMediaPlayer(coordinator, "device-1")
+    assert player.audio_codec == "flac"
+    assert player.audio_channel_layout is None
+    assert player.audio_display_title is None
 
 
 class TestUnchangedSnapshotSuppression:
