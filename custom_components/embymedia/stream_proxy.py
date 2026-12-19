@@ -13,6 +13,7 @@ issue repeated Range requests against the same URL.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import timedelta
@@ -29,6 +30,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import KEY_HASS
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
+from .proxy_stream import abort_committed_response
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -42,11 +44,9 @@ _LOGGER = logging.getLogger(__name__)
 # Chunk size for streaming media bodies (64KB)
 STREAM_CHUNK_SIZE = 65536
 
-# Idle timeouts for stream requests (seconds). aiohttp's ``total`` covers the
-# whole body, so it would truncate any long film or episode mid-playback. Only
-# idle-based limits are used: a connect that stalls, or a read that produces no
-# bytes for this long, releases the connection, while a progressing stream
-# is never cut off.
+# Stream timeouts (seconds). Bound pool acquisition, socket connection and
+# read idle time. Do not set aiohttp's ``total``: it would cut off a long,
+# progressing stream mid-playback.
 STREAM_CONNECT_TIMEOUT = 10
 STREAM_READ_IDLE_TIMEOUT = 30
 
@@ -227,9 +227,11 @@ class EmbyStreamProxyView(HomeAssistantView):
         session = async_get_clientsession(hass)
         timeout = aiohttp.ClientTimeout(
             total=None,
+            connect=STREAM_CONNECT_TIMEOUT,
             sock_connect=STREAM_CONNECT_TIMEOUT,
             sock_read=STREAM_READ_IDLE_TIMEOUT,
         )
+        stream_response: web.StreamResponse | None = None
         try:
             async with session.get(
                 emby_url,
@@ -258,26 +260,30 @@ class EmbyStreamProxyView(HomeAssistantView):
                 await stream_response.prepare(request)
                 async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
                     await stream_response.write(chunk)
-                await stream_response.write_eof()
-                return stream_response
+            await stream_response.write_eof()
+            return stream_response
 
-        except aiohttp.ClientError as err:
-            _LOGGER.warning("Network error fetching stream from Emby: %s", err)
+        except asyncio.CancelledError:
+            abort_committed_response(request, stream_response)
+            raise
+        except (aiohttp.ClientError, OSError) as err:
+            if stream_response is not None and abort_committed_response(request, stream_response):
+                _LOGGER.warning("Emby stream interrupted: %s", type(err).__name__)
+                return stream_response
+            if isinstance(err, TimeoutError):
+                _LOGGER.warning("Timeout fetching stream from Emby")
+                return web.Response(
+                    status=HTTPStatus.GATEWAY_TIMEOUT,
+                    text="Timeout fetching stream from Emby server",
+                )
+            _LOGGER.warning("Error fetching stream from Emby: %s", type(err).__name__)
             return web.Response(
                 status=HTTPStatus.BAD_GATEWAY,
-                text="Network error fetching stream from Emby server",
-            )
-        except TimeoutError:
-            _LOGGER.warning("Timeout fetching stream from Emby")
-            return web.Response(
-                status=HTTPStatus.GATEWAY_TIMEOUT,
-                text="Timeout fetching stream from Emby server",
-            )
-        except OSError as err:
-            _LOGGER.warning("OS error fetching stream from Emby: %s", err)
-            return web.Response(
-                status=HTTPStatus.BAD_GATEWAY,
-                text="Error fetching stream from Emby server",
+                text=(
+                    "Network error fetching stream from Emby server"
+                    if isinstance(err, aiohttp.ClientError)
+                    else "Error fetching stream from Emby server"
+                ),
             )
 
     def _find_coordinator(

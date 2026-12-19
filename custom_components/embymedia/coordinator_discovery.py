@@ -11,7 +11,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -118,7 +118,6 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
     _user_id: str
     _user_name: str
     _discovery_cache: BrowseCache
-    _bypass_cache: bool
 
     def __init__(
         self,
@@ -158,7 +157,8 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         self._user_name = user_name or user_id
         # Initialize discovery cache with configurable TTL (default 30 minutes)
         self._discovery_cache = BrowseCache(ttl_seconds=float(DISCOVERY_CACHE_TTL))
-        self._bypass_cache = False
+        self._discovery_generation: int = 0
+        self._discovery_refresh_lock: asyncio.Lock = asyncio.Lock()
         self.families = families if families is not None else frozenset(DiscoveryFamily)
 
     @property
@@ -210,7 +210,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 "Invalidating discovery cache for user %s (UserDataChanged)",
                 user_id,
             )
-            self._discovery_cache.clear()
+            self._invalidate_discovery_cache()
 
     def on_playback_stopped(self, user_id: str) -> None:
         """Handle PlaybackStopped event for cache invalidation.
@@ -225,7 +225,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 "Invalidating discovery cache for user %s (PlaybackStopped)",
                 user_id,
             )
-            self._discovery_cache.clear()
+            self._invalidate_discovery_cache()
 
     def on_library_changed(self) -> None:
         """Handle LibraryChanged event for cache invalidation.
@@ -236,7 +236,27 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             "Invalidating discovery cache for user %s (LibraryChanged)",
             self._user_id,
         )
+        self._invalidate_discovery_cache()
+
+    def _invalidate_discovery_cache(self) -> None:
+        """Keep any load already in progress from putting stale data back."""
+        self._discovery_generation += 1
         self._discovery_cache.clear()
+
+    async def async_shutdown(self) -> None:
+        """Clear cached data and prevent an active load from rearming the poll."""
+        await super().async_shutdown()
+        # HA cancels the existing timer in async_shutdown, but a refresh already
+        # in progress still tries to schedule the next poll when it finishes.
+        self.update_interval = None  # type: ignore[misc]
+        self._discovery_cache.clear()
+
+    @callback
+    def async_update_listeners(self) -> None:
+        """Do not notify sensors about a refresh completed during shutdown."""
+        # HA can notify listeners of a failed update even when data is unchanged.
+        if not self._shutdown_requested:
+            super().async_update_listeners()
 
     async def _fetch_or_skip[T](
         self,
@@ -268,15 +288,16 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
     async def async_force_refresh(self) -> EmbyDiscoveryData:
         """Force a refresh of discovery data, bypassing cache.
 
+        Wait for any in-flight discovery load before fetching from the API.
+
         Returns:
-            Fresh discovery data from the API.
+            The latest discovery snapshot fetched from the API.
+
+        Raises:
+            UpdateFailed: If the coordinator has shut down or fetching fails.
         """
         _LOGGER.debug("Force refreshing discovery data for user %s", self._user_id)
-        self._bypass_cache = True
-        try:
-            return await self._async_update_data()
-        finally:
-            self._bypass_cache = False
+        return await self._async_load_discovery(bypass_cache=True)
 
     async def _async_update_data(self) -> EmbyDiscoveryData:
         """Fetch discovery data from Emby server.
@@ -293,10 +314,27 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         Raises:
             UpdateFailed: If fetching data fails.
         """
+        return await self._async_load_discovery()
+
+    async def _async_load_discovery(self, *, bypass_cache: bool = False) -> EmbyDiscoveryData:
+        """Serialize loads and retry a snapshot invalidated during I/O once.
+
+        If another invalidation arrives during the retry, the coordinator may
+        publish that second snapshot to keep entities available. It is never
+        cached: the next poll fetches again and only caches a fresh, complete
+        result. This avoids a retry storm when events keep arriving.
+        """
+        async with self._discovery_refresh_lock:
+            return await self._async_load_discovery_locked(bypass_cache=bypass_cache)
+
+    async def _async_load_discovery_locked(self, *, bypass_cache: bool) -> EmbyDiscoveryData:
+        """Read or fill the cache without letting an older load overwrite it."""
+        self._check_discovery_active()
+
         cache_key = f"discovery_{self._user_id}"
 
         # Check cache first (unless bypassing)
-        if not self._bypass_cache:
+        if not bypass_cache:
             cached_data = self._discovery_cache.get(cache_key)
             if cached_data is not None:
                 _LOGGER.debug(
@@ -310,6 +348,27 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
             self._user_id,
         )
 
+        generation = self._discovery_generation
+        data, degraded = await self._async_fetch_discovery()
+        if generation != self._discovery_generation:
+            # Events before this point need only one fresh snapshot. If more
+            # events arrive during the retry, leave the cache empty for the next
+            # poll rather than prolonging this refresh without bound.
+            generation = self._discovery_generation
+            data, degraded = await self._async_fetch_discovery()
+
+        # Do not cache a partial or invalidated result.
+        if not degraded and generation == self._discovery_generation:
+            self._discovery_cache.set(cache_key, data)
+        return data
+
+    def _check_discovery_active(self) -> None:
+        """Do not start or publish a snapshot after shutdown."""
+        if self._shutdown_requested:
+            raise UpdateFailed("Discovery coordinator has shut down")
+
+    async def _async_fetch_discovery(self) -> tuple[EmbyDiscoveryData, bool]:
+        """Fetch one snapshot and indicate whether a section failed."""
         try:
             # Fetch all discovery sections in parallel. A server error (HTTP 5xx)
             # on one section (seen on Emby 4.9.x for Suggestions and some item
@@ -352,6 +411,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 ),
                 return_exceptions=True,
             )
+            self._check_discovery_active()
 
             degraded = False
             for result in results:
@@ -394,11 +454,7 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 user_counts=user_counts,
             )
 
-            # Do not cache a partial result; retry the degraded sections next poll.
-            if not degraded:
-                self._discovery_cache.set(cache_key, data)
-
-            return data
+            return data, degraded
 
         except EmbyConnectionError as err:
             raise UpdateFailed(f"Failed to connect to Emby server: {err}") from err
