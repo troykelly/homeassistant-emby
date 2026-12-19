@@ -3014,6 +3014,9 @@ class EmbyMediaSource(MediaSource):
                 video_params["Static"] = "true"
             else:
                 video_params["Static"] = "false"
+                if container == "mp4":
+                    # Request browser-compatible codecs instead of Emby's defaults (#679).
+                    video_params.update(VideoCodec="h264", AudioCodec="aac")
                 if max_video_bitrate is not None:
                     video_params["MaxStreamingBitrate"] = str(int(max_video_bitrate) * 1000)
             if configured_user_id:
