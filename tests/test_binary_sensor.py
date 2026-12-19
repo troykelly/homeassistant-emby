@@ -7,7 +7,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
-from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_PORT,
+    CONF_SSL,
+    STATE_OFF,
+    STATE_ON,
+    STATE_UNAVAILABLE,
+)
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.const import (
@@ -15,7 +22,12 @@ from custom_components.embymedia.const import (
     CONF_VERIFY_SSL,
     DOMAIN,
 )
-from tests.ha_test_support import MockConfigEntry
+from custom_components.embymedia.exceptions import (
+    EmbyAuthenticationError,
+    EmbyConnectionError,
+    EmbyServerError,
+)
+from tests.ha_test_support import MockConfigEntry, MockEntityPlatform
 
 if TYPE_CHECKING:
     pass
@@ -101,6 +113,77 @@ class TestEmbyTranscodingClassBinarySensor:
 
 class TestEmbyServerConnectedBinarySensor:
     """Tests for server connected binary sensor."""
+
+    @pytest.mark.parametrize("error", [EmbyConnectionError, EmbyAuthenticationError])
+    async def test_connection_state_transitions(
+        self,
+        hass: HomeAssistant,
+        mock_config_entry: MockConfigEntry,
+        mock_emby_client: MagicMock,
+        error: type[EmbyConnectionError] | type[EmbyAuthenticationError],
+    ) -> None:
+        """Publish off on a failed server check and on again after recovery."""
+        from custom_components.embymedia.binary_sensor import (
+            EmbyPendingRestartBinarySensor,
+            EmbyServerConnectedBinarySensor,
+        )
+        from custom_components.embymedia.coordinator_sensors import EmbyServerCoordinator
+
+        mock_config_entry.add_to_hass(hass)
+        client = mock_emby_client
+        client.async_get_server_info.return_value = {
+            "Version": "4.10.2.0",
+            "HasPendingRestart": True,
+        }
+        client.async_get_scheduled_tasks.return_value = []
+        client.async_get_live_tv_info.return_value = {"IsEnabled": False}
+        client.async_get_activity_log.return_value = {"Items": []}
+        client.async_get_devices.return_value = {"Items": []}
+        client.async_get_plugins.return_value = []
+
+        coordinator = EmbyServerCoordinator(
+            hass, client, "test-server-id", "Test Server", mock_config_entry
+        )
+        connected = EmbyServerConnectedBinarySensor(coordinator)
+        pending = EmbyPendingRestartBinarySensor(coordinator)
+        platform = MockEntityPlatform(hass, domain="binary_sensor", platform_name=DOMAIN)
+        await platform.async_add_entities([connected, pending])
+
+        def assert_states(connection_state: str, pending_state: str) -> None:
+            for entity, expected in [(connected, connection_state), (pending, pending_state)]:
+                state = hass.states.get(entity.entity_id)
+                assert state is not None
+                assert state.state == expected
+
+        try:
+            assert_states(STATE_UNAVAILABLE, STATE_UNAVAILABLE)
+            client.async_get_server_info.side_effect = error("authenticated server poll failed")
+            await coordinator.async_refresh()
+            assert_states(STATE_OFF, STATE_UNAVAILABLE)
+            assert coordinator.data is None
+
+            client.async_get_server_info.side_effect = None
+            await coordinator.async_refresh()
+            assert_states(STATE_ON, STATE_ON)
+            previous = coordinator.data
+
+            client.async_get_server_info.side_effect = error("authenticated server poll failed")
+            await coordinator.async_refresh()
+            assert coordinator.data is previous  # The stale snapshot does not imply a connection.
+            assert_states(STATE_OFF, STATE_UNAVAILABLE)
+
+            client.async_get_server_info.side_effect = None
+            client.async_get_scheduled_tasks.side_effect = EmbyServerError("Tasks unavailable")
+            client.async_get_live_tv_info.side_effect = EmbyServerError("Live TV unavailable")
+            client.async_get_activity_log.side_effect = EmbyServerError("Activity unavailable")
+            client.async_get_devices.side_effect = EmbyServerError("Devices unavailable")
+            client.async_get_plugins.side_effect = EmbyServerError("Plugins unavailable")
+            await coordinator.async_refresh()
+            assert_states(STATE_ON, STATE_ON)
+            assert coordinator.data == previous  # Equal data still publishes a recovery.
+            assert client.async_get_live_tv_info.await_count == 4
+        finally:
+            await coordinator.async_shutdown()
 
     async def test_sensor_creation(
         self,

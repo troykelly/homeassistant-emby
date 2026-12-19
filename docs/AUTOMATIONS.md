@@ -532,6 +532,16 @@ automation:
 
 ### Server Offline Alert
 
+The server-connected binary sensor reports the latest server coordinator check:
+`on` after a successful authenticated server information update and `off` when
+that update fails (including connection or authentication failures). It is
+unavailable before the first check or while the integration is not loaded.
+Optional endpoint failures, such as unavailable Live TV, do not by themselves
+indicate disconnection. Other server data sensors remain unavailable when the
+server update fails, even if the coordinator retains an earlier snapshot.
+This is a periodic check at the configured server polling interval, not an
+instantaneous network or WebSocket health indicator.
+
 ```yaml
 automation:
   - alias: "Emby - Server offline alert"

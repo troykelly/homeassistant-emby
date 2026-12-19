@@ -166,6 +166,14 @@ class EmbyServerConnectedBinarySensor(EmbyServerBinarySensorBase):
         self._attr_unique_id = f"{coordinator.server_id}_server_connected"
 
     @property
+    def available(self) -> bool:
+        """Report a failed check as disconnected, not unavailable.
+
+        Before the first check there is neither a snapshot nor a failed update.
+        """
+        return self.coordinator.data is not None or not self.coordinator.last_update_success
+
+    @property
     def is_on(self) -> bool:
         """Return True if server is connected.
 
