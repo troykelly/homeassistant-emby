@@ -170,6 +170,43 @@ async def test_favorites_series_opens_and_empty_is_not_error(browser: _Browser) 
     assert (await browser.browse(browser.identifier(previous))).children == []
 
 
+async def test_favorites_folder_opens_and_unsupported_row_is_inert(browser: _Browser) -> None:
+    """Open a favorite Folder via its ordinary route, without a playback request."""
+    client = browser.coordinator.client
+    client.async_get_items.side_effect = [
+        {
+            "Items": [
+                {"Id": "home-videos", "Name": "Home videos", "Type": "Folder"},
+                {"Id": "photo", "Name": "Photo", "Type": "Photo"},
+                {"Id": "unknown", "Name": "Unknown", "Type": "UnsupportedType"},
+            ]
+        },
+        {"Items": [{"Id": "clip", "Name": "Clip", "Type": "Video"}]},
+    ]
+    favorites = await browser.browse(browser.route("favorites"))
+    assert favorites.children is not None
+    folder, photo, unknown = favorites.children
+    assert folder.can_expand and not folder.can_play
+    assert all(not node.can_expand and not node.can_play for node in (photo, unknown))
+    route = browser.identifier(folder)
+    assert route == (
+        "fixture-server/folder/home-videos" if browser.source else "library:home-videos"
+    )
+    contents = await browser.browse(route)
+    assert contents.children is not None
+    [clip] = contents.children
+    assert clip.can_play and not clip.can_expand
+    assert browser.identifier(clip) == (
+        "fixture-server/video/clip" if browser.source else "item:clip"
+    )
+    client.async_get_items.assert_awaited_with(
+        USER_A, parent_id="home-videos", limit=100, start_index=0
+    )
+    client.async_get_playback_info.assert_not_called()
+    client.async_play_items.assert_not_called()
+    browser.coordinator.get_session.assert_not_called()
+
+
 async def test_virtual_browse_failures_do_not_leak_or_use_disabled_profile(
     browser: _Browser,
 ) -> None:
