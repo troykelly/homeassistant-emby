@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-19
+
+### Added
+- **All Movies** and **All Series** offer flat alphabetical views in the corresponding libraries in both native Media and Emby media-player browse. They retain the existing categories and playable item IDs, use the verified browsing profile and library scope, and page results 100 at a time. Series still expand into seasons. The global Media browser works without an active Emby player ([#615](https://github.com/troykelly/homeassistant-emby/issues/615), [PR #645](https://github.com/troykelly/homeassistant-emby/pull/645)).
+
+### Fixed
+- Artwork visibility checks for mapped Home Assistant viewers can now find the exact Emby item ID and type beyond the first 50 search results. The scoped membership search is bounded to 500 results (ten pages), 1 MiB and five seconds. Profile checks remain independent, with no change to shared-URL or unmapped-viewer defaults ([#584](https://github.com/troykelly/homeassistant-emby/issues/584), [PR #646](https://github.com/troykelly/homeassistant-emby/pull/646)).
+- Artwork proxy authorization shares overlapping item metadata lookups and limits their concurrency. Each mapped-viewer decision still checks the enabled profile and scoped membership afresh. No authorization decisions are retained, and queue time counts against the decision deadline ([#583](https://github.com/troykelly/homeassistant-emby/issues/583), [PR #649](https://github.com/troykelly/homeassistant-emby/pull/649)).
+- Proxy requests now have bounded connection-pool waits without imposing a total duration limit on progressing media streams. Timeouts before response headers return HTTP 504; other upstream failures return HTTP 502. When an upstream stream fails after the response starts, the proxy aborts it instead of reporting a successful end or trying to send a second response. Range requests remain supported ([#582](https://github.com/troykelly/homeassistant-emby/issues/582), [PR #647](https://github.com/troykelly/homeassistant-emby/pull/647)).
+
+### Upgrade notes
+- Choose **All Movies** or **All Series** inside the appropriate library to browse without the letter categories. Use **Next** and **Previous** for more results. Existing library categories and bookmarks still work. The native Media filter applies to the page on screen.
+- The new views still require a named Emby profile on the server entry. Go to **Settings → Devices & services → Emby Media**, open the entry's menu and select **Reconfigure** to choose it. The artwork access policy remains separate; its mapped-viewer rules apply only to images from the artwork proxy, not to titles, browsing or playback.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. The combined features were tested offline on both Core versions: 3,579 passed, 1 skipped and 100% integration coverage per lane.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server and a named profile on both Core versions after the proxy repair (PR #647). Headless browse traversed 365 nodes with 219 playable items and zero errors on each Core version. Signed range requests without a target returned HTTP 206 for all four media classes (home video, movie, episode and track).
+- Artwork authorization was also tested on real Emby Server 4.10.2.0: the upstream request count for 50 concurrent visibility checks fell from 150 to 101. Shared item metadata requests fell from 50 to 1, while 50 fresh profile checks and 50 scoped membership searches remained. This measures request reduction, not a latency improvement. These source tests do not verify the published ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Mapped artwork can still be absent for a permitted item when the membership search cannot prove exact visibility within its bounds, or when Emby fails to respond. There is no unrestricted fallback for mapped viewers. Artwork checks do not restrict other media or metadata access.
+- Continue Watching does not implement automatic resume seeking ([#616](https://github.com/troykelly/homeassistant-emby/issues/616)). Artist and album number buckets and entity music playlist scope remain limited ([#630](https://github.com/troykelly/homeassistant-emby/issues/630)). Unscoped universal audio can still fail ([#612](https://github.com/troykelly/homeassistant-emby/issues/612)).
+- For visible keyboard focus on playback controls, choose **List** from the **Media** overflow menu. Native Media alert contrast and Reconfigure keyboard focus findings remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.13.0] - 2026-12-19
 
 ### Added
@@ -911,7 +937,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...v0.12.0
