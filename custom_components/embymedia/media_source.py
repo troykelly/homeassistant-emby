@@ -50,6 +50,7 @@ from .browse import (
     letter_filter,
     parse_browse_offset,
     require_current_browse_profile,
+    validate_browse_items,
 )
 from .const import (
     CONF_DIRECT_PLAY,
@@ -146,6 +147,7 @@ _PAGED_FOLDERS = frozenset(
         "collection",
         "boxset",
         "moviecollection",
+        "musicplaylists",
         *FLAT_LIBRARY_FOLDERS,
     }
 )
@@ -824,7 +826,9 @@ class EmbyMediaSource(MediaSource):
                 coordinator, user_id, parts[0], parts[1], start_index=start_index
             )
         if content_type == "musicplaylists" and single_id:
-            return await self._async_browse_music_playlists(coordinator, user_id, single_id)
+            return await self._async_browse_music_playlists(
+                coordinator, user_id, single_id, start_index=start_index
+            )
 
         # Issue #354: a playlist or collection opens into its own children.
         if content_type in ("playlist", "collection", "boxset") and single_id:
@@ -2275,24 +2279,18 @@ class EmbyMediaSource(MediaSource):
         """
         children: list[BrowseMediaSource] = []
 
-        # For "#", we need special handling - Emby uses empty string for non-alpha
-        name_filter = "" if letter == "#" else letter
-
         result = await coordinator.client.async_get_items(
             user_id,
             parent_id=library_id,
             include_item_types="MusicArtist",
             recursive=True,
-            name_starts_with=name_filter if name_filter else None,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
+            **letter_filter(letter),
         )
+        validate_browse_items(result)
         items = result.get("Items", [])
         page_more = has_more_pages(result, start_index)
-
-        # For "#", filter to non-alpha items manually
-        if letter == "#":
-            items = [i for i in items if not i.get("Name", "")[0:1].isalpha()]
 
         for item in items:
             children.append(
@@ -2364,23 +2362,18 @@ class EmbyMediaSource(MediaSource):
         """
         children: list[BrowseMediaSource] = []
 
-        name_filter = "" if letter == "#" else letter
-
         result = await coordinator.client.async_get_items(
             user_id,
             parent_id=library_id,
             include_item_types="MusicAlbum",
             recursive=True,
-            name_starts_with=name_filter if name_filter else None,
             limit=BROWSE_PAGE_SIZE,
             start_index=start_index,
+            **letter_filter(letter),
         )
+        validate_browse_items(result)
         items = result.get("Items", [])
         page_more = has_more_pages(result, start_index)
-
-        # For "#", filter to non-alpha items manually
-        if letter == "#":
-            items = [i for i in items if not i.get("Name", "")[0:1].isalpha()]
 
         for item in items:
             children.append(
@@ -2515,12 +2508,16 @@ class EmbyMediaSource(MediaSource):
         coordinator: EmbyDataUpdateCoordinator,
         user_id: str,
         library_id: str,
+        *,
+        start_index: int = 0,
     ) -> BrowseMediaSource:
         """Browse music playlists.
 
         Args:
             coordinator: The server's coordinator.
+            user_id: The user ID for API calls.
             library_id: The music library ID.
+            start_index: StartIndex of the page to show.
 
         Returns:
             BrowseMediaSource with playlists as children.
@@ -2529,9 +2526,13 @@ class EmbyMediaSource(MediaSource):
 
         result = await coordinator.client.async_get_items(
             user_id,
+            parent_id=library_id,
             include_item_types="Playlist",
             recursive=True,
+            limit=BROWSE_PAGE_SIZE,
+            start_index=start_index,
         )
+        validate_browse_items(result)
         items = result.get("Items", [])
 
         for item in items:
@@ -2539,6 +2540,16 @@ class EmbyMediaSource(MediaSource):
                 self._item_to_browse_media_source(coordinator, item, content_type="playlist")
             )
 
+        children.extend(
+            await self._async_page_nodes(
+                coordinator,
+                "musicplaylists",
+                library_id,
+                start_index,
+                has_more_pages(result, start_index),
+                "audio/",
+            )
+        )
         return BrowseMediaSource(
             domain=DOMAIN,
             identifier=build_identifier(coordinator.server_id, "musicplaylists", library_id),

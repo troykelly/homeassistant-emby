@@ -2064,16 +2064,15 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing artists by # returns non-alpha artists."""
+        """Test that the # artists page renders the server's sort partition."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
 
-        # Mock returns all artists (API doesn't filter by #), then code filters locally
         mock_artists = {
             "Items": [
                 {"Id": "artist-1", "Name": "123 Band", "Type": "MusicArtist"},
-                {"Id": "artist-2", "Name": "Alpha Band", "Type": "MusicArtist"},  # Filtered out
+                {"Id": "artist-2", "Name": "Alpha Band", "Type": "MusicArtist"},
             ],
             "TotalRecordCount": 2,
         }
@@ -2094,16 +2093,13 @@ class TestMediaSourceMusicBrowsing:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        # Only "123 Band" should remain (non-alpha name)
-        assert len(result.children) == 1
-        assert result.children[0].title == "123 Band"
-        # For "#", name_starts_with is None (fetches all, then filters)
+        assert [child.title for child in result.children] == ["123 Band", "Alpha Band"]
         mock_coordinator_for_media_source.client.async_get_items.assert_called_once_with(
             "user-123",
             parent_id="lib-music",
             include_item_types="MusicArtist",
             recursive=True,
-            name_starts_with=None,
+            name_less_than="A",
             limit=100,
             start_index=0,
         )
@@ -2321,8 +2317,11 @@ class TestMediaSourceMusicBrowsing:
         assert result.children[1].title == "Favorites"
         mock_coordinator_for_media_source.client.async_get_items.assert_called_once_with(
             "user-123",
+            parent_id="lib-music",
             include_item_types="Playlist",
             recursive=True,
+            limit=100,
+            start_index=0,
         )
 
     @pytest.mark.asyncio
@@ -2427,16 +2426,15 @@ class TestMediaSourceMusicBrowsing:
         mock_server_info: dict[str, Any],
         mock_coordinator_for_media_source: MagicMock,
     ) -> None:
-        """Test browsing albums by # returns non-alpha albums."""
+        """Test that the # album page renders the server's sort partition."""
         from homeassistant.components.media_source import MediaSourceItem
 
         from custom_components.embymedia.media_source import EmbyMediaSource
 
-        # Mock returns all albums (API doesn't filter by #), then code filters locally
         mock_albums = {
             "Items": [
                 {"Id": "album-1", "Name": "123 Album", "Type": "MusicAlbum"},
-                {"Id": "album-2", "Name": "Alpha Album", "Type": "MusicAlbum"},  # Filtered out
+                {"Id": "album-2", "Name": "Alpha Album", "Type": "MusicAlbum"},
             ],
             "TotalRecordCount": 2,
         }
@@ -2457,9 +2455,7 @@ class TestMediaSourceMusicBrowsing:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        # Only "123 Album" should remain (non-alpha name)
-        assert len(result.children) == 1
-        assert result.children[0].title == "123 Album"
+        assert [child.title for child in result.children] == ["123 Album", "Alpha Album"]
 
     @pytest.mark.asyncio
     async def test_browse_music_genres_api_error(
