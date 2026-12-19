@@ -23,12 +23,15 @@ def _resolver(coordinator: MagicMock) -> EmbyMediaSource:
     return media_source
 
 
-def _coordinator() -> MagicMock:
+def _coordinator(*, audio: bool = False) -> MagicMock:
     """Return a coordinator whose stream helpers return signed proxy paths."""
     coordinator = MagicMock()
     coordinator.server_id = SERVER_ID
     coordinator.config_entry.options = {}
-    coordinator.config_entry.data = {}  # unscoped: no configured user
+    coordinator.config_entry.data = {"user_id": "user-123"} if audio else {}
+    coordinator.client.async_get_users = AsyncMock(
+        return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+    )
     coordinator.client.api_key = "super-secret-key"
     coordinator.client.base_url = "http://emby.local:8096"
     coordinator.get_stream_url = MagicMock(
@@ -77,7 +80,7 @@ class TestResolverSignedStreams:
     @pytest.mark.asyncio
     async def test_audio_resolves_to_signed_proxy_path(self) -> None:
         """An audio track resolves via get_stream_url('audio') with no key."""
-        coordinator = _coordinator()
+        coordinator = _coordinator(audio=True)
         media_source = _resolver(coordinator)
         item = MediaSourceItem(MagicMock(), DOMAIN, f"{SERVER_ID}/track/track-1", None)
 
@@ -96,7 +99,7 @@ class TestResolverSignedStreams:
     @pytest.mark.asyncio
     async def test_audio_mime_is_mpeg(self) -> None:
         """Audio resolution keeps the audio/mpeg MIME type."""
-        media_source = _resolver(_coordinator())
+        media_source = _resolver(_coordinator(audio=True))
         item = MediaSourceItem(MagicMock(), DOMAIN, f"{SERVER_ID}/track/track-1", None)
         result = await media_source.async_resolve_media(item)
         assert result.mime_type == "audio/mpeg"

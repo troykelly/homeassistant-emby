@@ -208,14 +208,14 @@ class TestResolveMedia:
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
         ("user_id", "expected_valid"),
-        [(None, True), ("user-123", True), ("invalid user", False)],
-        ids=["unscoped", "scoped", "malformed-user"],
+        [("user-123", True), ("invalid user", False)],
+        ids=["scoped", "malformed-user"],
     )
     async def test_resolve_audio_signs_proxy_params(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
-        user_id: str | None,
+        user_id: str,
         expected_valid: bool,
     ) -> None:
         """Check the proxy validator against parameters from the real audio signer."""
@@ -231,12 +231,11 @@ class TestResolveMedia:
         hass.data["http.auth"] = "content-refresh-token-id"
         mock_config_entry.add_to_hass(hass)
         client = MagicMock()
-        users = [{"Id": user_id}] if user_id is not None else []
+        users = [{"Id": user_id, "Policy": {"IsDisabled": False}}]
         client.async_get_users = AsyncMock(return_value=users)
-        if user_id is not None:
-            hass.config_entries.async_update_entry(
-                mock_config_entry, data={**mock_config_entry.data, CONF_USER_ID: user_id}
-            )
+        hass.config_entries.async_update_entry(
+            mock_config_entry, data={**mock_config_entry.data, CONF_USER_ID: user_id}
+        )
 
         server_id = "server-123"
         coordinator = EmbyDataUpdateCoordinator(hass, client, server_id, "Emby", mock_config_entry)
@@ -253,12 +252,8 @@ class TestResolveMedia:
         assert CONF_API_KEY not in params
         assert mock_config_entry.data[CONF_API_KEY] not in result.url
         assert validate_stream_params(params) is expected_valid
-        if user_id is None:
-            assert "UserId" not in params
-            client.async_get_users.assert_not_awaited()
-        else:
-            assert params["UserId"] == user_id
-            client.async_get_users.assert_awaited_once_with()
+        assert params["UserId"] == user_id
+        client.async_get_users.assert_awaited_once_with(coalesce=True)
 
     @pytest.mark.asyncio
     async def test_resolve_invalid_identifier(self, hass: HomeAssistant) -> None:
