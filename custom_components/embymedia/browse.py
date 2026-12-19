@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from homeassistant.components.media_player import MediaClass
@@ -17,6 +18,58 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from .coordinator import EmbyDataUpdateCoordinator
+
+
+BROWSE_PAGE_SIZE = 100
+# Emby's StartIndex is a signed 32-bit integer.
+MAX_BROWSE_OFFSET = 2_147_483_647
+PLAYER_PAGE_ROUTE = "page"
+
+
+def parse_browse_offset(value: str) -> int:
+    """Read one bounded, nonnegative, page-aligned Emby StartIndex."""
+    if len(value) > 10 or not value.isascii() or not value.isdecimal():
+        raise ValueError("Invalid browse offset")
+    offset = int(value)
+    if offset > MAX_BROWSE_OFFSET or offset % BROWSE_PAGE_SIZE:
+        raise ValueError("Invalid browse offset")
+    return offset
+
+
+def letter_filter(letter: str) -> dict[str, str]:
+    """Use Emby's sort partition before applying the limit or offset."""
+    return {"name_less_than": "A"} if letter == "#" else {"name_starts_with": letter}
+
+
+def has_next_page(items: Sequence[object], total: object, start_index: int) -> bool:
+    """Stop on short pages and use a usable total without a lookahead request."""
+    if len(items) < BROWSE_PAGE_SIZE:
+        return False
+    if isinstance(total, bool) or not isinstance(total, int) or total <= 0:
+        return True
+    return start_index + len(items) < total
+
+
+async def async_page_links(
+    hass: HomeAssistant | None, start_index: int, has_more: bool
+) -> list[tuple[int, str]]:
+    """Get the bounded offsets and native labels for existing page links."""
+    links = []
+    if start_index:
+        links.append((start_index - BROWSE_PAGE_SIZE, "previous", "Previous page"))
+    if has_more and start_index + BROWSE_PAGE_SIZE <= MAX_BROWSE_OFFSET:
+        links.append((start_index + BROWSE_PAGE_SIZE, "next", "Next page"))
+    if not links:
+        return []
+    translations = (
+        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
+        if hass is not None
+        else {}
+    )
+    return [
+        (offset, translations.get(f"component.{DOMAIN}.common.browse_{direction}_page", fallback))
+        for offset, direction, fallback in links
+    ]
 
 
 _RECONFIGURE = (

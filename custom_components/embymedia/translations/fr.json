@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "Page précédente",
+    "browse_next_page": "Page suivante"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "Aucun profil Emby de navigation n’est configuré. Allez dans Paramètres → Appareils et services → Emby Media. Dans les paramètres de l’intégration, pas dans Médias, ouvrez le menu de l’entrée du serveur → Reconfigurer et choisissez un profil disponible."

@@ -1,4 +1,8 @@
 {
+  "common": {
+    "browse_previous_page": "Página anterior",
+    "browse_next_page": "Página siguiente"
+  },
   "exceptions": {
     "browse_profile_absent": {
       "message": "No hay ningún perfil Emby configurado para explorar. Ve a Configuración → Dispositivos y servicios → Emby Media. En la configuración de la integración, no en Navegador de medios, abre el menú de la entrada del servidor → Reconfigurar y elige un perfil disponible."

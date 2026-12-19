@@ -179,7 +179,7 @@ class TestAlbumLetterPaging431:
         assert titles[0] == "Item 100"
         assert titles[-1] == "Item 199"
         assert next_nodes == [f"{SERVER_ID}/musicalbumletter/{LIBRARY_ID}/A/page/200"]
-        assert previous == [ALBUM_LETTER]
+        assert previous == [f"{ALBUM_LETTER}/page/0"]
         assert coordinator.client.async_get_items.call_args.kwargs["start_index"] == 100
 
     @pytest.mark.asyncio

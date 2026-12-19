@@ -1261,6 +1261,10 @@ class EmbyClient:
         years: str | None = None,
         genre_ids: str | None = None,
         studio_ids: str | None = None,
+        *,
+        name_less_than: str | None = None,
+        person_ids: str | None = None,
+        tag_ids: str | None = None,
     ) -> EmbyItemsResponse:
         """Get items from a library or folder.
 
@@ -1277,6 +1281,9 @@ class EmbyClient:
             years: Comma-separated years to filter by (e.g., "2020,2021,2022").
             genre_ids: Comma-separated genre IDs to filter by.
             studio_ids: Comma-separated studio IDs to filter by.
+            name_less_than: Exclusive upper bound for Emby's name partition.
+            person_ids: Comma-separated person IDs to filter by.
+            tag_ids: Comma-separated tag IDs to filter by.
 
         Returns:
             Items response with items and total count.
@@ -1306,6 +1313,12 @@ class EmbyClient:
             params.append(f"GenreIds={genre_ids}")
         if studio_ids:
             params.append(f"StudioIds={studio_ids}")
+        if name_less_than:
+            params.append(f"NameLessThan={name_less_than}")
+        if person_ids:
+            params.append(f"PersonIds={person_ids}")
+        if tag_ids:
+            params.append(f"TagIds={tag_ids}")
 
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"

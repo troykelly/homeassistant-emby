@@ -118,19 +118,21 @@ class TestTagBrowsing:
         mock_coordinator.client = mock_client
 
         # Mock items response
-        mock_client.async_get_items_by_tag = AsyncMock(
-            return_value=[
-                {
-                    "Id": "movie-1",
-                    "Name": "Tagged Movie 1",
-                    "Type": "Movie",
-                },
-                {
-                    "Id": "movie-2",
-                    "Name": "Tagged Movie 2",
-                    "Type": "Movie",
-                },
-            ]
+        mock_client.async_get_items = AsyncMock(
+            return_value={
+                "Items": [
+                    {
+                        "Id": "movie-1",
+                        "Name": "Tagged Movie 1",
+                        "Type": "Movie",
+                    },
+                    {
+                        "Id": "movie-2",
+                        "Name": "Tagged Movie 2",
+                        "Type": "Movie",
+                    },
+                ]
+            }
         )
 
         # Create media player with mock coordinator

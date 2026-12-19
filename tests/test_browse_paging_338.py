@@ -160,7 +160,7 @@ class TestLetterViewPaging338:
         assert titles[-1] == "Item 199"
         assert len(titles) == PAGE_SIZE
         assert next_nodes == [f"{SERVER_ID}/movieazletter/lib-movies/S/page/200"]
-        assert previous == [f"{SERVER_ID}/movieazletter/lib-movies/S"]
+        assert previous == [f"{SERVER_ID}/movieazletter/lib-movies/S/page/0"]
         coordinator.client.async_get_items.assert_called_with(
             USER_ID,
             parent_id="lib-movies",
@@ -267,7 +267,7 @@ class TestPagingEdgeCases338:
         )
         assert len(titles) == PAGE_SIZE
         assert next_nodes == []
-        assert previous == [f"{SERVER_ID}/moviecollection/lib-movies"]
+        assert previous == [f"{SERVER_ID}/moviecollection/lib-movies/page/0"]
         assert coordinator.client.async_get_items.await_count == 2
 
 
