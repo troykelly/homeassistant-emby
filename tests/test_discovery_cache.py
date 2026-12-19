@@ -10,12 +10,15 @@ These tests verify:
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.update_coordinator import UpdateFailed
 
+from custom_components.embymedia.const import NextUpItem
 from custom_components.embymedia.coordinator_discovery import (
     EmbyDiscoveryCoordinator,
 )
@@ -548,3 +551,170 @@ class TestCacheConstant:
         from custom_components.embymedia.const import DISCOVERY_CACHE_TTL
 
         assert DISCOVERY_CACHE_TTL == 1800  # 30 minutes in seconds
+
+
+@pytest.mark.parametrize("kind", ["user", "playback", "library", "other_user"])
+@pytest.mark.parametrize("force", [False, True])
+async def test_invalidation_during_discovery_io(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MagicMock,
+    kind: str,
+    force: bool,
+) -> None:
+    """An invalidation during a fetch must not repopulate the cache with old data."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fetch(*, user_id: str) -> list[NextUpItem]:
+        assert user_id == "test-user"
+        if not started.is_set():
+            started.set()
+            await release.wait()
+            return [{"Id": "old", "Name": "old"}]
+        return [{"Id": "fresh", "Name": "fresh"}]
+
+    mock_client.async_get_next_up.side_effect = fetch
+    refresh = coordinator.async_force_refresh if force else coordinator._async_update_data
+    task = asyncio.create_task(refresh())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        for _ in range(50):
+            if kind == "user":
+                coordinator.invalidate_cache_for_user("test-user")
+            elif kind == "playback":
+                coordinator.on_playback_stopped("test-user")
+            elif kind == "library":
+                coordinator.on_library_changed()
+            else:
+                coordinator.invalidate_cache_for_user("other-user")
+                coordinator.on_playback_stopped("other-user")
+    finally:
+        release.set()
+    result = await asyncio.wait_for(task, 2)
+    expected = "old" if kind == "other_user" else "fresh"
+    calls = 1 if kind == "other_user" else 2
+    assert result["next_up"][0]["Id"] == expected
+    assert coordinator.get_cache_stats()["entries"] == 1
+    assert await coordinator._async_update_data() == result
+    assert mock_client.async_get_next_up.await_count == calls
+
+
+async def test_repeated_invalidation_during_follow_up_is_bounded(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """A continuous stream cannot trap a refresh in a retry loop or cache stale data."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    calls = 0
+
+    async def fetch(*, user_id: str) -> list[NextUpItem]:
+        nonlocal calls
+        calls += 1
+        if calls <= 2:
+            coordinator.on_library_changed()
+        return [{"Id": str(calls), "Name": "Episode"}]
+
+    mock_client.async_get_next_up.side_effect = fetch
+    await asyncio.wait_for(coordinator.async_refresh(), 2)
+    assert calls == 2
+    assert coordinator.get_cache_stats()["entries"] == 0
+    await coordinator.async_refresh()
+    assert coordinator.data["next_up"][0]["Id"] == "3"
+    await coordinator.async_refresh()
+    assert calls == 3
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_invalidated_discovery_load_cleanup(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock, cancel: bool
+) -> None:
+    """Cancellation and shutdown leave no follow-up task or cache resurrection."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def fetch(*, user_id: str) -> list[NextUpItem]:
+        started.set()
+        try:
+            await release.wait()
+        finally:
+            stopped.set()
+        return [{"Id": "old", "Name": "Episode"}]
+
+    mock_client.async_get_next_up.side_effect = fetch
+    task = asyncio.create_task(coordinator._async_update_data())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        coordinator.on_library_changed()
+        if cancel:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 2)
+        else:
+            await coordinator.async_shutdown()
+            assert coordinator.update_interval is None
+    finally:
+        release.set()
+    if not cancel:
+        with pytest.raises(UpdateFailed, match="shut down"):
+            await asyncio.wait_for(task, 2)
+    assert stopped.is_set()
+    assert coordinator.get_cache_stats()["entries"] == 0
+    assert mock_client.async_get_next_up.await_count == 1
+    if cancel:
+        mock_client.async_get_next_up.side_effect = None
+        mock_client.async_get_next_up.return_value = [{"Id": "fresh", "Name": "Episode"}]
+        assert (await coordinator._async_update_data())["next_up"][0]["Id"] == "fresh"
+        assert coordinator.get_cache_stats()["entries"] == 1
+        await coordinator.async_shutdown()
+        assert coordinator.get_cache_stats()["entries"] == 0
+    with pytest.raises(UpdateFailed, match="shut down"):
+        await coordinator.async_force_refresh()
+
+
+async def test_concurrent_discovery_read_reuses_the_follow_up_snapshot(
+    hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
+) -> None:
+    """A reader arriving during invalidated I/O must not begin a competing load."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass, mock_client, "server", mock_config_entry, "test-user"
+    )
+    started = asyncio.Event()
+    release = asyncio.Event()
+    newer_request = asyncio.Event()
+    calls = 0
+
+    async def fetch(*, user_id: str) -> list[NextUpItem]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            started.set()
+            await release.wait()
+            return [{"Id": "old", "Name": "Episode"}]
+        return [{"Id": "fresh", "Name": "Episode"}]
+
+    async def read() -> str:
+        newer_request.set()
+        return (await coordinator._async_update_data())["next_up"][0]["Id"]
+
+    mock_client.async_get_next_up.side_effect = fetch
+    async with asyncio.TaskGroup() as tasks:
+        first = tasks.create_task(coordinator.async_force_refresh())
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            coordinator.on_library_changed()
+            second = tasks.create_task(read())
+            await asyncio.wait_for(newer_request.wait(), 2)
+        finally:
+            release.set()
+
+    assert first.result()["next_up"][0]["Id"] == second.result() == "fresh"
+    assert calls == 2
