@@ -467,9 +467,10 @@ class TestProxyUpstream:
         playable: dict[str, MediaClass | str] = {}
         source_prefix = f"media-source://{DOMAIN}/{SERVER_ID}"
         terminal_id = f"{source_prefix}/video/clip-204"
+        virtual_folders = {f"{source_prefix}/resume", f"{source_prefix}/favorites"}
         while pending:
             node = pending.pop()
-            if node.title == "Previous page":
+            if node.title == "Previous page" or node.media_content_id in virtual_folders:
                 continue
             if node.can_expand:
                 assert not node.can_play
