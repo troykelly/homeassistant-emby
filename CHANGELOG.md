@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-19
+
+### Added
+- Home Assistant administrators can manage per-server artwork access using **Settings → Devices & services → Emby Media → Configure → Artwork access**. Choose named Home Assistant users and Emby profiles, review changes that may widen access, disable enforcement without discarding mappings, and re-enable with fresh account validation. The screen also displays the server ID, without needing diagnostics ([#587](https://github.com/troykelly/homeassistant-emby/issues/587), [PR #675](https://github.com/troykelly/homeassistant-emby/pull/675)).
+- Reconfigure offers a confirmed connection-only repair when authentication and the original server identity are verified but profile lookup encounters a timeout or HTTP 503. Choose Retry profile lookup, Cancel, or review and explicitly confirm the connection change. Identity and connection are revalidated before saving; browsing profile, discovery and artwork settings are preserved. Authentication failures, malformed responses and a valid empty directory are not treated as transient outages ([#623](https://github.com/troykelly/homeassistant-emby/issues/623), [PR #676](https://github.com/troykelly/homeassistant-emby/pull/676)).
+
+### Fixed
+- Both native Media browsers filter non-alphabetic artist and album buckets before paging, and constrain music playlists to the selected music library and browsing profile ([#630](https://github.com/troykelly/homeassistant-emby/issues/630), [PR #673](https://github.com/troykelly/homeassistant-emby/pull/673)).
+- Clarify the difference between selected-profile and all-user player discovery, and show interval units, ranges and defaults consistently across supported locales. No polling or discovery behavior changes ([#589](https://github.com/troykelly/homeassistant-emby/issues/589), [PR #672](https://github.com/troykelly/homeassistant-emby/pull/672)).
+
+### Documentation
+- Refresh installation, configuration, automation and troubleshooting guidance for browsing profiles, artwork visibility, entity naming, polling, voice limitations, explicit series resume, diagnostic privacy and safe connection recovery ([#604](https://github.com/troykelly/homeassistant-emby/issues/604), [PR #674](https://github.com/troykelly/homeassistant-emby/pull/674)).
+
+### Upgrade notes
+- **Options clients:** Configure now starts with a menu instead of the old initial settings form. External clients that drive the Home Assistant options flow must select `general` (General settings) from the initial menu before submitting the previous settings fields. Saving artwork changes reloads that integration entry automatically; no Home Assistant restart is required for native saves.
+- **Artwork compatibility:** Both independent allowances, **Allow unmapped users** and **Allow shared signed URLs**, default to `true`. Existing installations retain their compatibility behavior unless policy is configured. To require verified mappings, turn both off and add mappings for the intended users; disabling shared signed URLs may break artwork in some clients. These policies govern artwork only, not other metadata, media browsing, or streaming.
+- **YAML migration:** Existing explicit YAML policy remains authoritative and is shown read-only in Options; it is never copied to native settings. Removing the server's YAML policy and restarting Home Assistant restores any previously saved native policy, including its enabled state and allowances; if none exists, normal HA-authenticated compatibility behavior resumes. Review retained settings before removing YAML. Disabling a native policy retains its mappings and allowances; re-enabling with saved mappings requires a working account directory to verify them. Lookup failure does not delete existing restrictions.
+- All-user discovery does not enable media browsing. A named enabled browsing profile remains necessary for encoded selections, container expansion, universal audio and explicit series resume. Validated literal raw item IDs for ordinary play remain supported without a browsing profile. After connection-only repair, profile-dependent features may still be unavailable until lookup recovers.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both Core versions were tested on an earlier combined UI candidate for headless browse and targetless range requests. Native artwork/poster QA was performed on candidate `7f23d05`.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server: earlier combined candidate headless browse traversed 366 nodes and 219 playable items without errors on each Core version. Four targetless signed stream requests returned HTTP 206 on each without active players. Playlist scope was verified on disposable Emby; positive numeric music fixtures were covered offline only. These checks do not establish physical device playback or verification of the exact published ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Mapped artwork can be absent if scoped visibility cannot be established within the bounded search (500 results, 1 MiB or five seconds). Artwork policies do not provide privacy for other entity metadata. Connection-only repair preserves settings but cannot restore unavailable browsing profiles.
+- Continue Watching does not automatically seek when selected from Media. Use the explicit `resume_series:<id>` automation action with a specific player and eligible scoped progress for series resume.
+- Stock Home Assistant Media Grid mode has invisible keyboard focus on playback controls and unreliable folder activation. Open **Media → overflow menu → List** instead, then Tab to a named row and Enter to open it. After a failed Reconfigure validation, use Tab to return focus to the form. Stock Media error alerts have insufficient contrast in both default themes, so switching themes alone is not a fix. These are native frontend limitations reproduced without Emby, not integration artwork or folder labels ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.16.0] - 2026-12-19
 
 ### Added
@@ -995,7 +1025,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...v0.14.0
