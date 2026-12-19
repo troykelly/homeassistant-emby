@@ -46,6 +46,49 @@ async def _open(hass: HomeAssistant, entry: MockConfigEntry) -> ConfigFlowResult
     return await _choose(hass, result, "artwork")
 
 
+async def test_saving_general_preserves_strict_artwork_policy(
+    hass: HomeAssistant, artwork_entry: MockConfigEntry
+) -> None:
+    """Saving general settings must not reset artwork permissions or mappings."""
+    adult = await hass.auth.async_create_user("Adult")
+    child = await hass.auth.async_create_user("Child")
+    mappings = {adult.id: "adult-profile", child.id: "child-profile"}
+    hass.config_entries.async_update_entry(
+        artwork_entry,
+        options={
+            "scan_interval": 10,
+            "artwork_access": {
+                "enabled": True,
+                "allow_unmapped_users": False,
+                "allow_shared_urls": False,
+                "profiles": dict(mappings),
+            },
+        },
+    )
+    with patch.object(hass.config_entries, "async_reload", AsyncMock()) as reload:
+        menu = await hass.config_entries.options.async_init(artwork_entry.entry_id)
+        assert menu["type"] is FlowResultType.MENU
+        general = await _choose(hass, menu, "general")
+        assert general["step_id"] == "general"
+        result = await hass.config_entries.options.async_configure(
+            general["flow_id"], {"scan_interval": 20}
+        )
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+        reload.assert_awaited_once_with(artwork_entry.entry_id)
+
+    assert artwork_entry.options["scan_interval"] == 20
+    assert artwork_entry.options["artwork_access"] == {
+        "enabled": True,
+        "allow_unmapped_users": False,
+        "allow_shared_urls": False,
+        "profiles": mappings,
+    }
+    assert get_artwork_policy(hass, "server-test", artwork_entry.options) == ArtworkPolicy(
+        allow_unmapped_users=False, allow_shared_urls=False, profiles=mappings
+    )
+
+
 async def test_artwork_native_defaults_and_disable(
     hass: HomeAssistant, artwork_entry: MockConfigEntry
 ) -> None:
