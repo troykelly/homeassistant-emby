@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-19
+
+### Fixed
+- Generic Emby `Video` items (including home videos) are now selectable for playback in both native Home Assistant Media and Emby media-player browsing. Unknown item types do not become playable ([#621](https://github.com/troykelly/homeassistant-emby/issues/621), [PR #626](https://github.com/troykelly/homeassistant-emby/pull/626)).
+- Both Media browse routes now offer additional pages instead of silently stopping at the first 100 items. Movie and series `#` sections use the number and punctuation partition rather than including alphabetical titles. Requests retain the selected Emby profile and category filters ([#597](https://github.com/troykelly/homeassistant-emby/issues/597), [PR #629](https://github.com/troykelly/homeassistant-emby/pull/629)).
+
+### Upgrade notes
+- Use **Next** and **Previous** to navigate large libraries. Existing page-one bookmarks remain valid. The Previous link can return to the same first page with an explicit `/page/0` suffix. Native Back follows your visit history. The native Media filter applies only to the page on screen, not to the complete library.
+- For visible keyboard focus on playback controls, open the overflow menu in **Media** and choose **List** instead of **Grid**. The stock Home Assistant Core 2026.12.2 frontend did not show visible keyboard focus on the Grid **Play media** control for movie and home-video items.
+- A named Emby browsing profile is still required, even without any active players. To select it, go to **Settings → Devices & services → Emby Media**, open the server entry's menu and choose **Reconfigure**. Selecting **No browsing profile** still leaves library browsing off.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. The pagination repair was tested offline on both Core versions: 3,419 passed, 1 skipped and 100% integration coverage per lane (PR #629). The combined browse repairs were also tested with real Emby on both Core versions.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server, named profile and zero player entities. On each Core acceptance lane, the combined repairs traversed 361 nodes and exposed 219 playable items (205 home-video clips, 8 movies, 3 episodes and 3 tracks). Representative signed range requests returned HTTP 206 and 1,024 bytes for all four media classes without a playback target. Core 2026.12.2 native Media in Chromium also decoded a home-video clip at 320 × 180. No player commands were sent. These are source tests, not tests of the published v0.12.1 ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Artist and album `#` buckets still filter names after the server selects a page, so a page can contain few or no matches even if later pages contain qualifying items. Entity music playlist queries may also omit the library scope ([#630](https://github.com/troykelly/homeassistant-emby/issues/630)).
+- Unscoped universal audio can still return HTTP 500 from Emby even with a valid signed Home Assistant request. Select a named Emby profile ([#612](https://github.com/troykelly/homeassistant-emby/issues/612)).
+- The native frontend's Grid playback focus limitation has the List workaround above. Earlier Media alert contrast and Reconfigure keyboard focus findings also remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.12.0] - 2026-12-18
 
 ### Added
@@ -860,7 +882,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.10.0...v0.11.0
