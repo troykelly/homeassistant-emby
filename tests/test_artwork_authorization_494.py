@@ -407,6 +407,10 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
     assert (await scenario.get(0)).headers["Cache-Control"] == PRIVATE
     assert (await scenario.get(0)).status == HTTPStatus.OK
     assert scenario.images.call_count == 1
+    lookup_stats = scenario.coordinator.client.metrics.to_aggregate_diagnostics()["artwork_lookups"]
+    assert lookup_stats["count"] == 6
+    assert lookup_stats["errors"] == 0
+    assert lookup_stats["avg_ms"] >= 0
     assert scenario.lookup.call_count == 6
     metadata_call = scenario.lookup.call_args_list[-3]
     assert metadata_call.args == (f"{BASE}/Items",)
@@ -430,6 +434,14 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
     assert denied.status == HTTPStatus.FORBIDDEN
     assert denied.headers["Cache-Control"] == PRIVATE
     assert scenario.images.call_count == 1
+
+
+async def test_artwork_lookup_failure_metrics(scenario: Scenario) -> None:
+    scenario.lookup.side_effect = aiohttp.ClientConnectionError("private-url")
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    stats = scenario.coordinator.client.metrics.to_aggregate_diagnostics()["artwork_lookups"]
+    assert stats["count"] == stats["errors"] == 1
+    assert "private-url" not in str(stats)
 
 
 async def test_visible_item_at_rank_51_rechecks_profile(scenario: Scenario) -> None:

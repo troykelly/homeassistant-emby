@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from http import HTTPStatus
+from time import perf_counter
 from typing import TYPE_CHECKING, Final, TypedDict, TypeGuard
 
 import aiohttp
@@ -242,6 +243,23 @@ async def _async_lookup(
     params: dict[str, str] | None = None,
 ) -> object:
     """Read a bounded authorization response from the configured Emby server."""
+    started = perf_counter()
+    result: object = None
+    try:
+        result = await _async_read_lookup(session, client, url, budget, params)
+        return result
+    finally:
+        client.metrics.record_artwork_lookup((perf_counter() - started) * 1000, result is None)
+
+
+async def _async_read_lookup(
+    session: aiohttp.ClientSession,
+    client: EmbyClient,
+    url: str,
+    budget: _LookupBudget,
+    params: dict[str, str] | None,
+) -> object:
+    """Read the response under the existing byte and concurrency limits."""
     async with (
         client.artwork_lookup_slots,
         session.get(

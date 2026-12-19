@@ -345,7 +345,8 @@ class TestDiagnosticsIncludesMetrics:
         mock_coordinator.server_name = "Test Server"
         mock_coordinator.websocket_enabled = True
         mock_coordinator.last_update_success = True
-        mock_coordinator.update_interval = 30
+        mock_coordinator.update_interval = None
+        mock_coordinator.websocket = None
 
         # Create mock client with browse cache and metrics
         mock_client = MagicMock()
@@ -372,6 +373,9 @@ class TestDiagnosticsIncludesMetrics:
         mock_entry.options = {}
         mock_entry.runtime_data = MagicMock()
         mock_entry.runtime_data.session_coordinator = mock_coordinator
+        mock_entry.runtime_data.server_coordinator.data = {}
+        mock_entry.runtime_data.server_coordinator.update_interval = None
+        mock_entry.runtime_data.library_coordinator.update_interval = None
 
         result = await async_get_config_entry_diagnostics(hass, mock_entry)
 
@@ -379,8 +383,8 @@ class TestDiagnosticsIncludesMetrics:
         assert "api_calls" in result["efficiency_metrics"]
         assert result["efficiency_metrics"]["websocket"]["messages_received"] == 1
         assert result["efficiency_metrics"]["websocket"]["uptime_hours"] == 0
-        assert result["efficiency_metrics"]["coordinators"]["sessions"]["updates"] == 2
-        assert result["efficiency_metrics"]["coordinators"]["sessions"]["failures"] == 1
+        assert result["efficiency_metrics"]["coordinators"]["updates"] == 2
+        assert result["efficiency_metrics"]["coordinators"]["failures"] == 1
         assert "secret-user" not in str(result["efficiency_metrics"])
         assert "query=hidden" not in str(result["efficiency_metrics"])
         assert "private" not in str(result["efficiency_metrics"])

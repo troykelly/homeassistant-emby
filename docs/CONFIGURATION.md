@@ -279,7 +279,7 @@ Servers without a matching policy keep the existing Home Assistant-authenticated
 
 **Finding IDs:**
 
-- **Emby server ID:** In Home Assistant, download diagnostics for the Emby Media integration entry and look for `server_info.server_id`. Use the ID, not the server name, hostname, or Home Assistant config entry ID.
+- **Emby server ID:** Query the Emby server's `GET /System/Info` endpoint with your API key in the `X-Emby-Token` header and copy only the `Id` field. Do not share the response or key. Home Assistant diagnostics do not include server IDs.
 - **Home Assistant user ID:** In **Settings → People**, identify the person linked to the login. In **Developer Tools → States**, find that person's `person.*` entity and copy its `user_id` attribute. Do not use the entity ID or display name.
 - **Emby profile ID:** In your Emby server's admin dashboard, open **Users** and select the local user. Copy only the user ID from the user-edit page's address if shown. Alternatively, use your server's authenticated Emby API `GET /Users` and read the matching user's `Id`; keep authentication in an `X-Emby-Token` header, not in the URL. Never share API keys, tokens, complete diagnostic files, or full signed image URLs.
 

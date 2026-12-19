@@ -96,7 +96,7 @@ def _warn_unmatched_artwork_policies(hass: HomeAssistant) -> None:
         _LOGGER.warning(
             "%d artwork_access server ID(s) do not match any Emby Media entry; "
             "these policies are not in effect for any known server. Check the server IDs "
-            "against your integration diagnostics, update the YAML, and restart Home Assistant.",
+            "with Emby's System/Info endpoint, update the YAML, and restart Home Assistant.",
             len(unmatched),
         )
 

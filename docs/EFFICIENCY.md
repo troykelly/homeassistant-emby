@@ -171,22 +171,22 @@ The integration exposes efficiency metrics in the diagnostics download:
 2. Click **Emby Media**
 3. Click ⋮ (three dots) → **Download diagnostics**
 
+The integration payload omits identifiers and contains only health data and aggregate metrics. Home Assistant supplies the download filename separately and may include device names or IDs there. Rename the file before sharing it.
+
 ### Metrics Available
 
 ```json
 {
   "efficiency_metrics": {
-    "api_calls": {
-      "/Sessions": {"count": 1543, "avg_ms": 145, "errors": 2}
-    },
+    "api_calls": {"count": 1543, "avg_ms": 145, "errors": 2},
+    "artwork_lookups": {"count": 24, "avg_ms": 27, "errors": 1},
     "websocket": {
       "messages_received": 4521,
       "uptime_hours": 168,
-      "reconnections": 3
+      "reconnection_count": 3,
+      "error_count": 0
     },
-    "coordinators": {
-      "session": {"updates": 1543, "failures": 2, "avg_duration_ms": 180}
-    }
+    "coordinators": {"updates": 1543, "failures": 2, "avg_duration_ms": 180}
   }
 }
 ```
@@ -194,7 +194,7 @@ The integration exposes efficiency metrics in the diagnostics download:
 Use this to:
 - Verify WebSocket is working (messages_received should increase)
 - Check API call frequency
-- Identify slow endpoints
+- Check average API and artwork lookup latency without exposing individual endpoints
 - Diagnose performance issues
 
 ---
