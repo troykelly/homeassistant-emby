@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from datetime import timedelta
 from typing import TYPE_CHECKING
@@ -714,6 +715,7 @@ class TestCoordinatorWebSocket:
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
         mock_aiohttp_session: MagicMock,
+        mock_config_entry: EmbyConfigEntry,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """Test WebSocket setup handles connection failure."""
@@ -744,6 +746,7 @@ class TestCoordinatorWebSocket:
 
         assert coordinator.websocket_enabled is False
         assert "Failed to connect WebSocket" in caplog.text
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_handle_unknown_message_type(
@@ -919,11 +922,12 @@ class TestCoordinatorWebSocket:
         # Create a mock websocket that raises an exception
         mock_ws = SyncMagicMock()
         mock_ws.async_run_receive_loop = AsyncMock(side_effect=OSError("Connection lost"))
+        mock_ws.async_disconnect = AsyncMock(side_effect=asyncio.CancelledError)
 
         coordinator._websocket = mock_ws
         coordinator._websocket_enabled = True
 
-        with caplog.at_level("WARNING"):
+        with caplog.at_level("WARNING"), pytest.raises(asyncio.CancelledError):
             await coordinator._async_websocket_receive_loop()
 
         assert "WebSocket OS error" in caplog.text
@@ -948,10 +952,10 @@ class TestCoordinatorHybridPolling:
         mock_aiohttp_session: MagicMock,
         mock_config_entry: EmbyConfigEntry,
     ) -> None:
-        """Test reduced polling interval when WebSocket is connected."""
+        """A handshake alone does not reduce the session polling interval."""
         from datetime import timedelta
 
-        from custom_components.embymedia.const import WEBSOCKET_POLL_INTERVAL
+        from custom_components.embymedia.const import DEFAULT_SCAN_INTERVAL
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.host = "emby.local"
@@ -986,8 +990,8 @@ class TestCoordinatorHybridPolling:
 
         await coordinator.async_setup_websocket(mock_aiohttp_session)
 
-        # Should use reduced polling interval
-        assert coordinator.update_interval == timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
+        assert coordinator.update_interval == timedelta(seconds=DEFAULT_SCAN_INTERVAL)
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_poll_interval_without_websocket(
@@ -1020,13 +1024,10 @@ class TestCoordinatorHybridPolling:
         mock_aiohttp_session: MagicMock,
         mock_config_entry: EmbyConfigEntry,
     ) -> None:
-        """Test polling interval increases on WebSocket disconnect."""
+        """Test REST polling resumes when the subscribed socket disconnects."""
         from datetime import timedelta
 
-        from custom_components.embymedia.const import (
-            DEFAULT_SCAN_INTERVAL,
-            WEBSOCKET_POLL_INTERVAL,
-        )
+        from custom_components.embymedia.const import DEFAULT_SCAN_INTERVAL
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.host = "emby.local"
@@ -1060,14 +1061,16 @@ class TestCoordinatorHybridPolling:
 
         await coordinator.async_setup_websocket(mock_aiohttp_session)
 
-        # Initially should have reduced interval
-        assert coordinator.update_interval == timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
+        for _ in range(coordinator.WEBSOCKET_STABLE_THRESHOLD):
+            coordinator._handle_websocket_message("Sessions", [])
+        assert coordinator.update_interval is None
 
         # Simulate WebSocket disconnect callback
         coordinator._handle_websocket_connection(False)
 
         # Should revert to default interval
         assert coordinator.update_interval == timedelta(seconds=DEFAULT_SCAN_INTERVAL)
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_poll_interval_restores_on_reconnect(
@@ -1075,10 +1078,10 @@ class TestCoordinatorHybridPolling:
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
     ) -> None:
-        """Test polling interval reduces on WebSocket reconnect."""
+        """The coordinator keeps REST polling until fresh snapshots arrive after reconnect."""
         from datetime import timedelta
 
-        from custom_components.embymedia.const import WEBSOCKET_POLL_INTERVAL
+        from custom_components.embymedia.const import DEFAULT_SCAN_INTERVAL
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         coordinator = EmbyDataUpdateCoordinator(
@@ -1092,8 +1095,7 @@ class TestCoordinatorHybridPolling:
         # Simulate WebSocket reconnect
         coordinator._handle_websocket_connection(True)
 
-        # Should use reduced interval
-        assert coordinator.update_interval == timedelta(seconds=WEBSOCKET_POLL_INTERVAL)
+        assert coordinator.update_interval == timedelta(seconds=DEFAULT_SCAN_INTERVAL)
 
     @pytest.mark.asyncio
     async def test_fallback_to_polling_logged(
@@ -1134,13 +1136,13 @@ class TestCoordinatorHybridPolling:
         assert "Using polling fallback" in caplog.text
 
     @pytest.mark.asyncio
-    async def test_reduced_polling_logged(
+    async def test_subscription_logged(
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Test reduced polling is logged on connect."""
+        """Test completed subscription is logged on connect."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         coordinator = EmbyDataUpdateCoordinator(
@@ -1154,7 +1156,7 @@ class TestCoordinatorHybridPolling:
         with caplog.at_level("INFO"):
             coordinator._handle_websocket_connection(True)
 
-        assert "reducing poll interval" in caplog.text
+        assert "connected and subscribed" in caplog.text
 
 
 class TestCoordinatorServerEvents:
@@ -1409,7 +1411,7 @@ class TestCoordinatorRecovery:
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
     ) -> None:
-        """Test recovery attempt also reconnects WebSocket."""
+        """REST recovery probes REST without waiting for the WebSocket supervisor."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.async_get_server_info = AsyncMock(return_value={"Id": "server-123"})
@@ -1429,8 +1431,8 @@ class TestCoordinatorRecovery:
 
         await coordinator._attempt_recovery()
 
-        # Should have tried to reconnect WebSocket
-        mock_websocket.async_start_reconnect_loop.assert_called_once()
+        mock_websocket.async_start_reconnect_loop.assert_not_called()
+        mock_emby_client.async_get_server_info.assert_awaited_once()
 
 
 class TestCoordinatorPlaybackEvents:

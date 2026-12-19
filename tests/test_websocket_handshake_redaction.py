@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
 from urllib.parse import quote
 
@@ -10,7 +11,10 @@ import aiohttp
 import pytest
 from yarl import URL
 
-from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
+from tests.test_websocket_recovery_592 import _coordinator
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
 
 KEY = "k&ey/+=?#x"
 ENCODED = quote(KEY, safe="")
@@ -33,21 +37,21 @@ def _handshake_error() -> aiohttp.WSServerHandshakeError:
     )
 
 
-async def test_handshake_failure_log_has_no_key(caplog: pytest.LogCaptureFixture) -> None:
+async def test_handshake_failure_log_has_no_key(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
     """The coordinator WARNING for a 401 handshake contains neither key form."""
     caplog.set_level(logging.DEBUG)
     session = MagicMock()
     session.ws_connect = AsyncMock(side_effect=_handshake_error())
 
-    coord = MagicMock(spec=EmbyDataUpdateCoordinator)
-    coord.server_name = "Emby"
-    coord.client = MagicMock(host="emby.local", port=8096, api_key=KEY, ssl=False)
-    coord.server_id = "server-1"
-    coord.config_entry = MagicMock()
-    coord.config_entry.options = {}
-    coord._websocket_enabled = False
-
-    await EmbyDataUpdateCoordinator.async_setup_websocket(coord, session)
+    coord = _coordinator(hass)
+    coord.client.api_key = KEY
+    try:
+        await coord.async_setup_websocket(session)
+    finally:
+        await coord.async_shutdown_websocket()
+        await coord.async_shutdown()
 
     logged = "\n".join(r.getMessage() for r in caplog.records)
     assert "Failed to connect WebSocket" in logged

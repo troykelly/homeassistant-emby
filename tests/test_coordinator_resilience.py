@@ -372,14 +372,14 @@ class TestAutomaticRecovery:
         assert coordinator._consecutive_failures == 0
 
     @pytest.mark.asyncio
-    async def test_recovery_attempts_websocket_reconnect(
+    async def test_rest_recovery_leaves_websocket_to_supervisor(
         self,
         hass: HomeAssistant,
         mock_emby_client: MagicMock,
         mock_config_entry: EmbyConfigEntry,
         mock_session_data: list[dict[str, object]],
     ) -> None:
-        """Test recovery attempts to reconnect WebSocket."""
+        """A failing REST poll must not drive or wait for WebSocket reconnect."""
         from custom_components.embymedia.coordinator import EmbyDataUpdateCoordinator
 
         mock_emby_client.async_get_sessions = AsyncMock(return_value=mock_session_data)
@@ -408,8 +408,7 @@ class TestAutomaticRecovery:
         with contextlib.suppress(UpdateFailed):
             await coordinator._async_update_data()
 
-        # Should have attempted to reconnect websocket
-        mock_ws.async_start_reconnect_loop.assert_called_once()
+        mock_ws.async_start_reconnect_loop.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_recovery_success_logged(

@@ -507,11 +507,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     # Start WebSocket for real-time updates only when enabled (#344).
     # When disabled, no connection, reconnect or retry task is created and the
     # session coordinator relies on polling at its configured scan interval.
-    # While connected, the coordinators use adaptive intervals (see the
-    # "Adaptive polling" note in CHANGELOG.md): the session interval becomes
-    # WEBSOCKET_POLL_INTERVAL and the library interval becomes
-    # WEBSOCKET_LIBRARY_SCAN_INTERVAL. They fall back to the configured
-    # intervals on disconnect.
+    # Only fresh Sessions pushes suppress session polling. The library uses
+    # its extended poll interval while the WebSocket subscription is active.
     if enable_websocket:
         try:
             await session_coordinator.async_setup_websocket(session)

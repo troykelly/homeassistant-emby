@@ -122,6 +122,7 @@ class TestHealthyPushSkipsRestRefresh:
 
         assert mock_emby_client.async_get_sessions.await_count == fetches_before
         assert spy.call_count == 0
+        await coordinator.async_shutdown_websocket()
 
     @pytest.mark.asyncio
     async def test_progress_still_tracks_watch_time_when_push_is_healthy(

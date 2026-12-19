@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import aiohttp
 from homeassistant.const import CONF_ENTITY_ID, CONF_TYPE
@@ -44,7 +44,12 @@ from .image_proxy import async_sign_image_path
 from .metrics import MetricsCollector
 from .models import EmbySession, parse_session
 from .stream_proxy import async_sign_stream_path
-from .websocket import EmbyWebSocket
+from .websocket import (
+    DEFAULT_MAX_RECONNECT_INTERVAL,
+    DEFAULT_RECONNECT_INTERVAL,
+    WS_CONNECT_TIMEOUT,
+    EmbyWebSocket,
+)
 
 if TYPE_CHECKING:
     from .const import EmbySessionResponse
@@ -82,7 +87,7 @@ DEFAULT_STALE_SESSION_MAX_AGE = 3600
 # reaped unless the authoritative Sessions snapshot still lists it as active.
 STALE_PLAYBACK_WINDOW_SECONDS = DEFAULT_STALE_SESSION_MAX_AGE
 
-# WebSocket stability tracking - disable polling after N consecutive successful messages
+# Disable polling after N consecutive fresh Sessions snapshots.
 WEBSOCKET_STABLE_THRESHOLD = 5
 
 # Health check interval when polling is disabled (5 minutes)
@@ -240,6 +245,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._ws_consecutive_success: int = 0
         self._polling_disabled: bool = False
         self._health_check_task: asyncio.Task[None] | None = None
+        self._push_expiry_unsub: CALLBACK_TYPE | None = None
 
     @property
     def transcoding_sessions(self) -> dict[str, EmbySession] | None:
@@ -431,6 +437,32 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if self._health_check_task is not None:
             self._health_check_task.cancel()
             self._health_check_task = None
+        self._cancel_push_expiry()
+        if self._listeners:
+            self._schedule_refresh()
+
+    def _cancel_push_expiry(self) -> None:
+        """Cancel the timer that guards polling suppression."""
+        if self._push_expiry_unsub is not None:
+            self._push_expiry_unsub()
+            self._push_expiry_unsub = None
+
+    @callback
+    def _check_push_expiry(self, _now: datetime) -> None:
+        """Restore REST polling when the stream stops delivering Sessions snapshots."""
+        self._push_expiry_unsub = None
+        age = (
+            self._monotonic() - self._last_sessions_push
+            if self._last_sessions_push is not None
+            else float("inf")
+        )
+        remaining = self._push_freshness_seconds() - age
+        if age < 0 or remaining <= 0:
+            self._on_websocket_error()
+        else:
+            self._push_expiry_unsub = async_call_later(
+                self.hass, remaining, self._check_push_expiry
+            )
 
     def _schedule_health_check(self) -> None:
         """Schedule periodic health checks while polling is disabled."""
@@ -1040,16 +1072,12 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
     async def _attempt_recovery(self) -> None:
         """Attempt to recover from repeated failures.
 
-        Tries to reconnect WebSocket and verify server is responding.
+        Verify the REST endpoint separately from the WebSocket supervisor.
         """
         _LOGGER.info(
             "Attempting automatic recovery after %d failures",
             self._consecutive_failures,
         )
-
-        # Try to reconnect WebSocket by starting reconnect loop
-        if self._websocket is not None:
-            await self._websocket.async_start_reconnect_loop()
 
         # Refresh server info to verify connectivity
         try:
@@ -1128,7 +1156,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Args:
             session: aiohttp ClientSession for WebSocket connection.
         """
-        self._websocket = EmbyWebSocket(
+        websocket = self._websocket = EmbyWebSocket(
             host=self.client.host,
             port=self.client.port,
             api_key=self.client.api_key,
@@ -1138,66 +1166,59 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             metrics=self.client.metrics,
         )
 
-        # Set up callbacks
-        self._websocket.set_message_callback(self._handle_websocket_message)
-        self._websocket.set_connection_callback(self._handle_websocket_connection)
+        websocket.set_message_callback(self._handle_websocket_message)
+        await self._async_connect_websocket(websocket)
+        # A single background task owns all retries, subscriptions and receives.
+        self._websocket_receive_task = self.config_entry.async_create_background_task(
+            self.hass,
+            self._async_websocket_receive_loop(),
+            name="embymedia_websocket_receive",
+        )
 
-        # Connect to WebSocket
+    async def _async_connect_websocket(self, websocket: EmbyWebSocket) -> None:
+        """Publish WebSocket availability only after the subscription succeeds."""
         try:
-            await self._websocket.async_connect()
-            # Subscribe to session updates (with error handling)
-            # Use configured interval or default
+            await websocket.async_connect()
             interval_ms = self.config_entry.options.get(
                 CONF_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL
             )
-            try:
-                await self._websocket.async_subscribe_sessions(interval_ms=interval_ms)
-            except RuntimeError as err:
-                _LOGGER.warning(
-                    "Failed to subscribe to WebSocket sessions for %s: %s",
-                    self.server_name,
-                    err,
-                )
-                self._websocket_enabled = False
-                return
-            self._websocket_enabled = True
-            # Reduce polling interval since we have real-time updates
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
-            _LOGGER.info("WebSocket connected to Emby server %s", self.server_name)
-            # Notify library coordinator to extend its polling interval (#289)
-            self._update_library_coordinator_websocket_status(True)
-            # Start receive loop in background and store task for cleanup
-            # PATCH: run as background task so HA startup does not wait on this endless loop
-            self._websocket_receive_task = self.config_entry.async_create_background_task(
-                self.hass,
-                self._async_websocket_receive_loop(),
-                name="embymedia_websocket_receive",
-            )
-        except aiohttp.ClientError as err:
+            async with asyncio.timeout(WS_CONNECT_TIMEOUT):
+                await websocket.async_subscribe_sessions(interval_ms=interval_ms)
+        except asyncio.CancelledError:
+            await websocket.async_disconnect()
+            raise
+        except (aiohttp.ClientError, OSError, RuntimeError) as err:
             _LOGGER.warning(
-                "Failed to connect WebSocket to %s: %s",
+                "Failed to connect WebSocket or subscribe to sessions for %s: %s",
                 self.server_name,
-                err,
+                type(err).__name__,
             )
-            self._websocket_enabled = False
+            await websocket.async_disconnect()
+        else:
+            self._handle_websocket_connection(True)
 
     async def _async_websocket_receive_loop(self) -> None:
-        """Run the WebSocket receive loop."""
-        if self._websocket is None:
+        """Receive updates and recover from EOF or failed attempts with capped backoff."""
+        websocket = self._websocket
+        if websocket is None:
             return
-        try:
-            await self._websocket.async_run_receive_loop()
-        except asyncio.CancelledError:
-            _LOGGER.debug("WebSocket receive loop cancelled")
-            raise
-        except aiohttp.ClientError as err:
-            _LOGGER.warning("WebSocket client error: %s", err)
-        except OSError as err:
-            _LOGGER.warning("WebSocket OS error: %s", err)
-        finally:
-            # Connection lost, trigger reconnect or fallback
+        delay = DEFAULT_RECONNECT_INTERVAL
+        while True:
             if self._websocket_enabled:
-                self._handle_websocket_connection(False)
+                try:
+                    await websocket.async_run_receive_loop()
+                except aiohttp.ClientError as err:
+                    _LOGGER.warning("WebSocket client error: %s", err)
+                except OSError as err:
+                    _LOGGER.warning("WebSocket OS error: %s", err)
+                finally:
+                    if self._last_sessions_push is not None:
+                        delay = DEFAULT_RECONNECT_INTERVAL
+                    self._handle_websocket_connection(False)
+                await websocket.async_disconnect()
+            await asyncio.sleep(delay)
+            delay = min(delay * 2, DEFAULT_MAX_RECONNECT_INTERVAL)
+            await self._async_connect_websocket(websocket)
 
     async def async_shutdown_websocket(self) -> None:
         """Shut down WebSocket connection and release playback bookkeeping."""
@@ -1215,13 +1236,15 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if self._websocket is not None:
             await self._websocket.async_stop_reconnect_loop()
             self._websocket = None
-            self._websocket_enabled = False
             _LOGGER.info("WebSocket disconnected from Emby server %s", self.server_name)
+        self._websocket_enabled = False
+        self._last_sessions_push = None
+        self._on_websocket_error()
 
     def _handle_websocket_message(
         self,
         message_type: str,
-        data: Any,
+        data: object,
     ) -> None:
         """Handle incoming WebSocket messages.
 
@@ -1229,32 +1252,39 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             message_type: The type of message received.
             data: The message payload.
         """
-        # Track WebSocket stability for polling optimization (Issue #287)
-        self._on_websocket_message_success()
-
         # Issue #395: a non-object Data payload is logged and skipped so the
         # receive loop stays connected. Sessions carries a list; the rest carry an object.
         if message_type == "Sessions":
             if not isinstance(data, list):
                 _LOGGER.debug("Ignoring non-list Sessions payload on %s", self.server_name)
+            elif self._process_sessions_data(data):
+                if self._websocket_enabled:
+                    if not self._push_is_healthy():
+                        self._on_websocket_error()
+                    self._last_sessions_push = self._monotonic()
+                    self._on_websocket_message_success()
+                    if self._polling_disabled and self._push_expiry_unsub is None:
+                        self._push_expiry_unsub = async_call_later(
+                            self.hass, self._push_freshness_seconds(), self._check_push_expiry
+                        )
                 return
-            # Direct session update from WebSocket
-            self._last_sessions_push = self._monotonic()
-            self._process_sessions_data(data)
+            self._on_websocket_error()
             return
 
-        if message_type in _OBJECT_DATA_MESSAGE_TYPES and not isinstance(data, dict):
+        payload = cast("dict[str, object]", data) if isinstance(data, dict) else None
+        if payload is None and message_type in _OBJECT_DATA_MESSAGE_TYPES:
             _LOGGER.debug("Ignoring non-object %s payload on %s", message_type, self.server_name)
             return
 
         if message_type == "PlaybackProgress":
+            assert payload is not None
             # Apply exposed progress only when the complete frame identifies the
             # exact current session and item; partial frames remain bookkeeping-only.
-            self._apply_complete_progress_delta(data)
+            self._apply_complete_progress_delta(payload)
             # Bookkeeping remains independent of publication eligibility, except
             # explicit foreign/conflicting play IDs must never migrate a record.
-            if not self._progress_play_id_conflicts(data):
-                self._track_playback_progress(data)
+            if not self._progress_play_id_conflicts(payload):
+                self._track_playback_progress(payload)
             # Issue #365: a healthy push already carries session state, so only
             # reconcile over REST when the pushed snapshot is absent or stale.
             # Stale progress still goes through the 2 s debounce so a slow pusher
@@ -1266,11 +1296,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._trigger_debounced_refresh()
         elif message_type == "PlaybackStopped":
             # Clean up playback session tracking when playback stops
-            self._cleanup_playback_session(data)
+            assert payload is not None
+            self._cleanup_playback_session(payload)
             self._trigger_debounced_refresh()
         elif message_type == "SessionEnded":
             # Clean up all tracking for a session that ended
-            self._cleanup_session_tracking(data)
+            assert payload is not None
+            self._cleanup_session_tracking(payload)
             self._trigger_debounced_refresh()
         elif message_type == "ServerRestarting":
             _LOGGER.info("Emby server %s is restarting", self.server_name)
@@ -1395,32 +1427,17 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         Args:
             connected: True if connected, False if disconnected.
         """
+        self._websocket_enabled = connected
         if connected:
             # #375: a live WebSocket is successful contact; re-arm the outage log.
             self._outage_logged = False
-            _LOGGER.info(
-                "WebSocket connected, reducing poll interval to %d seconds",
-                WEBSOCKET_POLL_INTERVAL,
-            )
-            self.update_interval = timedelta(seconds=WEBSOCKET_POLL_INTERVAL)  # type: ignore[misc]
+            _LOGGER.info("WebSocket connected and subscribed to sessions on %s", self.server_name)
         else:
             _LOGGER.warning("WebSocket disconnected from Emby server. Using polling fallback")
             # Reset WebSocket stability tracking (Issue #287)
+            self._last_sessions_push = None
             self._ws_consecutive_success = 0
-            # Always restore configured polling interval on disconnect
-            self._polling_disabled = False
-            self.update_interval = timedelta(seconds=self._configured_scan_interval)  # type: ignore[misc]
-            # Cancel health check task if running
-            if self._health_check_task is not None:
-                self._health_check_task.cancel()
-                self._health_check_task = None
-            # Re-arm the poll timer (#326). Assigning update_interval does not
-            # schedule anything; without this the fallback poll never runs and
-            # entities keep the stale snapshot after the server returns.
-            # #403: with no listeners (unload) nothing consumes the poll, so
-            # do not arm a timer that would fire one extra poll.
-            if self._listeners:
-                self._schedule_refresh()
+            self._enable_polling()
 
         # Notify library coordinator of WebSocket status change (#289)
         # When WebSocket is active, LibraryChanged events trigger immediate refreshes,
@@ -1446,8 +1463,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
     def _process_sessions_data(
         self,
         sessions_data: list[EmbySessionResponse],
-    ) -> None:
-        """Process sessions data from WebSocket and update coordinator.
+    ) -> bool:
+        """Process an atomic Sessions snapshot; report whether it was valid.
 
         Args:
             sessions_data: List of session data dictionaries from the API.
@@ -1455,12 +1472,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         sessions: dict[str, EmbySession] = {}
         telemetry_sessions: dict[str, EmbySession] = {}
         telemetry_keys: set[str] = set()
-        active_devices = _active_device_ids(sessions_data)
         parse_failed = False
         playback_frames: list[EmbySessionResponse] = []
 
         for session_data in sessions_data:
             try:
+                if not isinstance(session_data, dict) or not all(
+                    isinstance(session_data.get(field), str) and session_data.get(field)
+                    for field in ("Id", "DeviceId", "DeviceName", "Client")
+                ):
+                    raise ValueError("Invalid session identity")
                 session = parse_session(session_data)
                 telemetry_sessions[_telemetry_session_key(session, telemetry_keys)] = session
                 # Ignored devices produce no sessions, playback tracking or events (#329).
@@ -1472,24 +1493,26 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 # Track playback progress for sessions with active playback (Phase 18)
                 if session_data.get("NowPlayingItem"):
                     playback_frames.append(session_data)
-            except (KeyError, ValueError) as err:
+            except (AttributeError, KeyError, TypeError, ValueError) as err:
                 parse_failed = True
                 _LOGGER.warning(
                     "Failed to parse session data from WebSocket: %s - %s",
                     err,
-                    session_data.get("DeviceName", "Unknown"),
+                    session_data.get("DeviceName", "Unknown")
+                    if isinstance(session_data, dict)
+                    else "Unknown",
                 )
                 continue
 
         if parse_failed:
-            return
+            return False
 
         for session_data in playback_frames:
             self._track_playback_progress(session_data)
         self._transcoding_sessions = telemetry_sessions
 
         # Issue #373: the authoritative snapshot retires records it no longer lists.
-        self._reconcile_playback_with_snapshot(active_devices)
+        self._reconcile_playback_with_snapshot(_active_device_ids(sessions_data))
 
         # #355: roll over at local midnight on every refresh, not only on playback.
         self._roll_over_if_new_day()
@@ -1503,14 +1526,14 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         telemetry_changed = self._telemetry_changed()
         if not entity_visible_changed:
             if not telemetry_changed:
-                return
+                return True
             self._published_transcoding_sessions = self._transcoding_sessions.copy()
             self._published_sessions = sessions.copy()
             self.data = sessions
             self._pending_changed_devices = set()
             self._notify_global_listeners()
             self._pending_changed_devices.clear()
-            return
+            return True
 
         self._published_transcoding_sessions = self._transcoding_sessions.copy()
         new_devices = set(sessions) - set(previous_sessions or {})
@@ -1523,6 +1546,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         self._pending_changed_devices.clear()
         if new_devices:
             self._notify_device_discovery()
+        return True
 
     def _notify_device_discovery(self) -> None:
         """Notify discovery callbacks after a new device appears."""
