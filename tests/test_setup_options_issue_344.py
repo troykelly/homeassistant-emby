@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_SSL
+from homeassistant.util import dt as dt_util
 
 from custom_components.embymedia.const import (
     CONF_API_KEY,
@@ -30,7 +31,7 @@ from custom_components.embymedia.coordinator_sensors import (
     EmbyLibraryCoordinator,
     EmbyServerCoordinator,
 )
-from tests.ha_test_support import MockConfigEntry
+from tests.ha_test_support import MockConfigEntry, async_fire_time_changed_exact
 
 from .conftest import add_coordinator_mocks
 
@@ -237,11 +238,21 @@ class TestWebSocketOption:
 
             # Polling still updates sessions without WebSocket.
             client.async_get_sessions = AsyncMock(return_value=[SESSION_PAYLOAD])
-            await entry.runtime_data.session_coordinator.async_refresh()
+            async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(seconds=16))
             await hass.async_block_till_done()
 
             assert "device-1" in entry.runtime_data.session_coordinator.data
+            client.async_get_sessions.assert_awaited_once()
             websocket_class.assert_not_called()
+            coordinator = entry.runtime_data.session_coordinator
+            library = entry.runtime_data.library_coordinator
+            assert await hass.config_entries.async_unload(entry.entry_id)
+            await hass.async_block_till_done()
+            assert coordinator._unsub_refresh is None
+            assert library._unsub_refresh is None
+            async_fire_time_changed_exact(hass, dt_util.utcnow() + timedelta(seconds=22000))
+            await hass.async_block_till_done()
+            client.async_get_sessions.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_reenabling_websocket_establishes_exactly_one_connection(

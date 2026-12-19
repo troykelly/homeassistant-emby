@@ -432,8 +432,8 @@ class TestAdditionalCoverage:
         # Should not raise, just log warning
         await coordinator.async_health_check()
 
-        # EmbyError doesn't trigger re-enabling polling (only connection errors do)
-        assert coordinator._polling_disabled is True
+        # An unsuccessful ping does not establish health, regardless of error type.
+        assert coordinator._polling_disabled is False
 
     @pytest.mark.asyncio
     async def test_health_check_loop_executes(
