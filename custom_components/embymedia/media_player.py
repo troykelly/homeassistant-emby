@@ -890,8 +890,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             play_command = "PlayNext"
         # PLAY and REPLACE both use PlayNow
 
-        # Handle container types (albums, seasons, playlists)
-        item_ids = await self._resolve_play_media_ids(content_type, ids)
+        # A literal, validated ID needs no library lookup on legacy API-key-only
+        # entries. Encoded selectors and entries with a profile remain scoped.
+        if ":" not in media_id and get_configured_user_id(self.coordinator.config_entry) is None:
+            item_ids = ids
+        else:
+            item_ids = await self._resolve_play_media_ids(content_type, ids)
         if not item_ids:
             raise HomeAssistantError("Emby selection has no playable items")
         if any(not _PLAY_ITEM_ID.fullmatch(item_id) for item_id in item_ids):
@@ -924,11 +928,13 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ids = [item_id or ""]
         else:
             route, ids = decode_content_id(media_id)
-            content_type, ids = (route, ids) if ids else ("item", [media_id])
             if route == PLAYER_PAGE_ROUTE:
                 raise HomeAssistantError("Browse pages are not playable")
             if route in VIRTUAL_FOLDERS or route in FLAT_LIBRARY_FOLDERS:
                 raise HomeAssistantError("Browse folders are not playable")
+            content_type = route
+            if not ids:  # A bare native ID has no encoded route arguments.
+                content_type, ids = "item", [media_id]
 
         if len(ids) != _PLAY_ROUTE_ID_COUNTS.get(content_type) or any(
             not _PLAY_ITEM_ID.fullmatch(item_id) for item_id in ids

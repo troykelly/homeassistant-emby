@@ -939,7 +939,7 @@ async def test_play_album_with_configured_scope_and_order(
 
 
 @pytest.mark.parametrize(
-    "media_id", ["album:album-1", "media-source://embymedia/server-123/audio/song-1"]
+    "media_id", ["item:song-1", "album:album-1", "media-source://embymedia/server-123/audio/song-1"]
 )
 @pytest.mark.parametrize("profile_state", ["absent", "deleted", "disabled"])
 async def test_play_media_cannot_fall_back_to_session_profile(
@@ -972,6 +972,61 @@ async def test_play_media_cannot_fall_back_to_session_profile(
         )
     post.assert_not_awaited()
     coordinator.client.async_get_album_tracks.assert_not_awaited()
+
+
+@pytest.mark.parametrize("enqueue, command", [("play", "PlayNow"), ("next", "PlayNext")])
+async def test_unscoped_raw_item_play_remains_available(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    enqueue: str,
+    command: str,
+) -> None:
+    """API-key-only setups can still control a player by a literal native item ID."""
+    coordinator = mock_coordinator_for_browse
+    coordinator.config_entry.data = {}
+    entity_id, post = play_media_service
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity_id,
+            "media_content_id": "song-1",
+            "media_content_type": "music",
+            "enqueue": enqueue,
+        },
+        blocking=True,
+    )
+    post.assert_awaited_once_with(
+        "/Sessions/session-xyz/Playing",
+        params={"ItemIds": "song-1", "StartPositionTicks": "0", "PlayCommand": command},
+    )
+    coordinator.client.async_get_users.assert_not_awaited()
+    coordinator.client.async_get_album_tracks.assert_not_awaited()
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+async def test_raw_item_with_unavailable_configured_profile_stays_blocked(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    disabled: bool,
+) -> None:
+    """A configured but missing or disabled profile is not an unscoped setup."""
+    coordinator = mock_coordinator_for_browse
+    coordinator.client.async_get_users.return_value = (
+        [{"Id": "user-xyz-789", "Policy": {"IsDisabled": True}}] if disabled else []
+    )
+    entity_id, post = play_media_service
+    with pytest.raises(HomeAssistantError, match="profile"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {"entity_id": entity_id, "media_content_id": "song-1", "media_content_type": "music"},
+            blocking=True,
+        )
+    post.assert_not_awaited()
+    coordinator.client.async_get_users.assert_awaited_once_with(coalesce=True)
 
 
 @pytest.mark.parametrize("during", ["verification", "expansion"])
