@@ -5,17 +5,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from string import Formatter
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.media_player import MediaClass, MediaType
 from homeassistant.components.media_player.errors import BrowseError
-from homeassistant.components.media_source import MediaSourceItem
+from homeassistant.components.media_source import BrowseMediaSource, MediaSourceItem
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia import browse
 from custom_components.embymedia.browse import async_browse_labels, async_browse_title
-from custom_components.embymedia.const import DOMAIN
+from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
 from custom_components.embymedia.media_player import EmbyMediaPlayer
 from custom_components.embymedia.media_source import _ITEM_ROUTE_LABELS, EmbyMediaSource
 from tests.test_browse_recovery_596 import coordinator as coordinator
@@ -29,28 +29,72 @@ def _browse_coordinator(request: pytest.FixtureRequest) -> MagicMock:
 
 def test_generic_item_route_label_keys() -> None:
     """Case-insensitive dispatch can route types also handled by exact routes."""
-    assert _ITEM_ROUTE_LABELS.keys() == browse._PLAYABLE_KEYS | browse._EXPANDABLE_KEYS | {
-        "artist",
-        "person",
-        "track",
-    }
+    assert _ITEM_ROUTE_LABELS.keys() == (
+        browse._PLAYABLE_KEYS | browse._EXPANDABLE_KEYS | {"artist", "person", "track"}
+    ) - {"playlist", "collection", "boxset"}
     assert set(_ITEM_ROUTE_LABELS.values()) <= browse._BROWSE_LABELS.keys()
 
 
 @pytest.mark.parametrize(
-    ("route_type", "title"), [("BoxSet", "Sammlung"), ("PlayList", "Wiedergabeliste")]
+    ("canonical", "route_type", "method", "title", "media_class", "content_type"),
+    [
+        ("boxset", "BoxSet", "collection", "Sammlung", MediaClass.DIRECTORY, "video/"),
+        ("collection", "CoLLection", "collection", "Sammlung", MediaClass.DIRECTORY, "video/"),
+        ("playlist", "PlayList", "playlist", "Wiedergabeliste", MediaClass.PLAYLIST, "audio/"),
+    ],
 )
-async def test_mixed_case_item_routes(
-    hass: HomeAssistant, browse_coordinator: MagicMock, route_type: str, title: str
+async def test_container_routes_use_profile_and_bounded_paging(
+    hass: HomeAssistant,
+    browse_coordinator: MagicMock,
+    canonical: str,
+    route_type: str,
+    method: str,
+    title: str,
+    media_class: MediaClass,
+    content_type: str,
 ) -> None:
-    """Keep legacy route IDs while localizing their generic headings."""
+    """Mixed case uses the same user-scoped pages as canonical container URLs."""
     hass.config.language = "de"
     source = EmbyMediaSource(hass)
-    identifier = f"fixture-server/{route_type}/child"
-    result = await source.async_browse_media(MediaSourceItem(hass, DOMAIN, identifier, None))
-    assert result.title == title
-    assert result.identifier == identifier
-    browse_coordinator.client.async_get_items.assert_awaited_once()
+    user_id = browse_coordinator.config_entry.data[CONF_USER_ID]
+    items = [{"Id": str(i), "Name": f"Track {i}", "Type": "Audio"} for i in range(102)]
+    endpoint = AsyncMock(side_effect=[items[:101], items[:101], items[100:], items[100:]])
+    setattr(browse_coordinator.client, f"async_get_{method}_items", endpoint)
+    canonical_id = f"fixture-server/{canonical}/child"
+
+    async def open_route(identifier: str) -> BrowseMediaSource:
+        return await source.async_browse_media(MediaSourceItem(hass, DOMAIN, identifier, None))
+
+    primary = await open_route(canonical_id)
+    alias = await open_route(f"fixture-server/{route_type}/child")
+    assert browse_coordinator.client.async_get_items.await_count == 0
+    assert [entry.args for entry in endpoint.await_args_list] == [(user_id, "child")] * 2
+    assert [entry.kwargs for entry in endpoint.await_args_list] == [
+        {"start_index": 0, "limit": 101},
+        {"start_index": 0, "limit": 101},
+    ]
+    next_id = f"{canonical_id}/page/100"
+    for result in (primary, alias):
+        assert result.identifier == canonical_id
+        assert (result.title, result.media_class, result.media_content_type) == (
+            title,
+            media_class,
+            content_type,
+        )
+        assert result.children is not None
+        assert len(result.children) == 101
+        assert result.children[99].title == "Track 99"
+        assert result.children[100].identifier == next_id
+
+    for identifier in (next_id, f"fixture-server/{route_type}/child/page/100"):
+        page = await open_route(identifier)
+        endpoint.assert_awaited_with(user_id, "child", start_index=100, limit=101)
+        assert page.identifier == identifier
+        assert page.children is not None
+        assert [item.title for item in page.children[:2]] == ["Track 100", "Track 101"]
+        assert len(page.children) == 3  # The third entry returns to the previous page.
+        assert page.children[2].identifier == f"{canonical_id}/page/0"
+    browse_coordinator.client.async_get_items.assert_not_awaited()
 
 
 async def test_unmapped_item_route_has_safe_handling(

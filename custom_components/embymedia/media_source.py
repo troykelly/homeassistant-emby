@@ -102,7 +102,6 @@ _ITEM_ROUTE_LABELS: Final[dict[str, str]] = {
     "album": "album",
     "artist": "artist",
     "audio": "audio",
-    "boxset": "collection",
     "collectionfolder": "folder",
     "episode": "episode",
     "folder": "folder",
@@ -111,7 +110,6 @@ _ITEM_ROUTE_LABELS: Final[dict[str, str]] = {
     "musicartist": "artist",
     "musicvideo": "music_video",
     "person": "person",
-    "playlist": "playlist",
     "season": "season",
     "series": "series",
     "track": "track",
@@ -164,15 +162,14 @@ class _SessionRecord:
 # size is a named constant; a next-page node is emitted only while more items
 # exist, so the library is never fetched whole just to count it.
 _PAGE_SUFFIX_RE = re.compile(r"^(?P<base>.+)/page/(?P<start>\d+)$")
+_CONTAINER_ROUTES = frozenset({"playlist", "collection", "boxset"})
 _PAGED_FOLDERS = frozenset(
     {
         "library",
         "season",
         "folder",
         "album",
-        "playlist",
-        "collection",
-        "boxset",
+        *_CONTAINER_ROUTES,
         "moviecollection",
         *FLAT_LIBRARY_FOLDERS,
     }
@@ -632,6 +629,10 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_root()
 
         server_id, content_type, route = parse_identifier(item.identifier)
+        # Select the specialized container route before validating page markers.
+        # Keep other route types and the IDs themselves unchanged.
+        if content_type is not None and (canonical := content_type.lower()) in _CONTAINER_ROUTES:
+            content_type = canonical
         try:
             if content_type in FLAT_LIBRARY_FOLDERS and (
                 route is None or re.fullmatch(r"[^/]+(?:/page/[0-9]+)?", route) is None
@@ -843,7 +844,7 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_music_playlists(coordinator, user_id, single_id)
 
         # Issue #354: a playlist or collection opens into its own children.
-        if content_type in ("playlist", "collection", "boxset") and single_id:
+        if content_type in _CONTAINER_ROUTES and single_id:
             return await self._async_browse_container(
                 coordinator, user_id, content_type, single_id, start_index=start_index
             )
