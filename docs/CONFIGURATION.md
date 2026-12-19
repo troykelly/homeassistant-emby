@@ -2,6 +2,8 @@
 
 Everything you need to connect and customize your Emby Media integration.
 
+Not sure which options you need? See the [User Guide](USER_GUIDE.md) for examples.
+
 ---
 
 ## Quick Setup
@@ -238,6 +240,8 @@ After restarting Home Assistant, the YAML configuration is imported as a config 
 
 ### Artwork Access by Home Assistant User
 
+See [Who should see this poster?](USER_GUIDE.md#who-should-see-this-poster) before choosing a policy.
+
 Use `artwork_access` to control access to images served by the Emby Media integration's artwork proxy. Each policy is keyed by the **Emby server ID**; the `profiles` mapping pairs **Home Assistant user IDs** with **Emby user profile IDs** on that server.
 
 ```yaml
@@ -286,13 +290,9 @@ Each server creates its own set of entities.
 
 ## User Selection
 
-If your Emby server has multiple users:
+The browsing profile belongs to the Emby server entry, not to the Home Assistant viewer. It determines which libraries appear in Media and which items appear in an Emby player's browse and search results. If the profile is missing or disabled, use [Reconfigure](#recover-an-existing-connection) to choose an available one. **No browsing profile** leaves library browsing off. The integration does not borrow the user of an active player.
 
-1. During setup, you may be prompted to select a user
-2. This affects which libraries are visible
-3. User-specific restrictions apply
-
-Media browsing, the media player's browse and search, and media-source audio resolution use the configured user only, never the user of whichever client is active. If no user is selected (admin context), the media browser shows no libraries. If the configured user is deleted on the server, browsing reports an error asking you to remove and re-add the Emby integration entry and choose a user during setup; it does not fall back to another user. Video stream resolution is not scoped to the configured user (follow-up issue #401). To restrict proxy artwork separately by Home Assistant user, see [Artwork Access by Home Assistant User](#artwork-access-by-home-assistant-user). Service calls that omit an explicit user ID also still use the entity's session user (#401).
+Media Source uses the entry's configured user ID for audio and video resolution when available. Services that accept a `user_id`, such as `mark_played`, use the configured user if you omit that argument, not the active session user. To restrict proxy artwork separately by Home Assistant user, see [Artwork Access by Home Assistant User](#artwork-access-by-home-assistant-user).
 
 ---
 

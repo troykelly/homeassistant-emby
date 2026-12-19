@@ -68,6 +68,7 @@ as media players instantly!
 
 <p align="center">
   <a href="#-what-can-you-do-with-it">✨ Features</a> ·
+  <a href="docs/USER_GUIDE.md">📖 User Guide</a> ·
   <a href="#-installation">📥 Installation</a> ·
   <a href="#-automate-your-media">🤖 Automations</a> ·
   <a href="#-server-monitoring">📊 Sensors</a> ·
@@ -546,6 +547,7 @@ mypy custom_components/embymedia/
 
 | Document | Description |
 |----------|-------------|
+| **[User Guide](docs/USER_GUIDE.md)** | Choose how to browse, play, and share artwork |
 | **[Installation](docs/INSTALLATION.md)** | Detailed setup instructions |
 | **[Configuration](docs/CONFIGURATION.md)** | All options explained |
 | **[Services](docs/SERVICES.md)** | Complete service reference |
