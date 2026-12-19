@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
 from ipaddress import IPv6Address
-from typing import cast
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, cast
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -99,11 +99,14 @@ from .exceptions import (
     EmbyTimeoutError,
 )
 
+if TYPE_CHECKING:
+    from datetime import datetime
+
 _LOGGER = logging.getLogger(__name__)
 _NO_BROWSING_PROFILE = "browsing_off"
 _HOSTNAME = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", re.ASCII)
 _RECONFIGURE_FIELDS = (CONF_HOST, CONF_PORT, CONF_SSL, CONF_VERIFY_SSL, CONF_API_KEY)
-_TRANSIENT_PROFILES = {"base": "profiles_transient"}
+_TRANSIENT_PROFILES: Final = MappingProxyType({"base": "profiles_transient"})
 _REPAIR_COPY = {
     "key_retained": "The saved API key will not change.",
     "key_replaced": "A replacement API key was entered and validated. Saving replaces the saved key.",
@@ -872,11 +875,17 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         except EmbyAuthenticationError:
             return {"base": "profiles_denied"}
         except EmbyInvalidResponseError:
+            # Catch this subclass before EmbyServerError: malformed data never permits repair.
             return {"base": "profiles_invalid"}
         except EmbyTimeoutError:
-            return _TRANSIENT_PROFILES
+            return _TRANSIENT_PROFILES.copy()
         except EmbyServerError as err:
-            return _TRANSIENT_PROFILES if err.status == 503 else {"base": "profiles_unavailable"}
+            # Only HTTP 503 and request timeouts qualify; other failures stay blocked.
+            return (
+                _TRANSIENT_PROFILES.copy()
+                if err.status == 503
+                else {"base": "profiles_unavailable"}
+            )
         except EmbyError:
             return {"base": "profiles_unavailable"}
         if any(profile.user_id == _NO_BROWSING_PROFILE for profile in profiles):

@@ -16,10 +16,12 @@ from homeassistant.helpers.translation import async_get_translations
 
 from custom_components.embymedia.api import EmbyBrowsingProfile, EmbyClient
 from custom_components.embymedia.artwork_policy import CONF_ARTWORK_ACCESS
+from custom_components.embymedia.config_flow import EmbyConfigFlow
 from custom_components.embymedia.const import DOMAIN, EMBY_MIN_VERSION, get_configured_user_id
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidResponseError,
     EmbyInvalidServerInfoError,
     EmbyServerError,
     EmbySSLError,
@@ -420,6 +422,36 @@ async def test_retry_repeated_failure_then_cancel(
         flow_id, {"next_step_id": "cancel_connection_only"}
     )
     assert result["reason"] == "connection_only_cancelled"
+
+
+@pytest.mark.parametrize(
+    "failure", [EmbyTimeoutError("timeout"), EmbyServerError("busy", status=503)]
+)
+async def test_transient_profile_result_is_not_shared(
+    failure: EmbyServerError | EmbyTimeoutError,
+) -> None:
+    """Mutating one outcome must not change the next classification."""
+    flow = EmbyConfigFlow()
+    client = MagicMock(spec=EmbyClient)
+    client.async_get_browsing_profiles.side_effect = failure
+    first = await flow._async_refresh_reconfigure_profiles(client)
+    first["base"] = "changed_by_caller"
+    second = await flow._async_refresh_reconfigure_profiles(client)
+    assert second == {"base": "profiles_transient"}
+    assert first is not second
+
+
+async def test_malformed_503_like_result_blocks_repair(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
+) -> None:
+    """A malformed response remains a server error but never opts into repair."""
+    invalid = EmbyInvalidResponseError("malformed profiles", status=503)
+    assert isinstance(invalid, EmbyServerError)
+    mock_emby_client.async_get_browsing_profiles.side_effect = invalid
+    flow_id = (await _start(hass, entry))["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "profiles_invalid"}
 
 
 @pytest.mark.parametrize("when", ["initial_lookup", "review", "profile_submit"])
