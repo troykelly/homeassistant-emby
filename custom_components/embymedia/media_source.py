@@ -37,6 +37,8 @@ from .browse import (
     FLAT_LIBRARY_FOLDERS,
     VIRTUAL_FOLDERS,
     async_browse_error,
+    async_browse_labels,
+    async_browse_title,
     async_flat_library_page,
     async_flat_library_title,
     async_page_links,
@@ -91,6 +93,28 @@ SEARCH_CONTRACT_AVAILABLE: bool = hasattr(MediaSource, "async_search_media")
 DATA_EMBY_MEDIA_SOURCE: Final[HassKey[EmbyMediaSource]] = HassKey(f"{DOMAIN}_media_source")
 
 
+# Explicit keys for the generic item routes (including legacy aliases).
+_ITEM_ROUTE_LABELS: Final[dict[str, str]] = {
+    "album": "album",
+    "artist": "artist",
+    "audio": "audio",
+    "collectionfolder": "folder",
+    "episode": "episode",
+    "folder": "folder",
+    "movie": "movie",
+    "musicalbum": "album",
+    "musicartist": "artist",
+    "musicvideo": "music_video",
+    "person": "person",
+    "season": "season",
+    "series": "series",
+    "track": "track",
+    "trailer": "trailer",
+    "tvchannel": "channel",
+    "video": "video",
+}
+
+
 def _mime_for_container(container: str, item_label: str) -> str:
     """Return the MIME type of a video container (issue #345).
 
@@ -137,15 +161,14 @@ class _SessionRecord:
 # size is a named constant; a next-page node is emitted only while more items
 # exist, so the library is never fetched whole just to count it.
 _PAGE_SUFFIX_RE = re.compile(r"^(?P<base>.+)/page/(?P<start>\d+)$")
+_CONTAINER_ROUTES = frozenset({"playlist", "collection", "boxset"})
 _PAGED_FOLDERS = frozenset(
     {
         "library",
         "season",
         "folder",
         "album",
-        "playlist",
-        "collection",
-        "boxset",
+        *_CONTAINER_ROUTES,
         "moviecollection",
         *FLAT_LIBRARY_FOLDERS,
     }
@@ -617,6 +640,10 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_root()
 
         server_id, content_type, route = parse_identifier(item.identifier)
+        # Select the specialized container route before validating page markers.
+        # Keep other route types and the IDs themselves unchanged.
+        if content_type is not None and (canonical := content_type.lower()) in _CONTAINER_ROUTES:
+            content_type = canonical
         try:
             if content_type in FLAT_LIBRARY_FOLDERS and (
                 route is None or re.fullmatch(r"[^/]+(?:/page/[0-9]+)?", route) is None
@@ -828,7 +855,7 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_music_playlists(coordinator, user_id, single_id)
 
         # Issue #354: a playlist or collection opens into its own children.
-        if content_type in ("playlist", "collection", "boxset") and single_id:
+        if content_type in _CONTAINER_ROUTES and single_id:
             return await self._async_browse_container(
                 coordinator, user_id, content_type, single_id, start_index=start_index
             )
@@ -1067,7 +1094,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "library", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Library",
+            title=await async_browse_title(self.hass, "library"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1099,7 +1126,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "livetv"),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Live TV",
+            title=await async_browse_title(self.hass, "live_tv"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1113,13 +1140,14 @@ class EmbyMediaSource(MediaSource):
         library_id: str,
     ) -> BrowseMediaSource:
         """Browse movie library categories."""
+        labels = await async_browse_labels(self.hass)
         categories = [
             ("A-Z", "movieaz", MediaClass.DIRECTORY),
-            ("Year", "movieyear", MediaClass.DIRECTORY),
-            ("Decade", "moviedecade", MediaClass.DIRECTORY),
-            ("Genre", "moviegenre", MediaClass.DIRECTORY),
-            ("Studio", "moviestudio", MediaClass.DIRECTORY),
-            ("Collections", "moviecollection", MediaClass.DIRECTORY),
+            (labels["year"], "movieyear", MediaClass.DIRECTORY),
+            (labels["decade"], "moviedecade", MediaClass.DIRECTORY),
+            (labels["genre"], "moviegenre", MediaClass.DIRECTORY),
+            (labels["studio"], "moviestudio", MediaClass.DIRECTORY),
+            (labels["collections"], "moviecollection", MediaClass.DIRECTORY),
             (
                 await async_flat_library_title(self.hass, "allmovies"),
                 "allmovies",
@@ -1146,7 +1174,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "movielibrary", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Movies",
+            title=labels["movies"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1247,8 +1275,9 @@ class EmbyMediaSource(MediaSource):
             user_id, parent_id=library_id, include_item_types="Movie"
         )
 
+        labels = await async_browse_labels(self.hass)
         for year_item in years:
-            year_name = year_item.get("Name", "Unknown")
+            year_name = year_item.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -1270,7 +1299,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "movieyear", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Year",
+            title=labels["year"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1368,7 +1397,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "moviedecade", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Decade",
+            title=await async_browse_title(self.hass, "decade"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1437,9 +1466,10 @@ class EmbyMediaSource(MediaSource):
         genres = await coordinator.client.async_get_genres(
             user_id, parent_id=library_id, include_item_types="Movie"
         )
+        labels = await async_browse_labels(self.hass)
         for genre in genres:
             genre_id = genre.get("Id", "")
-            genre_name = genre.get("Name", "Unknown")
+            genre_name = genre.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -1461,7 +1491,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "moviegenre", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Genre",
+            title=labels["genre"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1508,7 +1538,7 @@ class EmbyMediaSource(MediaSource):
             ),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1548,7 +1578,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "moviecollection", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Collections",
+            title=await async_browse_title(self.hass, "collections"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1566,9 +1596,10 @@ class EmbyMediaSource(MediaSource):
         studios = await coordinator.client.async_get_studios(
             user_id, parent_id=library_id, include_item_types="Movie"
         )
+        labels = await async_browse_labels(self.hass)
         for studio in studios:
             studio_id = studio.get("Id", "")
-            studio_name = studio.get("Name", "Unknown")
+            studio_name = studio.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -1590,7 +1621,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "moviestudio", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Studio",
+            title=labels["studio"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1637,7 +1668,7 @@ class EmbyMediaSource(MediaSource):
             ),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Studio",
+            title=await async_browse_title(self.hass, "studio"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1651,12 +1682,13 @@ class EmbyMediaSource(MediaSource):
         library_id: str,
     ) -> BrowseMediaSource:
         """Browse TV library categories."""
+        labels = await async_browse_labels(self.hass)
         categories = [
             ("A-Z", "tvaz", MediaClass.DIRECTORY),
-            ("Year", "tvyear", MediaClass.DIRECTORY),
-            ("Decade", "tvdecade", MediaClass.DIRECTORY),
-            ("Genre", "tvgenre", MediaClass.DIRECTORY),
-            ("Studio", "tvstudio", MediaClass.DIRECTORY),
+            (labels["year"], "tvyear", MediaClass.DIRECTORY),
+            (labels["decade"], "tvdecade", MediaClass.DIRECTORY),
+            (labels["genre"], "tvgenre", MediaClass.DIRECTORY),
+            (labels["studio"], "tvstudio", MediaClass.DIRECTORY),
             (
                 await async_flat_library_title(self.hass, "allseries"),
                 "allseries",
@@ -1683,7 +1715,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "tvlibrary", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="TV Shows",
+            title=labels["tv_shows"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1786,8 +1818,9 @@ class EmbyMediaSource(MediaSource):
             user_id, parent_id=library_id, include_item_types="Series"
         )
 
+        labels = await async_browse_labels(self.hass)
         for year_item in years:
-            year_name = year_item.get("Name", "Unknown")
+            year_name = year_item.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -1809,7 +1842,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "tvyear", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Year",
+            title=labels["year"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -1899,7 +1932,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "tvdecade", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Decade",
+            title=await async_browse_title(self.hass, "decade"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -1969,9 +2002,10 @@ class EmbyMediaSource(MediaSource):
         genres = await coordinator.client.async_get_genres(
             user_id, parent_id=library_id, include_item_types="Series"
         )
+        labels = await async_browse_labels(self.hass)
         for genre in genres:
             genre_id = genre.get("Id", "")
-            genre_name = genre.get("Name", "Unknown")
+            genre_name = genre.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -1993,7 +2027,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "tvgenre", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Genre",
+            title=labels["genre"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -2042,7 +2076,7 @@ class EmbyMediaSource(MediaSource):
             ),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2060,9 +2094,10 @@ class EmbyMediaSource(MediaSource):
         studios = await coordinator.client.async_get_studios(
             user_id, parent_id=library_id, include_item_types="Series"
         )
+        labels = await async_browse_labels(self.hass)
         for studio in studios:
             studio_id = studio.get("Id", "")
-            studio_name = studio.get("Name", "Unknown")
+            studio_name = studio.get("Name", labels["unknown"])
             children.append(
                 BrowseMediaSource(
                     domain=DOMAIN,
@@ -2084,7 +2119,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "tvstudio", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Studio",
+            title=labels["studio"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -2133,7 +2168,7 @@ class EmbyMediaSource(MediaSource):
             ),
             media_class=MediaClass.DIRECTORY,
             media_content_type="video/",
-            title="Studio",
+            title=await async_browse_title(self.hass, "studio"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2160,11 +2195,12 @@ class EmbyMediaSource(MediaSource):
         Returns:
             BrowseMediaSource with categories as children.
         """
+        labels = await async_browse_labels(self.hass)
         categories = [
-            ("Artists", "musicartists", MediaClass.DIRECTORY),
-            ("Albums", "musicalbums", MediaClass.DIRECTORY),
-            ("Genres", "musicgenres", MediaClass.DIRECTORY),
-            ("Playlists", "musicplaylists", MediaClass.PLAYLIST),
+            (labels["artists"], "musicartists", MediaClass.DIRECTORY),
+            (labels["albums"], "musicalbums", MediaClass.DIRECTORY),
+            (labels["genres"], "musicgenres", MediaClass.DIRECTORY),
+            (labels["playlists"], "musicplaylists", MediaClass.PLAYLIST),
         ]
 
         children: list[BrowseMediaSource] = []
@@ -2186,7 +2222,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musiclibrary", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title="Music Library",
+            title=labels["music_library"],
             can_play=False,
             can_expand=True,
             children=children,
@@ -2249,7 +2285,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicartists", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title="Artists",
+            title=await async_browse_title(self.hass, "artists"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2311,7 +2347,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicartistletter", base_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title=f"Artists - {letter}",
+            title=await async_browse_title(self.hass, "artists_partition", partition=letter),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2338,7 +2374,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicalbums", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title="Albums",
+            title=await async_browse_title(self.hass, "albums"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2399,7 +2435,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicalbumletter", base_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title=f"Albums - {letter}",
+            title=await async_browse_title(self.hass, "albums_partition", partition=letter),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2444,7 +2480,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicgenres", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title="Genres",
+            title=await async_browse_title(self.hass, "genres"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2505,7 +2541,7 @@ class EmbyMediaSource(MediaSource):
             ),
             media_class=MediaClass.GENRE,
             media_content_type="audio/",
-            title="Genre",
+            title=await async_browse_title(self.hass, "genre"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2545,7 +2581,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, "musicplaylists", library_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type="audio/",
-            title="Playlists",
+            title=await async_browse_title(self.hass, "playlists"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2601,7 +2637,7 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, content_type, item_id),
             media_class=MediaClass.PLAYLIST if is_playlist else MediaClass.DIRECTORY,
             media_content_type=media_content_type,
-            title="Playlist" if is_playlist else "Collection",
+            title=await async_browse_title(self.hass, "playlist" if is_playlist else "collection"),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2708,7 +2744,9 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, content_type, item_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type=container_media_type,
-            title=content_type.title(),
+            title=await async_browse_title(
+                self.hass, _ITEM_ROUTE_LABELS.get(content_type.lower(), "folder")
+            ),
             can_play=False,
             can_expand=True,
             children=children,
@@ -2810,6 +2848,7 @@ class EmbyMediaSource(MediaSource):
             "audio": MediaClass.TRACK,
             "album": MediaClass.ALBUM,
             "musicvideo": MediaClass.VIDEO,
+            "folder": MediaClass.DIRECTORY,
         }
         return mapping.get(item_type, MediaClass.VIDEO)
 

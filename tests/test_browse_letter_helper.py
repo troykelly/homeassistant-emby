@@ -99,7 +99,7 @@ class TestLetterBrowsingHelper:
             item_type="Movie",
             content_id_type="movieazletter",
             media_content_type=MediaType.VIDEO,
-            title_prefix="Movies",
+            partition_title_key="movies_partition",
         )
 
         assert isinstance(result, BrowseMedia)
@@ -139,7 +139,7 @@ class TestLetterBrowsingHelper:
             item_type="Movie",
             content_id_type="movieazletter",
             media_content_type=MediaType.VIDEO,
-            title_prefix="Movies",
+            partition_title_key="movies_partition",
         )
 
         assert isinstance(result, BrowseMedia)
