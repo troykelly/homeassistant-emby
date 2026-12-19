@@ -811,6 +811,35 @@ automation:
             image: "{{ state_attr('media_player.living_room_tv', 'entity_picture') }}"
 ```
 
+### Resume an Emby Series
+
+Use the stock `media_player.play_media` action with `resume_series:<series-id>`
+to play a single episode on a specific Emby player. Use the native ID of the
+series on that player's server, not a title, season ID or Media Source URI.
+
+```yaml
+action: media_player.play_media
+target:
+  entity_id: media_player.emby_living_room
+data:
+  media_content_type: episode
+  media_content_id: "resume_series:48192"
+```
+
+This action uses the server entry's configured Emby browsing profile, which must
+still be enabled. It takes the series' first Emby Next Up episode at its saved
+position (or at zero for an unwatched Next Up episode). If Next Up is empty,
+the action looks for exactly one unfinished episode with a positive saved
+position. It does not start the first episode of a new or fully watched series.
+If there is no eligible episode, the fallback finds multiple in-progress
+episodes, or the server cannot return valid scoped progress, the action fails
+without sending a playback command. To pick an episode yourself, use its native
+episode ID in an ordinary play action.
+
+Omit `enqueue` or use `play`/`replace`. `add` and `next` are not supported for
+series resume, and this action does not enqueue subsequent episodes. Ordinary
+play actions and media browsing are unchanged.
+
 ### Multi-Room Audio Sync
 
 ```yaml

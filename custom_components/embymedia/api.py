@@ -1393,6 +1393,8 @@ class EmbyClient:
         user_id: str,
         series_id: str,
         season_id: str | None = None,
+        *,
+        enable_user_data: bool = False,
     ) -> list[EmbyBrowseItem]:
         """Get episodes for a series or season.
 
@@ -1400,6 +1402,7 @@ class EmbyClient:
             user_id: The user ID.
             series_id: The series ID.
             season_id: Optional season ID to filter episodes.
+            enable_user_data: Explicitly request the selected user's progress.
 
         Returns:
             List of episode items.
@@ -1411,6 +1414,8 @@ class EmbyClient:
         endpoint = f"/Shows/{series_id}/Episodes?UserId={user_id}"
         if season_id:
             endpoint += f"&SeasonId={season_id}"
+        if enable_user_data:
+            endpoint += "&EnableUserData=true"
         response = await self._request(HTTP_GET, endpoint)
         items: list[EmbyBrowseItem] = cast("list[EmbyBrowseItem]", _require_item_list(response))
         return items
@@ -2607,6 +2612,15 @@ class EmbyClient:
     # =========================================================================
     # Discovery API Methods (Phase 15)
     # =========================================================================
+
+    async def async_get_series_next_up(
+        self, user_id: str, series_id: str
+    ) -> list[dict[str, object]]:
+        """Fetch Emby's first Next Up candidate for one series and user."""
+        endpoint = (
+            f"/Shows/NextUp?UserId={user_id}&SeriesId={series_id}&Limit=1&EnableUserData=true"
+        )
+        return _require_item_list(await self._request(HTTP_GET, endpoint))
 
     async def async_get_next_up(
         self,
