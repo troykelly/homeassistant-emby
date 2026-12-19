@@ -16,7 +16,14 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.parse import urlencode
 
 import pytest
-from aiohttp import ClientPayloadError, StreamReader, web
+from aiohttp import (
+    ClientError,
+    ClientPayloadError,
+    ConnectionTimeoutError,
+    SocketTimeoutError,
+    StreamReader,
+    web,
+)
 from aiohttp.base_protocol import BaseProtocol
 from aiohttp.test_utils import make_mocked_request
 
@@ -370,6 +377,80 @@ class TestProxyDeclaredOversize:
         # Each request: one shared attempt (refused to buffer) + one streamed fetch.
         assert upstream.calls == 4
         assert len(get_artwork_cache(hass)) == 0
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize(
+    ("error", "status"),
+    [
+        (SocketTimeoutError(), HTTPStatus.GATEWAY_TIMEOUT),
+        (ConnectionTimeoutError(), HTTPStatus.GATEWAY_TIMEOUT),
+        (TimeoutError(), HTTPStatus.GATEWAY_TIMEOUT),
+        (ClientError(), HTTPStatus.BAD_GATEWAY),
+        (OSError(), HTTPStatus.BAD_GATEWAY),
+    ],
+)
+async def test_artwork_request_error(
+    hass: HomeAssistant, fallback: bool, error: Exception, status: HTTPStatus
+) -> None:
+    """Map errors before headers, including on the oversized second fetch."""
+    entry = _entry()
+    view = _proxy_view(hass, entry)
+    session = MagicMock()
+    context = session.get.return_value
+    oversized = MagicMock(
+        status=HTTPStatus.OK,
+        headers={
+            "Content-Type": "image/jpeg",
+            "Content-Length": str(ARTWORK_CACHE_MAX_ENTRY_BYTES + 1),
+        },
+    )
+    context.__aenter__.side_effect = [oversized, error] if fallback else [error]
+    with patch.object(image_proxy, "async_get_clientsession", return_value=session):
+        result = await _get_artwork(view, entry)
+    assert result.status == status
+    assert result.headers["Cache-Control"] == "no-store"
+    assert len(get_artwork_cache(hass)) == 0
+    assert session.get.call_count == (2 if fallback else 1)
+
+
+@pytest.mark.parametrize(
+    "error", [SocketTimeoutError(), ClientError(), OSError(), asyncio.CancelledError()]
+)
+async def test_oversized_failure_after_headers(hass: HomeAssistant, error: BaseException) -> None:
+    """Terminate an incomplete oversized image without a replacement or success EOF."""
+    entry = _entry()
+    view = _proxy_view(hass, entry)
+    session = MagicMock()
+    context = session.get.return_value
+    upstream = MagicMock(
+        status=HTTPStatus.OK,
+        headers={
+            "Content-Type": "image/jpeg",
+            "Content-Length": str(ARTWORK_CACHE_MAX_ENTRY_BYTES + 1),
+        },
+    )
+
+    async def chunks(size: int) -> object:
+        yield b"prefix"
+        raise error
+
+    upstream.content.iter_chunked = chunks
+    context.__aenter__.side_effect = [upstream, upstream]
+    request = make_mocked_request("GET", "/?tag=tag-1")
+    with patch.object(image_proxy, "async_get_clientsession", return_value=session):
+        if isinstance(error, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await view.get(request, str(entry.unique_id), "item-456", "Primary")
+        else:
+            result = await view.get(request, str(entry.unique_id), "item-456", "Primary")
+            assert result.status == HTTPStatus.OK
+            assert not result.keep_alive
+    assert context.__aexit__.await_count == 2
+    request.transport.abort.assert_called_once()
+    request.writer.write.assert_called_once_with(b"prefix")
+    request.writer.write_eof.assert_not_called()
+    assert len(get_artwork_cache(hass)) == 0
 
 
 class TestProxyCancellation:
