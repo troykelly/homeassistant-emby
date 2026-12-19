@@ -3,7 +3,9 @@
     "browse_previous_page": "Предыдущая страница",
     "browse_next_page": "Следующая страница",
     "browse_resume": "Продолжить просмотр",
-    "browse_favorites": "Избранное"
+    "browse_favorites": "Избранное",
+    "browse_allmovies": "Все фильмы",
+    "browse_allseries": "Все сериалы"
   },
   "exceptions": {
     "browse_profile_absent": {

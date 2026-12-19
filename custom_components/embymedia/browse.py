@@ -47,6 +47,66 @@ VIRTUAL_FOLDERS: dict[str, VirtualFolder] = {
 }
 
 
+@dataclass(frozen=True, slots=True)
+class FlatLibraryFolder:
+    """A virtual view within a single matching library."""
+
+    label: str
+    item_type: str
+    collection_type: str
+
+
+FLAT_LIBRARY_FOLDERS = {
+    "allmovies": FlatLibraryFolder("All Movies", "Movie", "movies"),
+    "allseries": FlatLibraryFolder("All Series", "Series", "tvshows"),
+}
+
+
+async def async_flat_library_title(hass: HomeAssistant | None, kind: str) -> str:
+    """Translate the flat view's label without changing its route."""
+    translations = (
+        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
+        if hass is not None
+        else {}
+    )
+    return translations.get(
+        f"component.{DOMAIN}.common.browse_{kind}", FLAT_LIBRARY_FOLDERS[kind].label
+    )
+
+
+async def async_flat_library_page(
+    coordinator: EmbyDataUpdateCoordinator,
+    user_id: str,
+    kind: str,
+    library_id: str,
+    start_index: int,
+) -> EmbyItemsResponse:
+    """Fetch a bounded alphabetical page in a library visible to this profile."""
+    folder = FLAT_LIBRARY_FOLDERS[kind]
+    require_current_browse_profile(coordinator, user_id)
+    views = await coordinator.client.async_get_user_views(user_id)
+    if not any(
+        view.get("Id") == library_id and view.get("CollectionType") == folder.collection_type
+        for view in views
+    ):
+        raise EmbyServerError("Library is unavailable for the selected profile")
+    require_current_browse_profile(coordinator, user_id)
+    result = await coordinator.client.async_get_items(
+        user_id,
+        parent_id=library_id,
+        include_item_types=folder.item_type,
+        sort_by="SortName",
+        sort_order="Ascending",
+        limit=BROWSE_PAGE_SIZE,
+        start_index=start_index,
+        recursive=True,
+    )
+    _validate_virtual_folder_items(result)
+    if any(item["Type"] != folder.item_type for item in result["Items"]):
+        raise EmbyServerError("Unexpected flat library item type")
+    return result
+
+
 async def async_virtual_folder_titles(hass: HomeAssistant | None) -> dict[str, str]:
     """Translate titles, but never the identifiers used by either browser."""
     translations = (
@@ -76,6 +136,12 @@ async def async_virtual_folder_page(
         recursive=True,
         filters=folder.item_filter,
     )
+    _validate_virtual_folder_items(result)
+    return result
+
+
+def _validate_virtual_folder_items(result: EmbyItemsResponse) -> None:
+    """Reject malformed rows before rendering any virtual folder page."""
     for item in result["Items"]:
         if any(
             not isinstance(item.get(key), str) or not item[key] for key in ("Id", "Name", "Type")
@@ -86,7 +152,6 @@ async def async_virtual_folder_page(
             not isinstance(tag, str) for tag in image_tags.values()
         ):
             raise EmbyServerError("Invalid virtual folder artwork metadata")
-    return result
 
 
 def require_current_browse_profile(coordinator: EmbyDataUpdateCoordinator, user_id: str) -> None:

@@ -28,9 +28,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .browse import (
     BROWSE_PAGE_SIZE,
+    FLAT_LIBRARY_FOLDERS,
     PLAYER_PAGE_ROUTE,
     VIRTUAL_FOLDERS,
     async_browse_error,
+    async_flat_library_page,
+    async_flat_library_title,
     async_page_links,
     async_require_browse_profile,
     async_virtual_folder_page,
@@ -864,7 +867,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         route_type = media_id.partition(":")[0]
         if route_type == PLAYER_PAGE_ROUTE:
             raise HomeAssistantError("Browse pages are not playable")
-        if route_type in VIRTUAL_FOLDERS:
+        if route_type in VIRTUAL_FOLDERS or route_type in FLAT_LIBRARY_FOLDERS:
             raise HomeAssistantError("Browse folders are not playable")
 
         # Determine the play command based on enqueue option
@@ -1086,6 +1089,10 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             if ids:
                 raise await async_browse_error(self.hass, "browse_unknown_folder")
             page = await self._async_browse_virtual_folder(user_id, content_type, start_index)
+        elif content_type in FLAT_LIBRARY_FOLDERS:
+            if len(ids) != 1:
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
+            page = await self._async_browse_flat_library(user_id, content_type, ids[0], start_index)
         elif browse_folder := folder_routes.get(content_type):
             if len(ids) != 1:
                 raise await async_browse_error(self.hass, "browse_unknown_folder")
@@ -1237,6 +1244,37 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             media_class=MediaClass.DIRECTORY,
             media_content_id=kind,
             media_content_type=MediaType.VIDEO,
+            title=title,
+            can_play=False,
+            can_expand=True,
+            children=children,
+        )
+
+    async def _async_browse_flat_library(
+        self, user_id: str, kind: str, library_id: str, start_index: int
+    ) -> BrowseMedia:
+        """Render ordinary item tiles and retain the library in page links."""
+        result = await async_flat_library_page(
+            self.coordinator, user_id, kind, library_id, start_index
+        )
+        items = result["Items"]
+        children = [self._item_to_browse_media(item) for item in items]
+        base_id = encode_content_id(kind, library_id)
+        media_type = MediaType.VIDEO
+        children.extend(
+            await self._async_page_nodes(
+                base_id,
+                media_type,
+                start_index,
+                has_next_page(items, result.get("TotalRecordCount"), start_index),
+            )
+        )
+        title = await async_flat_library_title(self.hass, kind)
+        require_current_browse_profile(self.coordinator, user_id)
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=base_id,
+            media_content_type=media_type,
             title=title,
             can_play=False,
             can_expand=True,
@@ -2186,6 +2224,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ("People", "moviepeople", MediaClass.DIRECTORY),
             ("Tags", "movietags", MediaClass.DIRECTORY),
             ("Collections", "moviecollection", MediaClass.DIRECTORY),
+            (
+                await async_flat_library_title(self.hass, "allmovies"),
+                "allmovies",
+                MediaClass.DIRECTORY,
+            ),
         ]
 
         children: list[BrowseMedia] = []
@@ -2916,6 +2959,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ("Decade", "tvdecade", MediaClass.DIRECTORY),
             ("Genre", "tvgenre", MediaClass.DIRECTORY),
             ("Studio", "tvstudio", MediaClass.DIRECTORY),
+            (
+                await async_flat_library_title(self.hass, "allseries"),
+                "allseries",
+                MediaClass.DIRECTORY,
+            ),
         ]
 
         children: list[BrowseMedia] = []

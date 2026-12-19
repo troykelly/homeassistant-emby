@@ -3,7 +3,9 @@
     "browse_previous_page": "Pagina precedente",
     "browse_next_page": "Pagina successiva",
     "browse_resume": "Continua a guardare",
-    "browse_favorites": "Preferiti"
+    "browse_favorites": "Preferiti",
+    "browse_allmovies": "Tutti i film",
+    "browse_allseries": "Tutte le serie"
   },
   "exceptions": {
     "browse_profile_absent": {

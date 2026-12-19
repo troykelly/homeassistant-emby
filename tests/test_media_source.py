@@ -977,7 +977,7 @@ class TestMovieLibraryBrowsingMediaSource:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        assert len(result.children) == 6
+        assert len(result.children) == 7
         titles = [c.title for c in result.children]
         assert "A-Z" in titles
         assert "Year" in titles
@@ -985,6 +985,7 @@ class TestMovieLibraryBrowsingMediaSource:
         assert "Genre" in titles
         assert "Studio" in titles
         assert "Collections" in titles
+        assert "All Movies" in titles
 
     @pytest.mark.asyncio
     async def test_browse_movie_az_shows_letters(
@@ -1415,13 +1416,14 @@ class TestTVLibraryBrowsingMediaSource:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        assert len(result.children) == 5
+        assert len(result.children) == 6
         titles = [c.title for c in result.children]
         assert "A-Z" in titles
         assert "Year" in titles
         assert "Decade" in titles
         assert "Genre" in titles
         assert "Studio" in titles
+        assert "All Series" in titles
 
     @pytest.mark.asyncio
     async def test_browse_tv_az_shows_letters(
