@@ -354,6 +354,8 @@ class TestOutageFlagClearedOnAnyContact:
         coordinator = self._coordinator(ping)
         coordinator._configured_scan_interval = 30
         coordinator._health_check_task = None
+        coordinator._push_expiry_unsub = None
+        coordinator._listeners = {}
 
         with caplog.at_level(logging.WARNING):
             await coordinator.async_health_check()

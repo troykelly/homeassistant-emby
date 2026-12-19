@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Automatically reconnect and resubscribe to Emby Sessions updates after a WebSocket interruption. REST session polling continues until the socket delivers consecutive valid, fresh Sessions snapshots and resumes if they stop. A handshake or unrelated message does not suppress polling ([#592](https://github.com/troykelly/homeassistant-emby/issues/592)).
+
 ## [0.14.0] - 2026-12-19
 
 ### Added

@@ -323,6 +323,7 @@ class TestMessageCallbackIntegration:
         )
 
         initial_count = coordinator._ws_consecutive_success
+        coordinator._handle_websocket_connection(True)
 
         # Simulate receiving a Sessions message via the handler
         coordinator._handle_websocket_message("Sessions", [])
@@ -330,10 +331,10 @@ class TestMessageCallbackIntegration:
         assert coordinator._ws_consecutive_success == initial_count + 1
 
     @pytest.mark.asyncio
-    async def test_playback_messages_increment_success_counter(
+    async def test_playback_messages_do_not_increment_success_counter(
         self, hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
     ) -> None:
-        """Test that playback messages increment success counter."""
+        """Playback messages are not proof that the Sessions subscription works."""
         coordinator = EmbyDataUpdateCoordinator(
             hass=hass,
             client=mock_client,
@@ -348,7 +349,7 @@ class TestMessageCallbackIntegration:
         for msg_type in message_types:
             initial_count = coordinator._ws_consecutive_success
             coordinator._handle_websocket_message(msg_type, {})
-            assert coordinator._ws_consecutive_success == initial_count + 1
+            assert coordinator._ws_consecutive_success == initial_count
 
 
 class TestAdditionalCoverage:

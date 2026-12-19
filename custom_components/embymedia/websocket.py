@@ -6,7 +6,6 @@ import asyncio
 import json
 import logging
 from collections.abc import Callable
-from typing import Any
 from urllib.parse import quote
 
 import aiohttp
@@ -78,7 +77,7 @@ class EmbyWebSocket:
         self.device_id = device_id
         self._session = session
         self._ws: aiohttp.ClientWebSocketResponse | None = None
-        self._message_callback: Callable[[str, Any], None] | None = None
+        self._message_callback: Callable[[str, object], None] | None = None
         self._connection_callback: Callable[[bool], None] | None = None
         self._reconnect_interval = reconnect_interval
         self._max_reconnect_interval = max_reconnect_interval
@@ -160,11 +159,12 @@ class EmbyWebSocket:
 
     async def async_disconnect(self) -> None:
         """Close WebSocket connection."""
-        if self._ws is not None and not self._ws.closed:
-            await self._ws.close()
+        ws = self._ws
+        self._ws = None
+        if ws is not None and not ws.closed:
+            await ws.close()
             _LOGGER.info("WebSocket disconnected")
 
-        self._ws = None
         if self._metrics is not None:
             self._metrics.record_websocket_disconnect()
 
@@ -214,7 +214,7 @@ class EmbyWebSocket:
 
     def set_message_callback(
         self,
-        callback: Callable[[str, Any], None],
+        callback: Callable[[str, object], None],
     ) -> None:
         """Set callback for received messages.
 
@@ -251,6 +251,9 @@ class EmbyWebSocket:
                     _LOGGER.warning("Ignoring non-object WebSocket message: %s", msg.data[:100])
                     return True
                 message_type = data.get("MessageType", "Unknown")
+                if not isinstance(message_type, str):
+                    _LOGGER.debug("Ignoring WebSocket message with non-string type")
+                    return True
                 message_data = data.get("Data")
 
                 _LOGGER.debug("Received WebSocket message: %s", message_type)
