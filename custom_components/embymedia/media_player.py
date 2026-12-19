@@ -67,7 +67,35 @@ _LOGGER = logging.getLogger(__name__)
 
 # Native Emby IDs are opaque tokens, not routes or comma-separated lists.
 _PLAY_ITEM_ID = re.compile(r"[A-Za-z0-9_-]+")
-_PLAY_ROUTE_ID_COUNTS = {"item": 1, "album": 1, "playlist": 1, "season": 2}
+_PLAY_ROUTE_ID_COUNTS = {"item": 1, "album": 1, "playlist": 1, "season": 2, "resume_series": 1}
+
+
+def _series_episode_progress(item: object, series_id: str) -> tuple[str, int, bool]:
+    """Verify the identity and profile progress required to dispatch one episode."""
+    if (
+        not isinstance(item, dict)
+        or item.get("Type") != "Episode"
+        or item.get("SeriesId") != series_id
+    ):
+        raise HomeAssistantError("Emby returned an invalid episode for this series")
+    item_id: object = item.get("Id")
+    if not isinstance(item_id, str) or not _PLAY_ITEM_ID.fullmatch(item_id):
+        raise HomeAssistantError("Emby returned an invalid episode ID for this series")
+    user_data: object = item.get("UserData")
+    if not isinstance(user_data, dict):
+        raise HomeAssistantError("Emby returned invalid progress for a series episode")
+    played: object = user_data.get("Played")
+    ticks: object = user_data.get("PlaybackPositionTicks")
+    runtime: object = item.get("RunTimeTicks")
+    if (
+        not isinstance(played, bool)
+        or type(ticks) is not int
+        or ticks < 0
+        or (not played and type(runtime) is int and runtime > 0 and ticks >= runtime)
+    ):
+        raise HomeAssistantError("Emby returned invalid progress for a series episode")
+    return item_id, ticks, played
+
 
 # Limit concurrent service calls to prevent overwhelming the Emby server
 # Value of 1 means only one service action at a time per entity
@@ -872,7 +900,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         Args:
             media_type: Type of media to play.
-            media_id: Emby item ID, player browse route, or native Media Source URI.
+            media_id: Emby item ID, browse route, Media Source URI, or explicit series resume.
             enqueue: Enqueue behavior (play, add, next, replace).
             **kwargs: Additional arguments (unused).
         """
@@ -881,6 +909,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             return
 
         content_type, ids = self._parse_play_media_id(media_id)
+
+        if content_type == "resume_series":
+            if enqueue in (MediaPlayerEnqueue.ADD, MediaPlayerEnqueue.NEXT):
+                raise HomeAssistantError("Emby series resume does not support enqueue add or next")
+            await self._async_resume_series(ids[0], session.session_id)
+            return
 
         # Determine the play command based on enqueue option
         play_command = "PlayNow"
@@ -981,6 +1015,46 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             raise HomeAssistantError(
                 "The configured Emby profile changed during playback selection"
             )
+
+    async def _async_resume_series(self, series_id: str, session_id: str) -> None:
+        """Play one scoped Next Up or unmistakably in-progress episode."""
+        coordinator = self.coordinator
+        user_id = await async_require_browse_profile(coordinator, self.hass)
+        self._require_current_play_profile(user_id)
+        client = coordinator.client
+        try:
+            next_up = await client.async_get_series_next_up(user_id, series_id)
+            self._require_current_play_profile(user_id)
+            if next_up:
+                item_id, ticks, played = _series_episode_progress(next_up[0], series_id)
+                candidates = [] if played else [(item_id, ticks)]
+            else:
+                # Next Up can be empty before the profile completes its first episode.
+                episodes = await client.async_get_episodes(
+                    user_id, series_id, enable_user_data=True
+                )
+                self._require_current_play_profile(user_id)
+                candidates = []
+                for episode in episodes:
+                    item_id, ticks, played = _series_episode_progress(episode, series_id)
+                    if not played and ticks > 0:
+                        candidates.append((item_id, ticks))
+        except EmbyError as err:
+            raise HomeAssistantError("Could not read Emby series progress") from err
+
+        if not candidates:
+            raise HomeAssistantError("Emby found no episode to resume for this series and profile")
+        if len(candidates) > 1:
+            raise HomeAssistantError(
+                "Emby found multiple in-progress episodes; choose an episode directly"
+            )
+        current_session = self.session
+        if current_session is None or current_session.session_id != session_id:
+            raise HomeAssistantError("The Emby player session changed during series resume")
+        item_id, ticks = candidates[0]
+        await client.async_play_items(
+            session_id, [item_id], start_position_ticks=ticks, play_command="PlayNow"
+        )
 
     async def async_search_media(
         self,

@@ -24,6 +24,7 @@ from custom_components.embymedia.browse import (
     emby_type_to_media_class,
     encode_content_id,
 )
+from custom_components.embymedia.exceptions import EmbyServerError
 
 
 class TestContentIdEncoding:
@@ -791,6 +792,191 @@ async def play_media_service(
     player = EmbyMediaPlayer(coordinator, "device-abc-123")
     await hass.data[DATA_COMPONENT].async_add_entities([player])
     return player.entity_id, post
+
+
+def _resume_episode(
+    item_id: str = "episode-2",
+    *,
+    series: str = "series-1",
+    ticks: object = 0,
+    played: bool = False,
+    item_type: str = "Episode",
+) -> dict[str, object]:
+    return {
+        "Id": item_id,
+        "SeriesId": series,
+        "Type": item_type,
+        "RunTimeTicks": 150_000_000,
+        "UserData": {"Played": played, "PlaybackPositionTicks": ticks},
+    }
+
+
+@pytest.fixture
+def resume_requests(
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> AsyncMock:
+    """Keep the real scoped API queries and substitute their transport."""
+    request = AsyncMock()
+    monkeypatch.setattr(mock_coordinator_for_browse.client, "_request", request)
+    return request
+
+
+async def _call_resume(hass: HomeAssistant, entity_id: str, **overrides: str) -> None:
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity_id,
+            "media_content_type": "episode",
+            "media_content_id": "resume_series:series-1",
+            **overrides,
+        },
+        blocking=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("next_up", "episodes", "expected_ticks"),
+    [
+        ([_resume_episode(ticks=70_000_000), _resume_episode("episode-3")], [], 70_000_000),
+        ([_resume_episode(), _resume_episode("episode-3")], [], 0),
+        (
+            [],
+            [_resume_episode("episode-1", played=True), _resume_episode(ticks=65_000_000)],
+            65_000_000,
+        ),
+    ],
+)
+async def test_resume_series_dispatches_one_scoped_episode(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    resume_requests: AsyncMock,
+    next_up: list[dict[str, object]],
+    episodes: list[dict[str, object]],
+    expected_ticks: int,
+) -> None:
+    entity_id, post = play_media_service
+    resume_requests.side_effect = [{"Items": next_up}, {"Items": episodes}]
+    await _call_resume(hass, entity_id)
+    expected = [
+        call(
+            "GET", "/Shows/NextUp?UserId=user-xyz-789&SeriesId=series-1&Limit=1&EnableUserData=true"
+        )
+    ]
+    if not next_up:
+        expected.append(
+            call("GET", "/Shows/series-1/Episodes?UserId=user-xyz-789&EnableUserData=true")
+        )
+    assert resume_requests.await_args_list == expected
+    post.assert_awaited_once_with(
+        "/Sessions/session-xyz/Playing",
+        params={
+            "ItemIds": "episode-2",
+            "StartPositionTicks": str(expected_ticks),
+            "PlayCommand": "PlayNow",
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    ("next_up", "episodes", "error"),
+    [
+        ([], [_resume_episode()], "no episode"),
+        ([], [_resume_episode(played=True, ticks=10)], "no episode"),
+        ([], [], "no episode"),
+        ([], [_resume_episode("episode-1", ticks=10), _resume_episode(ticks=20)], "multiple"),
+        (
+            [],
+            [_resume_episode(ticks=10), _resume_episode(series="foreign", ticks=10)],
+            "invalid episode",
+        ),
+        ([_resume_episode(series="foreign")], [], "invalid episode"),
+        ([_resume_episode(item_type="Movie")], [], "invalid episode"),
+        ([_resume_episode("bad,id")], [], "invalid episode"),
+        ([_resume_episode(played=True)], [], "no episode"),
+        ([_resume_episode(ticks=True)], [], "invalid progress"),
+        ([_resume_episode(ticks=150_000_000)], [], "invalid progress"),
+        ([_resume_episode(ticks=-1)], [], "invalid progress"),
+        ([{"Id": "episode-2", "SeriesId": "series-1", "Type": "Episode"}], [], "invalid progress"),
+        ([None], [], "series progress"),
+    ],
+)
+async def test_resume_series_rejects_uncertain_progress(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    resume_requests: AsyncMock,
+    next_up: list[object],
+    episodes: list[object],
+    error: str,
+) -> None:
+    entity_id, post = play_media_service
+    resume_requests.side_effect = [{"Items": next_up}, {"Items": episodes}]
+    with pytest.raises(HomeAssistantError, match=error):
+        await _call_resume(hass, entity_id)
+    post.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"enqueue": "add"},
+        {"enqueue": "next"},
+        {"media_content_id": "resume_series:"},
+        {"media_content_id": "resume_series:series-1:extra"},
+    ],
+)
+async def test_resume_series_rejects_invalid_selector_or_queue_before_io(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    resume_requests: AsyncMock,
+    mock_coordinator_for_browse: MagicMock,
+    options: dict[str, str],
+) -> None:
+    entity_id, post = play_media_service
+    with pytest.raises(HomeAssistantError, match=r"enqueue|media ID"):
+        await _call_resume(hass, entity_id, **options)
+    resume_requests.assert_not_awaited()
+    mock_coordinator_for_browse.client.async_get_users.assert_not_awaited()
+    post.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failure", ["absent", "disabled", "deleted", "read", "changed", "session"])
+async def test_resume_series_aborts_without_verified_scope(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    resume_requests: AsyncMock,
+    mock_coordinator_for_browse: MagicMock,
+    failure: str,
+) -> None:
+    entity_id, post = play_media_service
+    coordinator = mock_coordinator_for_browse
+    if failure == "absent":
+        coordinator.config_entry.data = {}
+    elif failure in {"deleted", "disabled"}:
+        coordinator.client.async_get_users.return_value = (
+            [] if failure == "deleted" else [{"Id": "user-xyz-789", "Policy": {"IsDisabled": True}}]
+        )
+    elif failure == "read":
+        resume_requests.side_effect = EmbyServerError("private upstream detail")
+    else:
+
+        async def changed(*args: str) -> dict[str, object]:
+            if failure == "changed":
+                coordinator.config_entry.data = {"user_id": "other-active-user"}
+            else:
+                coordinator.get_session.return_value = MagicMock(session_id="new-session")
+            return {"Items": [_resume_episode()]}
+
+        resume_requests.side_effect = changed
+
+    with pytest.raises(HomeAssistantError, match=r"profile|series progress|session") as error:
+        await _call_resume(hass, entity_id)
+    assert "private upstream detail" not in str(error.value)
+    if failure in {"absent", "disabled", "deleted"}:
+        resume_requests.assert_not_awaited()
+    post.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
