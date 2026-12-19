@@ -261,6 +261,10 @@ After restarting Home Assistant, the YAML configuration is imported as a config 
 
 See [Who should see this poster?](USER_GUIDE.md#who-should-see-this-poster) before choosing a policy.
 
+**Native configuration (recommended):** As a Home Assistant administrator, open **Settings → Devices & services → Emby Media → Configure → Artwork access** on the desired server. Enable the policy and review the two independent allowances, both enabled by default. Then add, edit or remove mappings using the named active Home Assistant users and Emby profiles. Multiple Home Assistant users can use the same Emby profile. A missing or disabled account is marked with a dash; a directory lookup failure is reported separately and does not remove saved restrictions. Removing a mapping or changing defaults may widen access; review the confirmation before saving. To temporarily stop enforcing the policy, disable it; re-enabling retains the existing mappings and both allowances. An active policy with no mappings is valid. For strict access, switch **both** allowances off and add the required verified mappings.
+
+**YAML alternative:** YAML remains authoritative for each server with an explicit YAML policy. The Artwork access screen shows the effective policy and its server ID but offers no policy editing. YAML never overwrites previously stored native settings. If you remove this server's YAML policy and restart Home Assistant, its earlier native policy (including its enabled/disabled state) resumes; if none was saved, the existing HA-authenticated compatibility behavior resumes. Review this before removing YAML.
+
 Use `artwork_access` to control access to images served by the Emby Media integration's artwork proxy. Each policy is keyed by the **Emby server ID**; the `profiles` mapping pairs **Home Assistant user IDs** with **Emby user profile IDs** on that server.
 
 ```yaml
@@ -287,7 +291,7 @@ Servers without a matching policy keep the existing Home Assistant-authenticated
 
 **Finding IDs:**
 
-- **Emby server ID:** Query the Emby server's `GET /System/Info` endpoint with your API key in the `X-Emby-Token` header and copy only the `Id` field. Do not share the response or key. Home Assistant diagnostics do not include server IDs.
+- **Emby server ID:** Open the server's **Configure → Artwork access** screen in Home Assistant and copy the displayed server ID. Home Assistant diagnostics do not include server IDs.
 - **Home Assistant user ID:** In **Settings → People**, identify the person linked to the login. In **Developer Tools → States**, find that person's `person.*` entity and copy its `user_id` attribute. Do not use the entity ID or display name.
 - **Emby profile ID:** In your Emby server's admin dashboard, open **Users** and select the local user. Copy only the user ID from the user-edit page's address if shown. Alternatively, use your server's authenticated Emby API `GET /Users` and read the matching user's `Id`; keep authentication in an `X-Emby-Token` header, not in the URL. Never share API keys, tokens, complete diagnostic files, or full signed image URLs.
 

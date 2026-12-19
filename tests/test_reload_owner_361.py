@@ -264,6 +264,10 @@ async def _get_serialized_options_fields(
     """Use the installed Core version's options API serialization path."""
     manager = hass.config_entries.options
     result = await manager.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"next_step_id": "general"}
+    )
     assert result["type"] is FlowResultType.FORM
     view = OptionManagerFlowIndexView(manager)
     # Stop before HTTP transport; Core chooses the serializer for this version.
@@ -358,6 +362,12 @@ class TestOptionsEditReloadsOnce:
         assert get_configured_user_id(entry) == "legacy-user"
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
         # Suggested values still display the current settings, but unlike
         # defaults they are not restored by validation after a user clears them.
@@ -409,6 +419,12 @@ class TestOptionsEditReloadsOnce:
         await hass.async_block_till_done()
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         assert result["type"] is FlowResultType.FORM
         hass.config_entries.options.async_abort(result["flow_id"])
         await hass.async_block_till_done()
@@ -465,6 +481,12 @@ class TestOldSocketsClosedAcrossReload:
         await hass.async_block_till_done()
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
+
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
         await hass.config_entries.options.async_configure(
             result["flow_id"],
             {"scan_interval": 30, CONF_ENABLE_WEBSOCKET: True},

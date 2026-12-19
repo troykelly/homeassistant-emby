@@ -587,8 +587,8 @@
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Options Emby",
+      "general": {
+        "title": "Paramètres généraux",
         "description": "Configurer les paramètres optionnels pour l'intégration Emby.",
         "data": {
           "scan_interval": "Scan interval (seconds)",
@@ -606,7 +606,9 @@
           "prefix_button": "Prefix button names with 'Emby'",
           "enable_discovery_sensors": "Enable discovery sensors",
           "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "websocket_interval": "WebSocket session interval (ms)",
+          "library_scan_interval": "Intervalle d’actualisation de la bibliothèque (secondes)",
+          "server_scan_interval": "Intervalle d’actualisation du serveur (secondes)"
         },
         "data_description": {
           "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
@@ -624,9 +626,124 @@
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
           "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "Discovery scan interval (seconds)"
+          "discovery_scan_interval": "Discovery scan interval (seconds)",
+          "library_scan_interval": "3600–86400 secondes (par défaut : 3600).",
+          "server_scan_interval": "300–3600 secondes (par défaut : 300)."
+        }
+      },
+      "init": {
+        "title": "Accès aux illustrations / Paramètres généraux",
+        "menu_options": {
+          "general": "Paramètres généraux",
+          "artwork": "Accès aux illustrations"
+        }
+      },
+      "artwork": {
+        "title": "Accès aux illustrations",
+        "description": "Politique active. Ces paramètres concernent les illustrations, pas la navigation multimédia.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.\n\nLes deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients.",
+        "menu_options": {
+          "artwork_enable": "Activer la politique",
+          "artwork_defaults": "Modifier les autorisations",
+          "artwork_add": "Ajouter une association",
+          "artwork_edit": "Modifier une association",
+          "artwork_remove": "Supprimer une association",
+          "artwork_disable": "Désactiver la politique"
+        }
+      },
+      "artwork_off": {
+        "title": "Accès aux illustrations",
+        "description": "Politique inactive. Les paramètres enregistrés sont ci-dessous. L’authentification Home Assistant reste requise.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.\n\nLes deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients.",
+        "menu_options": {
+          "artwork_enable": "Activer la politique",
+          "artwork_defaults": "Modifier les autorisations",
+          "artwork_add": "Ajouter une association",
+          "artwork_edit": "Modifier une association",
+          "artwork_remove": "Supprimer une association",
+          "artwork_disable": "Désactiver la politique"
+        }
+      },
+      "artwork_unavailable": {
+        "title": "Accès aux illustrations",
+        "description": "Politique active. Ces paramètres concernent les illustrations, pas la navigation multimédia. Impossible de vérifier les comptes. Les associations et restrictions existantes sont conservées. Réessayez.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.\n\nLes deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients.",
+        "menu_options": {
+          "artwork_enable": "Activer la politique",
+          "artwork_defaults": "Modifier les autorisations",
+          "artwork_add": "Ajouter une association",
+          "artwork_edit": "Modifier une association",
+          "artwork_remove": "Supprimer une association",
+          "artwork_disable": "Désactiver la politique"
+        }
+      },
+      "artwork_yaml": {
+        "title": "Accès aux illustrations",
+        "description": "YAML contrôle ce serveur en lecture seule. Supprimer sa politique YAML puis redémarrer rétablit la politique native précédemment enregistrée.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.\n\nLes deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients."
+      },
+      "artwork_enable": {
+        "title": "Activer la politique",
+        "description": "Les deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.",
+        "data": {
+          "allow_unmapped_users": "Autoriser les utilisateurs non associés",
+          "allow_shared_urls": "Autoriser les URL signées partagées"
+        }
+      },
+      "artwork_defaults": {
+        "title": "Modifier les autorisations",
+        "description": "Les deux autorisations sont actives par défaut. Désactivez-les pour exiger une association vérifiée. Les URL signées peuvent contourner les restrictions de profil ; leur désactivation peut empêcher l’affichage des illustrations dans certains clients.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.",
+        "data": {
+          "allow_unmapped_users": "Autoriser les utilisateurs non associés",
+          "allow_shared_urls": "Autoriser les URL signées partagées",
+          "confirm": "Confirmer la modification"
+        }
+      },
+      "artwork_add": {
+        "title": "Ajouter une association",
+        "description": "Vérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.",
+        "data": {
+          "ha_user": "Utilisateur Home Assistant",
+          "emby_profile": "Profil Emby"
+        }
+      },
+      "artwork_edit": {
+        "title": "Modifier une association",
+        "description": "Vérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.",
+        "data": {
+          "ha_user": "Utilisateur Home Assistant"
+        }
+      },
+      "artwork_replace": {
+        "title": "Modifier une association",
+        "description": "La suppression ou le remplacement d’une association peut élargir l’accès si les utilisateurs non associés sont autorisés.",
+        "data": {
+          "ha_user": "Utilisateur Home Assistant",
+          "emby_profile": "Profil Emby",
+          "confirm": "Confirmer la modification"
+        }
+      },
+      "artwork_remove": {
+        "title": "Supprimer une association",
+        "description": "La suppression ou le remplacement d’une association peut élargir l’accès si les utilisateurs non associés sont autorisés.\n\nID du serveur: {server_id}\n\nAutoriser les utilisateurs non associés: {allow_unmapped_users} · Autoriser les URL signées partagées: {allow_shared_urls}\n\nAssociations: {mappings}\n\nVérifiez les associations enregistrées. Un tiret signifie absent ou désactivé.",
+        "data": {
+          "ha_user": "Utilisateur Home Assistant",
+          "confirm": "Confirmer la modification"
+        }
+      },
+      "artwork_disable": {
+        "title": "Désactiver la politique",
+        "description": "La désactivation suspend les restrictions d’illustrations mais conserve les paramètres.",
+        "data": {
+          "confirm": "Confirmer la modification"
         }
       }
+    },
+    "error": {
+      "artwork_lookup_failed": "Impossible de vérifier les comptes. Les associations et restrictions existantes sont conservées. Réessayez.",
+      "artwork_no_choices": "Aucun compte ou profil admissible.",
+      "artwork_choice_stale": "Un compte ou profil sélectionné n’est plus disponible. Vérifiez à nouveau les choix.",
+      "artwork_confirm_required": "Confirmez la modification de l’accès."
+    },
+    "abort": {
+      "artwork_yaml_read_only": "YAML contrôle ce serveur en lecture seule. Supprimer sa politique YAML puis redémarrer rétablit la politique native précédemment enregistrée.",
+      "artwork_options_changed": "Les paramètres ont changé durant cette opération. Rouvrez les options."
     }
   }
 }

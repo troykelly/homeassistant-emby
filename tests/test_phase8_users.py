@@ -281,8 +281,14 @@ class TestOptionsFlowUserSwitch:
 
         result = await hass.config_entries.options.async_init(entry.entry_id)
 
+        assert result["type"] is FlowResultType.MENU
+
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {"next_step_id": "general"}
+        )
+
         assert result["type"] is FlowResultType.FORM
-        assert result["step_id"] == "init"
+        assert result["step_id"] == "general"
         # Options flow should include user_id option
         schema = result["data_schema"]
         assert schema is not None

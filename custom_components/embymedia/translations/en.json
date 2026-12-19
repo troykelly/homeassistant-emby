@@ -640,8 +640,8 @@
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Emby Options",
+      "general": {
+        "title": "General settings",
         "description": "Configure optional settings for the Emby integration.",
         "data": {
           "scan_interval": "Scan interval (seconds)",
@@ -659,7 +659,9 @@
           "prefix_button": "Prefix button names with 'Emby'",
           "enable_discovery_sensors": "Enable discovery sensors",
           "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "websocket_interval": "WebSocket session interval (ms)",
+          "library_scan_interval": "Library polling interval (seconds)",
+          "server_scan_interval": "Server polling interval (seconds)"
         },
         "data_description": {
           "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
@@ -677,9 +679,124 @@
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
           "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "How often to update discovery sensors (300-3600 seconds, default: 900)"
+          "discovery_scan_interval": "How often to update discovery sensors (300-3600 seconds, default: 900)",
+          "library_scan_interval": "3600–86400 seconds (default: 3600).",
+          "server_scan_interval": "300–3600 seconds (default: 300)."
+        }
+      },
+      "init": {
+        "title": "Artwork access / General settings",
+        "menu_options": {
+          "general": "General settings",
+          "artwork": "Artwork access"
+        }
+      },
+      "artwork": {
+        "title": "Artwork access",
+        "description": "Policy active. The settings below apply to artwork, not media browsing.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.\n\nBoth allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients.",
+        "menu_options": {
+          "artwork_enable": "Enable artwork policy",
+          "artwork_defaults": "Change allowances",
+          "artwork_add": "Add mapping",
+          "artwork_edit": "Edit mapping",
+          "artwork_remove": "Remove mapping",
+          "artwork_disable": "Disable policy"
+        }
+      },
+      "artwork_off": {
+        "title": "Artwork access",
+        "description": "Policy inactive. Saved settings are shown below. Home Assistant authentication still applies.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.\n\nBoth allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients.",
+        "menu_options": {
+          "artwork_enable": "Enable artwork policy",
+          "artwork_defaults": "Change allowances",
+          "artwork_add": "Add mapping",
+          "artwork_edit": "Edit mapping",
+          "artwork_remove": "Remove mapping",
+          "artwork_disable": "Disable policy"
+        }
+      },
+      "artwork_unavailable": {
+        "title": "Artwork access",
+        "description": "Policy active. The settings below apply to artwork, not media browsing. Account lookup failed. Existing mappings and restrictions are unchanged. Try again.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.\n\nBoth allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients.",
+        "menu_options": {
+          "artwork_enable": "Enable artwork policy",
+          "artwork_defaults": "Change allowances",
+          "artwork_add": "Add mapping",
+          "artwork_edit": "Edit mapping",
+          "artwork_remove": "Remove mapping",
+          "artwork_disable": "Disable policy"
+        }
+      },
+      "artwork_yaml": {
+        "title": "Artwork access",
+        "description": "YAML controls this server and is read-only. Removing its YAML policy and restarting resumes any previously saved native policy.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.\n\nBoth allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients."
+      },
+      "artwork_enable": {
+        "title": "Enable artwork policy",
+        "description": "Both allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.",
+        "data": {
+          "allow_unmapped_users": "Allow unmapped users",
+          "allow_shared_urls": "Allow shared signed URLs"
+        }
+      },
+      "artwork_defaults": {
+        "title": "Change allowances",
+        "description": "Both allowances are on by default. Turn both off to require a verified profile mapping. Signed URLs can bypass profile restrictions; turning them off may break artwork in some clients.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.",
+        "data": {
+          "allow_unmapped_users": "Allow unmapped users",
+          "allow_shared_urls": "Allow shared signed URLs",
+          "confirm": "Confirm change"
+        }
+      },
+      "artwork_add": {
+        "title": "Add mapping",
+        "description": "Review the saved profile mappings. A dash means missing or disabled.",
+        "data": {
+          "ha_user": "Home Assistant user",
+          "emby_profile": "Emby profile"
+        }
+      },
+      "artwork_edit": {
+        "title": "Edit mapping",
+        "description": "Review the saved profile mappings. A dash means missing or disabled.",
+        "data": {
+          "ha_user": "Home Assistant user"
+        }
+      },
+      "artwork_replace": {
+        "title": "Edit mapping",
+        "description": "Removing or replacing a mapping may broaden access when unmapped users are allowed.",
+        "data": {
+          "ha_user": "Home Assistant user",
+          "emby_profile": "Emby profile",
+          "confirm": "Confirm change"
+        }
+      },
+      "artwork_remove": {
+        "title": "Remove mapping",
+        "description": "Removing or replacing a mapping may broaden access when unmapped users are allowed.\n\nServer ID: {server_id}\n\nAllow unmapped users: {allow_unmapped_users} · Allow shared signed URLs: {allow_shared_urls}\n\nMappings: {mappings}\n\nReview the saved profile mappings. A dash means missing or disabled.",
+        "data": {
+          "ha_user": "Home Assistant user",
+          "confirm": "Confirm change"
+        }
+      },
+      "artwork_disable": {
+        "title": "Disable policy",
+        "description": "Disabling stops applying artwork restrictions but retains your settings.",
+        "data": {
+          "confirm": "Confirm change"
         }
       }
+    },
+    "error": {
+      "artwork_lookup_failed": "Account lookup failed. Existing mappings and restrictions are unchanged. Try again.",
+      "artwork_no_choices": "No eligible account or profile is available.",
+      "artwork_choice_stale": "A selected account or profile is no longer available. Review the choices again.",
+      "artwork_confirm_required": "Confirm before changing access."
+    },
+    "abort": {
+      "artwork_yaml_read_only": "YAML controls this server and is read-only. Removing its YAML policy and restarting resumes any previously saved native policy.",
+      "artwork_options_changed": "Settings changed during this flow. Open Options again."
     }
   }
 }

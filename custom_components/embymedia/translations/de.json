@@ -587,8 +587,8 @@
   },
   "options": {
     "step": {
-      "init": {
-        "title": "Emby-Optionen",
+      "general": {
+        "title": "Allgemeine Einstellungen",
         "description": "Optionale Einstellungen für die Emby-Integration konfigurieren.",
         "data": {
           "scan_interval": "Scan interval (seconds)",
@@ -606,7 +606,9 @@
           "prefix_button": "Prefix button names with 'Emby'",
           "enable_discovery_sensors": "Enable discovery sensors",
           "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "websocket_interval": "WebSocket session interval (ms)",
+          "library_scan_interval": "Bibliotheksabfrageintervall (Sekunden)",
+          "server_scan_interval": "Serverabfrageintervall (Sekunden)"
         },
         "data_description": {
           "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
@@ -624,9 +626,124 @@
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
           "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "Discovery scan interval (seconds)"
+          "discovery_scan_interval": "Discovery scan interval (seconds)",
+          "library_scan_interval": "3600–86400 Sekunden (Standard: 3600).",
+          "server_scan_interval": "300–3600 Sekunden (Standard: 300)."
+        }
+      },
+      "init": {
+        "title": "Zugriff auf Bilder / Allgemeine Einstellungen",
+        "menu_options": {
+          "general": "Allgemeine Einstellungen",
+          "artwork": "Zugriff auf Bilder"
+        }
+      },
+      "artwork": {
+        "title": "Zugriff auf Bilder",
+        "description": "Richtlinie aktiv. Diese Einstellungen gelten für Bilder, nicht für das Durchsuchen von Medien.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.\n\nBeide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern.",
+        "menu_options": {
+          "artwork_enable": "Bildrichtlinie aktivieren",
+          "artwork_defaults": "Freigaben ändern",
+          "artwork_add": "Zuordnung hinzufügen",
+          "artwork_edit": "Zuordnung bearbeiten",
+          "artwork_remove": "Zuordnung entfernen",
+          "artwork_disable": "Richtlinie deaktivieren"
+        }
+      },
+      "artwork_off": {
+        "title": "Zugriff auf Bilder",
+        "description": "Richtlinie inaktiv. Gespeicherte Einstellungen stehen unten. Die Home-Assistant-Authentifizierung gilt weiterhin.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.\n\nBeide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern.",
+        "menu_options": {
+          "artwork_enable": "Bildrichtlinie aktivieren",
+          "artwork_defaults": "Freigaben ändern",
+          "artwork_add": "Zuordnung hinzufügen",
+          "artwork_edit": "Zuordnung bearbeiten",
+          "artwork_remove": "Zuordnung entfernen",
+          "artwork_disable": "Richtlinie deaktivieren"
+        }
+      },
+      "artwork_unavailable": {
+        "title": "Zugriff auf Bilder",
+        "description": "Richtlinie aktiv. Diese Einstellungen gelten für Bilder, nicht für das Durchsuchen von Medien. Konten konnten nicht geprüft werden. Bestehende Zuordnungen und Beschränkungen bleiben erhalten. Erneut versuchen.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.\n\nBeide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern.",
+        "menu_options": {
+          "artwork_enable": "Bildrichtlinie aktivieren",
+          "artwork_defaults": "Freigaben ändern",
+          "artwork_add": "Zuordnung hinzufügen",
+          "artwork_edit": "Zuordnung bearbeiten",
+          "artwork_remove": "Zuordnung entfernen",
+          "artwork_disable": "Richtlinie deaktivieren"
+        }
+      },
+      "artwork_yaml": {
+        "title": "Zugriff auf Bilder",
+        "description": "YAML steuert diesen Server und ist schreibgeschützt. Wird die YAML-Richtlinie entfernt und neu gestartet, gilt wieder die zuvor gespeicherte native Richtlinie.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.\n\nBeide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern."
+      },
+      "artwork_enable": {
+        "title": "Bildrichtlinie aktivieren",
+        "description": "Beide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.",
+        "data": {
+          "allow_unmapped_users": "Nicht zugeordnete Benutzer zulassen",
+          "allow_shared_urls": "Geteilte signierte URLs zulassen"
+        }
+      },
+      "artwork_defaults": {
+        "title": "Freigaben ändern",
+        "description": "Beide Freigaben sind standardmäßig aktiv. Deaktiviere beide, um eine geprüfte Profilzuordnung zu verlangen. Signierte URLs können Profilbeschränkungen umgehen; das Abschalten kann Bilder in manchen Clients verhindern.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.",
+        "data": {
+          "allow_unmapped_users": "Nicht zugeordnete Benutzer zulassen",
+          "allow_shared_urls": "Geteilte signierte URLs zulassen",
+          "confirm": "Änderung bestätigen"
+        }
+      },
+      "artwork_add": {
+        "title": "Zuordnung hinzufügen",
+        "description": "Prüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.",
+        "data": {
+          "ha_user": "Home-Assistant-Benutzer",
+          "emby_profile": "Emby-Profil"
+        }
+      },
+      "artwork_edit": {
+        "title": "Zuordnung bearbeiten",
+        "description": "Prüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.",
+        "data": {
+          "ha_user": "Home-Assistant-Benutzer"
+        }
+      },
+      "artwork_replace": {
+        "title": "Zuordnung bearbeiten",
+        "description": "Das Entfernen oder Ersetzen einer Zuordnung kann den Zugriff erweitern, wenn nicht zugeordnete Benutzer erlaubt sind.",
+        "data": {
+          "ha_user": "Home-Assistant-Benutzer",
+          "emby_profile": "Emby-Profil",
+          "confirm": "Änderung bestätigen"
+        }
+      },
+      "artwork_remove": {
+        "title": "Zuordnung entfernen",
+        "description": "Das Entfernen oder Ersetzen einer Zuordnung kann den Zugriff erweitern, wenn nicht zugeordnete Benutzer erlaubt sind.\n\nServer-ID: {server_id}\n\nNicht zugeordnete Benutzer zulassen: {allow_unmapped_users} · Geteilte signierte URLs zulassen: {allow_shared_urls}\n\nZuordnungen: {mappings}\n\nPrüfe die gespeicherten Profilzuordnungen. Ein Strich steht für fehlend oder deaktiviert.",
+        "data": {
+          "ha_user": "Home-Assistant-Benutzer",
+          "confirm": "Änderung bestätigen"
+        }
+      },
+      "artwork_disable": {
+        "title": "Richtlinie deaktivieren",
+        "description": "Beim Deaktivieren entfallen die Bildbeschränkungen; die Einstellungen bleiben gespeichert.",
+        "data": {
+          "confirm": "Änderung bestätigen"
         }
       }
+    },
+    "error": {
+      "artwork_lookup_failed": "Konten konnten nicht geprüft werden. Bestehende Zuordnungen und Beschränkungen bleiben erhalten. Erneut versuchen.",
+      "artwork_no_choices": "Kein geeignetes Konto oder Profil verfügbar.",
+      "artwork_choice_stale": "Ein ausgewähltes Konto oder Profil ist nicht mehr verfügbar. Prüfe die Auswahl erneut.",
+      "artwork_confirm_required": "Bestätige die Änderung des Zugriffs."
+    },
+    "abort": {
+      "artwork_yaml_read_only": "YAML steuert diesen Server und ist schreibgeschützt. Wird die YAML-Richtlinie entfernt und neu gestartet, gilt wieder die zuvor gespeicherte native Richtlinie.",
+      "artwork_options_changed": "Einstellungen wurden während dieses Vorgangs geändert. Öffne die Optionen erneut."
     }
   }
 }
