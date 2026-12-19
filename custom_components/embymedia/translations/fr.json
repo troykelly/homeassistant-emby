@@ -88,7 +88,7 @@
           "user_id": "Profil de navigation Emby"
         },
         "data_description": {
-          "user_id": "Le profil détermine les bibliothèques que Home Assistant peut parcourir. Sans profil, les capteurs de découverte activés couvrent tous les utilisateurs Emby, mais la navigation reste désactivée."
+          "user_id": "Le profil détermine les bibliothèques que Home Assistant peut parcourir. S’ils sont activés, les capteurs de découverte ne concernent que le profil choisi, ou tous les utilisateurs Emby en l’absence de profil. Sans profil, la navigation dans les médias reste désactivée. Le changement de profil peut modifier les capteurs disponibles."
         }
       },
       "user": {
@@ -110,13 +110,13 @@
         }
       },
       "user_select": {
-        "title": "Select User",
-        "description": "Select a user context for {server_name}. Choose 'Use admin context' to use the API key without a specific user.",
+        "title": "Choisir un profil de navigation",
+        "description": "Choisissez le profil Emby que Home Assistant utilisera pour parcourir {server_name}.",
         "data": {
-          "user_id": "User"
+          "user_id": "Profil de navigation Emby"
         },
         "data_description": {
-          "user_id": "The user whose libraries and permissions will be used"
+          "user_id": "Le profil détermine les bibliothèques que Home Assistant peut parcourir. S’ils sont activés, les capteurs de découverte ne concernent que le profil choisi, ou tous les utilisateurs Emby en l’absence de profil. Sans profil, la navigation dans les médias reste désactivée. Le changement de profil peut modifier les capteurs disponibles."
         }
       },
       "reauth_confirm": {
@@ -179,6 +179,15 @@
       },
       "live_tv_enabled": {
         "name": "Live TV Enabled"
+      },
+      "transcoding_full_hardware": {
+        "name": "Transcodage vidéo entièrement matériel"
+      },
+      "transcoding_mixed": {
+        "name": "Transcodage vidéo mixte"
+      },
+      "transcoding_software": {
+        "name": "Transcodage vidéo logiciel"
       }
     },
     "sensor": {
@@ -265,6 +274,12 @@
       },
       "user_playlist_count": {
         "name": "User Playlists"
+      },
+      "plugins": {
+        "name": "Extensions"
+      },
+      "transcoding_sessions": {
+        "name": "Sessions de transcodage"
       }
     },
     "image": {
@@ -538,6 +553,44 @@
           "description": "Liste des IDs d'éléments à retirer de la collection."
         }
       }
+    },
+    "clear_queue": {
+      "name": "Arrêter la lecture (sans vider la file)",
+      "description": "Arrête la lecture sur un client Emby sans vider la file d’attente. Voir #425."
+    },
+    "run_scheduled_task": {
+      "name": "Exécuter une tâche planifiée",
+      "description": "Exécute immédiatement une tâche planifiée sur un serveur Emby. Droits d’administration requis. Sélectionnez explicitement le serveur Emby : aucun serveur par défaut n’est utilisé.",
+      "fields": {
+        "config_entry": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez le serveur Emby pour cette action. Ce champ est obligatoire même si un seul serveur est disponible."
+        },
+        "task_id": {
+          "name": "Identifiant de la tâche",
+          "description": "Identifiant de la tâche planifiée à exécuter."
+        }
+      }
+    },
+    "restart_server": {
+      "name": "Redémarrer le serveur",
+      "description": "Redémarre un serveur Emby. Droits d’administration requis. Sélectionnez explicitement le serveur Emby : aucun serveur par défaut n’est utilisé.",
+      "fields": {
+        "config_entry": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez le serveur Emby pour cette action. Ce champ est obligatoire même si un seul serveur est disponible."
+        }
+      }
+    },
+    "shutdown_server": {
+      "name": "Arrêter le serveur",
+      "description": "Arrête un serveur Emby. Droits d’administration requis. Sélectionnez explicitement le serveur Emby : aucun serveur par défaut n’est utilisé.",
+      "fields": {
+        "config_entry": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez le serveur Emby pour cette action. Ce champ est obligatoire même si un seul serveur est disponible."
+        }
+      }
     }
   },
   "options": {
@@ -559,9 +612,11 @@
           "prefix_notify": "Prefix notify names with 'Emby'",
           "prefix_remote": "Prefix remote names with 'Emby'",
           "prefix_button": "Prefix button names with 'Emby'",
-          "enable_discovery_sensors": "Enable discovery sensors",
-          "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "enable_discovery_sensors": "Activer les capteurs de découverte",
+          "discovery_scan_interval": "Intervalle de mise à jour des capteurs de découverte (secondes)",
+          "websocket_interval": "WebSocket session interval (ms)",
+          "library_scan_interval": "Intervalle de mise à jour des statistiques de la bibliothèque (secondes)",
+          "server_scan_interval": "Intervalle de mise à jour de l’état du serveur (secondes)"
         },
         "data_description": {
           "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
@@ -578,8 +633,10 @@
           "prefix_notify": "When enabled, notification entities will have 'Emby' prefix in their device names",
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
-          "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "Discovery scan interval (seconds)"
+          "enable_discovery_sensors": "Si un profil Emby est sélectionné, les capteurs ne concernent que ce profil. Sans profil, ils concernent tous les utilisateurs Emby, mais la navigation dans les médias reste désactivée. Le changement de profil peut modifier les capteurs disponibles.",
+          "discovery_scan_interval": "Si les capteurs de découverte sont activés, les actualiser toutes les 300 à 3600 secondes (par défaut : 900).",
+          "library_scan_interval": "Actualiser les statistiques de la bibliothèque, comme le nombre d’éléments, toutes les 3600 à 86400 secondes (par défaut : 3600).",
+          "server_scan_interval": "Actualiser les informations du serveur et l’état des tâches toutes les 300 à 3600 secondes (par défaut : 300)."
         }
       }
     }

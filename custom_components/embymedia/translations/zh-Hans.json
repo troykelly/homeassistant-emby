@@ -88,7 +88,7 @@
           "user_id": "Emby 浏览配置档"
         },
         "data_description": {
-          "user_id": "配置档决定 Home Assistant 可以浏览哪些媒体库。如果关闭浏览，启用的发现传感器将覆盖所有 Emby 用户，但仍无法浏览媒体库。"
+          "user_id": "此配置决定 Home Assistant 可以浏览哪些媒体库。媒体发现传感器启用后，仅涵盖所选用户；未选择配置时涵盖所有 Emby 用户。未选择配置时，媒体浏览仍处于关闭状态。更换配置可能会改变可用的传感器。"
         }
       },
       "user": {
@@ -110,13 +110,13 @@
         }
       },
       "user_select": {
-        "title": "Select User",
-        "description": "Select a user context for {server_name}. Choose 'Use admin context' to use the API key without a specific user.",
+        "title": "选择媒体浏览配置",
+        "description": "选择 Home Assistant 用于浏览 {server_name} 的 Emby 用户配置。",
         "data": {
-          "user_id": "User"
+          "user_id": "Emby 媒体浏览配置"
         },
         "data_description": {
-          "user_id": "The user whose libraries and permissions will be used"
+          "user_id": "此配置决定 Home Assistant 可以浏览哪些媒体库。媒体发现传感器启用后，仅涵盖所选用户；未选择配置时涵盖所有 Emby 用户。未选择配置时，媒体浏览仍处于关闭状态。更换配置可能会改变可用的传感器。"
         }
       },
       "reauth_confirm": {
@@ -179,6 +179,15 @@
       },
       "live_tv_enabled": {
         "name": "Live TV Enabled"
+      },
+      "transcoding_full_hardware": {
+        "name": "全硬件视频转码"
+      },
+      "transcoding_mixed": {
+        "name": "混合视频转码"
+      },
+      "transcoding_software": {
+        "name": "软件视频转码"
       }
     },
     "sensor": {
@@ -265,6 +274,12 @@
       },
       "user_playlist_count": {
         "name": "User Playlists"
+      },
+      "plugins": {
+        "name": "插件"
+      },
+      "transcoding_sessions": {
+        "name": "转码会话"
       }
     },
     "image": {
@@ -538,6 +553,44 @@
           "description": "要从合集中移除的项目 ID 列表。"
         }
       }
+    },
+    "clear_queue": {
+      "name": "停止播放（保留队列）",
+      "description": "停止 Emby 客户端上的播放，不会清空队列。参见 #425。"
+    },
+    "run_scheduled_task": {
+      "name": "运行计划任务",
+      "description": "立即在 Emby 服务器上运行计划任务。需要管理员权限。请明确选择 Emby 服务器；不会自动使用默认服务器。",
+      "fields": {
+        "config_entry": {
+          "name": "Emby 服务器",
+          "description": "请选择要执行此操作的 Emby 服务器。即使只有一台服务器，此项也是必填的。"
+        },
+        "task_id": {
+          "name": "任务 ID",
+          "description": "要运行的计划任务的 ID。"
+        }
+      }
+    },
+    "restart_server": {
+      "name": "重启服务器",
+      "description": "重启 Emby 服务器。需要管理员权限。请明确选择 Emby 服务器；不会自动使用默认服务器。",
+      "fields": {
+        "config_entry": {
+          "name": "Emby 服务器",
+          "description": "请选择要执行此操作的 Emby 服务器。即使只有一台服务器，此项也是必填的。"
+        }
+      }
+    },
+    "shutdown_server": {
+      "name": "关闭服务器",
+      "description": "关闭 Emby 服务器。需要管理员权限。请明确选择 Emby 服务器；不会自动使用默认服务器。",
+      "fields": {
+        "config_entry": {
+          "name": "Emby 服务器",
+          "description": "请选择要执行此操作的 Emby 服务器。即使只有一台服务器，此项也是必填的。"
+        }
+      }
     }
   },
   "options": {
@@ -559,9 +612,11 @@
           "prefix_notify": "Prefix notify names with 'Emby'",
           "prefix_remote": "Prefix remote names with 'Emby'",
           "prefix_button": "Prefix button names with 'Emby'",
-          "enable_discovery_sensors": "Enable discovery sensors",
-          "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "enable_discovery_sensors": "启用媒体发现传感器",
+          "discovery_scan_interval": "媒体发现传感器更新间隔（秒）",
+          "websocket_interval": "WebSocket session interval (ms)",
+          "library_scan_interval": "媒体库统计更新间隔（秒）",
+          "server_scan_interval": "服务器状态更新间隔（秒）"
         },
         "data_description": {
           "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
@@ -578,8 +633,10 @@
           "prefix_notify": "When enabled, notification entities will have 'Emby' prefix in their device names",
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
-          "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "Discovery scan interval (seconds)"
+          "enable_discovery_sensors": "选择 Emby 用户配置后，传感器仅涵盖该用户。未选择配置时，传感器涵盖所有 Emby 用户，但不会启用媒体浏览。更换配置可能会改变可用的传感器。",
+          "discovery_scan_interval": "启用后，每隔 300–3600 秒更新媒体发现传感器（默认：900）。",
+          "library_scan_interval": "每隔 3600–86400 秒更新媒体库统计信息，例如媒体项目数量（默认：3600）。",
+          "server_scan_interval": "每隔 300–3600 秒更新服务器信息和任务状态（默认：300）。"
         }
       }
     }
