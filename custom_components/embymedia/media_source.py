@@ -68,6 +68,7 @@ from .const import (
 )
 from .exceptions import EmbyError
 from .profiles import get_device_profile
+from .stream_proxy import VIDEO_CONTAINER_MIME, is_valid_media_source_id
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -87,13 +88,6 @@ SEARCH_CONTRACT_AVAILABLE: bool = hasattr(MediaSource, "async_search_media")
 # private, so unload and playback completion read this key on every HA version.
 DATA_EMBY_MEDIA_SOURCE: Final[HassKey[EmbyMediaSource]] = HassKey(f"{DOMAIN}_media_source")
 
-# Issue #345: MIME type of the stream for each configurable video container.
-_CONTAINER_MIME: dict[str, str] = {
-    "mp4": "video/mp4",
-    "mkv": "video/x-matroska",
-    "webm": "video/webm",
-}
-
 
 def _mime_for_container(container: str, item_label: str) -> str:
     """Return the MIME type of a video container (issue #345).
@@ -108,7 +102,7 @@ def _mime_for_container(container: str, item_label: str) -> str:
     Returns:
         The MIME type for a known container, otherwise the video/mp4 fallback.
     """
-    mime = _CONTAINER_MIME.get(container)
+    mime = VIDEO_CONTAINER_MIME.get(container)
     if mime is None:
         _LOGGER.warning(
             "Unrecognised container %r for %s; returning fallback MIME video/mp4",
@@ -2940,6 +2934,9 @@ class EmbyMediaSource(MediaSource):
             )
 
             video_params = {"Container": container}
+            source_id = source.get("Id")
+            if source_id is not None and is_valid_media_source_id(source_id):
+                video_params["MediaSourceId"] = source_id
             if direct:
                 video_params["Static"] = "true"
             else:
@@ -2956,7 +2953,6 @@ class EmbyMediaSource(MediaSource):
                     get_ha_device_id(self.hass),
                 )
 
-            url = coordinator.get_stream_url("video", item_id, video_params)
             # Issue #345 review: a direct stream serves the original file, so its MIME
             # follows the source container. A transcode serves the configured container.
             if direct:
@@ -2968,9 +2964,13 @@ class EmbyMediaSource(MediaSource):
                         container,
                     )
                     source_container = container
-                mime_type = _mime_for_container(str(source_container), item.identifier or "")
+                source_container = str(source_container)
+                if source_container in VIDEO_CONTAINER_MIME:
+                    video_params["Container"] = source_container
+                mime_type = _mime_for_container(source_container, item.identifier or "")
             else:
                 mime_type = _mime_for_container(container, item.identifier or "")
+            url = coordinator.get_stream_url("video", item_id, video_params)
 
         return PlayMedia(url=url, mime_type=mime_type)
 
