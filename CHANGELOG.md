@@ -7,8 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-19
+
 ### Fixed
-- Automatically reconnect and resubscribe to Emby Sessions updates after a WebSocket interruption. REST session polling continues until the socket delivers consecutive valid, fresh Sessions snapshots and resumes if they stop. A handshake or unrelated message does not suppress polling ([#592](https://github.com/troykelly/homeassistant-emby/issues/592)).
+- Automatically reconnect and resubscribe to Emby Sessions updates after a WebSocket interruption. REST session polling continues until the socket delivers consecutive valid, fresh Sessions snapshots and resumes if they stop. A handshake or unrelated message does not suppress polling ([#592](https://github.com/troykelly/homeassistant-emby/issues/592), [PR #651](https://github.com/troykelly/homeassistant-emby/pull/651)).
+- Prevent in-flight discovery reads from restoring an invalidated cache. Retry once after an invalidation. If another invalidation arrives during that retry, the integration can display the last result temporarily but does not cache it; the next poll fetches a fresh result ([#594](https://github.com/troykelly/homeassistant-emby/issues/594), [PR #652](https://github.com/troykelly/homeassistant-emby/pull/652)).
+- Validate same-server Emby Media Source selections before sending player commands. Preserve queue order for valid selections and reject malformed, foreign-server or empty selections and unavailable profiles without dispatching a command ([#598](https://github.com/troykelly/homeassistant-emby/issues/598), [PR #654](https://github.com/troykelly/homeassistant-emby/pull/654)).
+- Signed video streams now request the media source selected during playback negotiation. Direct playback retains the selected source's container; transcoding still uses the configured output container. HTTP range requests still work ([#599](https://github.com/troykelly/homeassistant-emby/issues/599), [PR #655](https://github.com/troykelly/homeassistant-emby/pull/655)).
+- Limit transcode cleanup on unload to four simultaneous stop requests and one five-second budget for that entry. Cancel unfinished requests without disturbing other entries ([#602](https://github.com/troykelly/homeassistant-emby/issues/602), [PR #656](https://github.com/troykelly/homeassistant-emby/pull/656)).
+- Report the selected source audio stream's codec and channel layout, including changes within the same item. If no matching audio stream is reported, use the first audio stream as a fallback. These attributes describe the source, not the transcode output ([#603](https://github.com/troykelly/homeassistant-emby/issues/603), [PR #657](https://github.com/troykelly/homeassistant-emby/pull/657)).
+
+### Upgrade notes
+- **API-key-only entries:** Automations that pass a literal, validated raw Emby item ID to `media_player.play_media` remain supported. Encoded Emby Media Source selectors and container expansion now require an enabled browsing profile on the same entry. If an automation uses either, go to **Settings → Devices & services → Emby Media**, open the entry's menu, choose **Reconfigure**, and select an enabled, named Emby profile. The integration does not borrow a profile from an active session.
+
+### Release workflow
+- Use verified Node 24 builds of Checkout and GH Release, with checkout credential persistence disabled. The release trigger, permissions and `embymedia.zip` upload path are unchanged ([#653](https://github.com/troykelly/homeassistant-emby/issues/653), [PR #658](https://github.com/troykelly/homeassistant-emby/pull/658)).
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later. Core 2026.12.2 is the stable acceptance lane. Both Core versions were tested for headless browse and signed video stream regression after PR #655.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server on both Core versions: headless browse traversed 365 nodes with 219 playable selections and no errors. Targetless signed range requests returned HTTP 206 and 1,024 bytes for a home video, movie, episode and track. A separate disposable-server check verified the source stream selection fields. These tests do not verify physical device playback or installation of the published release.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Continue Watching lists resumable items but does not seek automatically ([#616](https://github.com/troykelly/homeassistant-emby/issues/616)). Artist and album number buckets and entity music playlist scope remain limited ([#630](https://github.com/troykelly/homeassistant-emby/issues/630)). Unscoped universal audio can still fail ([#612](https://github.com/troykelly/homeassistant-emby/issues/612)).
+- For visible keyboard focus on playback controls, choose **List** from the **Media** overflow menu. Native Media alert contrast and Reconfigure keyboard focus findings remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+- The local workflow check verified the ZIP layout and manifest rewrite. The next published run must still confirm that the forced-runtime warning is gone and verify asset upload and the native Marketplace upgrade.
 
 ## [0.14.0] - 2026-12-19
 
@@ -940,7 +964,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...v0.12.1
