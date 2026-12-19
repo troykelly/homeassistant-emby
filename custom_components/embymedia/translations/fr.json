@@ -1,7 +1,9 @@
 {
   "common": {
     "browse_previous_page": "Page précédente",
-    "browse_next_page": "Page suivante"
+    "browse_next_page": "Page suivante",
+    "browse_resume": "Continuer à regarder",
+    "browse_favorites": "Favoris"
   },
   "exceptions": {
     "browse_profile_absent": {

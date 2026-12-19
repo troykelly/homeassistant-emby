@@ -1,7 +1,9 @@
 {
   "common": {
     "browse_previous_page": "Vorige pagina",
-    "browse_next_page": "Volgende pagina"
+    "browse_next_page": "Volgende pagina",
+    "browse_resume": "Verder kijken",
+    "browse_favorites": "Favorieten"
   },
   "exceptions": {
     "browse_profile_absent": {

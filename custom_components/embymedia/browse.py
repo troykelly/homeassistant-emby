@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, TypedDict
 
 from homeassistant.components.media_player import MediaClass
@@ -12,11 +13,12 @@ from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.helpers.translation import async_get_translations
 
 from .const import DOMAIN, get_configured_user_id
-from .exceptions import EmbyError
+from .exceptions import EmbyError, EmbyServerError
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from .const import EmbyItemsResponse
     from .coordinator import EmbyDataUpdateCoordinator
 
 
@@ -24,6 +26,73 @@ BROWSE_PAGE_SIZE = 100
 # Emby's StartIndex is a signed 32-bit integer.
 MAX_BROWSE_OFFSET = 2_147_483_647
 PLAYER_PAGE_ROUTE = "page"
+
+
+@dataclass(frozen=True, slots=True)
+class VirtualFolder:
+    """Query and label for a profile-owned virtual folder."""
+
+    label: str
+    item_filter: Literal["IsResumable", "IsFavorite"]
+    sort_by: str
+    sort_order: str
+    item_types: str | None = None
+
+
+VIRTUAL_FOLDERS: dict[str, VirtualFolder] = {
+    "resume": VirtualFolder(
+        "Continue Watching", "IsResumable", "DatePlayed", "Descending", "Movie,Episode,Video"
+    ),
+    "favorites": VirtualFolder("Favorites", "IsFavorite", "SortName", "Ascending"),
+}
+
+
+async def async_virtual_folder_titles(hass: HomeAssistant | None) -> dict[str, str]:
+    """Translate titles, but never the identifiers used by either browser."""
+    translations = (
+        await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
+        if hass is not None
+        else {}
+    )
+    return {
+        kind: translations.get(f"component.{DOMAIN}.common.browse_{kind}", folder.label)
+        for kind, folder in VIRTUAL_FOLDERS.items()
+    }
+
+
+async def async_virtual_folder_page(
+    coordinator: EmbyDataUpdateCoordinator, user_id: str, kind: str, start_index: int
+) -> EmbyItemsResponse:
+    """Fetch only this page for the profile verified by the browse adapter."""
+    folder = VIRTUAL_FOLDERS[kind]
+    require_current_browse_profile(coordinator, user_id)
+    result = await coordinator.client.async_get_items(
+        user_id,
+        include_item_types=folder.item_types,
+        sort_by=folder.sort_by,
+        sort_order=folder.sort_order,
+        limit=BROWSE_PAGE_SIZE,
+        start_index=start_index,
+        recursive=True,
+        filters=folder.item_filter,
+    )
+    for item in result["Items"]:
+        if any(
+            not isinstance(item.get(key), str) or not item[key] for key in ("Id", "Name", "Type")
+        ):
+            raise EmbyServerError("Invalid virtual folder item")
+        image_tags = item.get("ImageTags", {})
+        if not isinstance(image_tags, dict) or any(
+            not isinstance(tag, str) for tag in image_tags.values()
+        ):
+            raise EmbyServerError("Invalid virtual folder artwork metadata")
+    return result
+
+
+def require_current_browse_profile(coordinator: EmbyDataUpdateCoordinator, user_id: str) -> None:
+    """Do not use a verified profile after it changes during a browse."""
+    if get_configured_user_id(coordinator.config_entry) != user_id:
+        raise EmbyServerError("Emby browsing profile changed during a browse request")
 
 
 def parse_browse_offset(value: str) -> int:

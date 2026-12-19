@@ -127,7 +127,11 @@ class TestProfileScopedBrowse340:
 
         requested = [c.args[0] for c in coordinator.client.async_get_user_views.call_args_list]
         assert requested == [USER_A]
-        assert [child.title for child in result.children] == ["A Movies"]
+        assert [child.title for child in result.children] == [
+            "A Movies",
+            "Continue Watching",
+            "Favorites",
+        ]
 
     @pytest.mark.asyncio
     async def test_no_active_clients_still_returns_configured_library(
@@ -150,7 +154,11 @@ class TestProfileScopedBrowse340:
         )
 
         coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
-        assert [child.title for child in result.children] == ["A Movies"]
+        assert [child.title for child in result.children] == [
+            "A Movies",
+            "Continue Watching",
+            "Favorites",
+        ]
 
     @pytest.mark.asyncio
     async def test_deleted_configured_user_does_not_fall_back_to_active_user(
@@ -244,7 +252,11 @@ class TestConfiguredUserSourceConsistency340Media:
         )
 
         coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
-        assert [child.title for child in result.children] == ["A Movies"]
+        assert [child.title for child in result.children] == [
+            "A Movies",
+            "Continue Watching",
+            "Favorites",
+        ]
 
 
 class TestAudioUnscopedRequest340:
@@ -381,6 +393,10 @@ class TestArtworkScoped401:
         )
 
         coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
-        assert [child.title for child in result.children] == ["A Movies"]
+        assert [child.title for child in result.children] == [
+            "A Movies",
+            "Continue Watching",
+            "Favorites",
+        ]
         coordinator.get_image_url.assert_called_once_with("lib-a-movies")
         assert result.children[0].thumbnail == "http://emby/image"

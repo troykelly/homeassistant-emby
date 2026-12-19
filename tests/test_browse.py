@@ -265,7 +265,7 @@ class TestBrowseMediaRoot:
         assert result.can_expand is True
         assert result.can_play is False
         assert result.children is not None
-        assert len(result.children) == 2
+        assert len(result.children) == 4
         assert result.children[0].title == "Movies"
         assert result.children[1].title == "TV Shows"
 
@@ -1834,7 +1834,7 @@ class TestMusicLibraryBrowsing:
         result = await player.async_browse_media()
 
         assert result.children is not None
-        assert len(result.children) == 4
+        assert len(result.children) == 6
         # Movies library should use movielibrary: prefix for category browsing
         assert result.children[0].media_content_id == "movielibrary:lib-movies"
         # TV Shows library should use tvlibrary: prefix for category browsing
@@ -1864,7 +1864,7 @@ class TestMusicLibraryBrowsing:
         result = await player.async_browse_media()
 
         assert result.children is not None
-        assert len(result.children) == 2
+        assert len(result.children) == 4
         # Unknown library types should use generic library: prefix
         assert result.children[0].media_content_id == "library:lib-photos"
         assert result.children[1].media_content_id == "library:lib-books"
