@@ -50,7 +50,11 @@
     "browse_tv_shows": "TV Shows",
     "browse_unknown": "Unknown",
     "browse_video": "Video",
-    "browse_year": "Year"
+    "browse_year": "Year",
+    "repair_key_retained": "The saved API key will not change.",
+    "repair_key_replaced": "A replacement API key was entered and validated. Saving replaces the saved key.",
+    "repair_verify_on": "On",
+    "repair_verify_off": "Off"
   },
   "exceptions": {
     "browse_profile_absent": {
@@ -183,6 +187,22 @@
           "prefix_remote": "When enabled, remote control devices will have 'Emby' prefix",
           "prefix_button": "When enabled, server action buttons will have 'Emby' prefix"
         }
+      },
+      "connection_repair": {
+        "title": "Profile lookup temporarily unavailable",
+        "description": "The connection reached the same Emby server, but the profile lookup failed temporarily. Nothing has been saved.",
+        "menu_options": {
+          "retry_profiles": "Retry profile lookup",
+          "confirm_connection_only": "Review connection-only repair",
+          "cancel_connection_only": "Cancel"
+        }
+      },
+      "confirm_connection_only": {
+        "title": "Review connection-only repair",
+        "description": "Connection: {current_origin} → {new_origin}. Certificate verification: {current_verify} → {new_verify}. {api_key_handling}\n\nBrowsing profile, artwork access, and discovery settings stay unchanged. Profile-dependent features may remain unavailable.",
+        "data": {
+          "confirm": "I confirm these connection changes."
+        }
       }
     },
     "error": {
@@ -199,13 +219,18 @@
       "timeout": "Connection timed out. The server may be unreachable or slow to respond.",
       "ssl_error": "SSL certificate verification failed. Enable 'Verify SSL Certificate' option or check your certificate.",
       "unsupported_version": "This Emby server version is not supported. Please upgrade to version 4.9.1.90 or later.",
-      "unknown": "An unexpected error occurred. Please check the logs for details."
+      "unknown": "An unexpected error occurred. Please check the logs for details.",
+      "connection_confirmation_required": "Confirm the connection changes to continue.",
+      "profiles_invalid": "The server did not return a valid profile list. Check the server or proxy and try again. No settings changed.",
+      "profiles_denied": "The server denied access to the profile list. Check the Emby API key permissions and try again. No settings changed."
     },
     "abort": {
       "reconfigure_successful": "Emby connection and browsing profile updated.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
-      "unsupported_version": "This Emby server version is not supported"
+      "unsupported_version": "This Emby server version is not supported",
+      "connection_only_successful": "Connection settings updated. Browsing profile, artwork access, and discovery settings were not changed.",
+      "connection_only_cancelled": "Reconfiguration cancelled. No settings changed."
     }
   },
   "entity": {

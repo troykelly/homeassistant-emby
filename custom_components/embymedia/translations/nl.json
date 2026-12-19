@@ -50,7 +50,11 @@
     "browse_tv_shows": "Series",
     "browse_unknown": "Onbekend",
     "browse_video": "Video",
-    "browse_year": "Jaar"
+    "browse_year": "Jaar",
+    "repair_key_retained": "De opgeslagen API-sleutel blijft ongewijzigd.",
+    "repair_key_replaced": "Een vervangende API-sleutel is ingevoerd en gevalideerd. Bij opslaan vervangt die de huidige sleutel.",
+    "repair_verify_on": "Aan",
+    "repair_verify_off": "Uit"
   },
   "exceptions": {
     "browse_profile_absent": {
@@ -183,6 +187,22 @@
           "prefix_remote": "When enabled, remote control devices will have 'Emby' prefix",
           "prefix_button": "When enabled, server action buttons will have 'Emby' prefix"
         }
+      },
+      "connection_repair": {
+        "title": "Profiellijst tijdelijk niet beschikbaar",
+        "description": "De verbinding bereikte dezelfde Emby-server, maar de profielen konden tijdelijk niet worden opgehaald. Er is niets opgeslagen.",
+        "menu_options": {
+          "retry_profiles": "Profielen opnieuw ophalen",
+          "confirm_connection_only": "Alleen verbindingsherstel controleren",
+          "cancel_connection_only": "Annuleren"
+        }
+      },
+      "confirm_connection_only": {
+        "title": "Alleen verbindingsherstel controleren",
+        "description": "Verbinding: {current_origin} → {new_origin}. Certificaatcontrole: {current_verify} → {new_verify}. {api_key_handling}\n\nHet bladerprofiel, de toegang tot afbeeldingen en de ontdekkingsinstellingen blijven ongewijzigd. Profielafhankelijke functies kunnen onbeschikbaar blijven.",
+        "data": {
+          "confirm": "Ik bevestig deze verbindingswijzigingen."
+        }
       }
     },
     "error": {
@@ -199,13 +219,18 @@
       "timeout": "Connection timed out. The server may be unreachable or slow to respond.",
       "ssl_error": "SSL certificate verification failed. Enable 'Verify SSL Certificate' option or check your certificate.",
       "unsupported_version": "This Emby server version is not supported. Please upgrade to version 4.9.1.90 or later.",
-      "unknown": "An unexpected error occurred. Please check the logs for details."
+      "unknown": "An unexpected error occurred. Please check the logs for details.",
+      "connection_confirmation_required": "Bevestig de verbindingswijzigingen om door te gaan.",
+      "profiles_invalid": "De server gaf geen geldige profiellijst terug. Controleer de server of proxy en probeer opnieuw. Er is niets gewijzigd.",
+      "profiles_denied": "De server weigerde toegang tot de profiellijst. Controleer de rechten van de Emby-API-sleutel. Er is niets gewijzigd."
     },
     "abort": {
       "reconfigure_successful": "De Emby-verbinding en het profiel om te bladeren zijn bijgewerkt.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
-      "unsupported_version": "This Emby server version is not supported"
+      "unsupported_version": "This Emby server version is not supported",
+      "connection_only_successful": "Verbinding bijgewerkt. Bladerprofiel, toegang tot afbeeldingen en ontdekkingsinstellingen zijn niet gewijzigd.",
+      "connection_only_cancelled": "Herconfiguratie geannuleerd. Er is niets gewijzigd."
     }
   },
   "entity": {

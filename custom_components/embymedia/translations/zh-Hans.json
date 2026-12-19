@@ -50,7 +50,11 @@
     "browse_tv_shows": "剧集",
     "browse_unknown": "未知",
     "browse_video": "视频",
-    "browse_year": "年份"
+    "browse_year": "年份",
+    "repair_key_retained": "已保存的 API 密钥不会更改。",
+    "repair_key_replaced": "已输入并验证新的 API 密钥。保存后将替换已有密钥。",
+    "repair_verify_on": "开启",
+    "repair_verify_off": "关闭"
   },
   "exceptions": {
     "browse_profile_absent": {
@@ -183,6 +187,22 @@
           "prefix_remote": "When enabled, remote control devices will have 'Emby' prefix",
           "prefix_button": "When enabled, server action buttons will have 'Emby' prefix"
         }
+      },
+      "connection_repair": {
+        "title": "暂时无法获取用户配置列表",
+        "description": "已连接到同一台 Emby 服务器，但暂时无法获取用户配置列表。尚未保存任何更改。",
+        "menu_options": {
+          "retry_profiles": "重新获取用户配置列表",
+          "confirm_connection_only": "检查仅修复连接的更改",
+          "cancel_connection_only": "取消"
+        }
+      },
+      "confirm_connection_only": {
+        "title": "检查仅修复连接的更改",
+        "description": "连接：{current_origin} → {new_origin}。证书验证：{current_verify} → {new_verify}。{api_key_handling}\n\n媒体浏览配置、图片访问权限和媒体发现设置保持不变。依赖用户配置的功能可能仍然不可用。",
+        "data": {
+          "confirm": "我确认这些连接更改。"
+        }
       }
     },
     "error": {
@@ -199,13 +219,18 @@
       "timeout": "Connection timed out. The server may be unreachable or slow to respond.",
       "ssl_error": "SSL certificate verification failed. Enable 'Verify SSL Certificate' option or check your certificate.",
       "unsupported_version": "This Emby server version is not supported. Please upgrade to version 4.9.1.90 or later.",
-      "unknown": "An unexpected error occurred. Please check the logs for details."
+      "unknown": "An unexpected error occurred. Please check the logs for details.",
+      "connection_confirmation_required": "请确认连接更改后再继续。",
+      "profiles_invalid": "服务器返回的用户配置列表无效。请检查服务器或代理后重试。未更改任何设置。",
+      "profiles_denied": "服务器拒绝访问用户配置列表。请检查 Emby API 密钥权限。未更改任何设置。"
     },
     "abort": {
       "reconfigure_successful": "已更新 Emby 连接和浏览配置档。",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
-      "unsupported_version": "This Emby server version is not supported"
+      "unsupported_version": "This Emby server version is not supported",
+      "connection_only_successful": "连接设置已更新。媒体浏览配置、图片访问权限和媒体发现设置未更改。",
+      "connection_only_cancelled": "已取消重新配置。未更改任何设置。"
     }
   },
   "entity": {

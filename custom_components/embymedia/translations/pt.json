@@ -50,7 +50,11 @@
     "browse_tv_shows": "Séries",
     "browse_unknown": "Desconhecido",
     "browse_video": "Vídeo",
-    "browse_year": "Ano"
+    "browse_year": "Ano",
+    "repair_key_retained": "A chave API guardada não será alterada.",
+    "repair_key_replaced": "Foi introduzida e validada uma nova chave API. Ao guardar, esta substitui a chave atual.",
+    "repair_verify_on": "Ativa",
+    "repair_verify_off": "Inativa"
   },
   "exceptions": {
     "browse_profile_absent": {
@@ -183,6 +187,22 @@
           "prefix_remote": "When enabled, remote control devices will have 'Emby' prefix",
           "prefix_button": "When enabled, server action buttons will have 'Emby' prefix"
         }
+      },
+      "connection_repair": {
+        "title": "Lista de perfis temporariamente indisponível",
+        "description": "A ligação chegou ao mesmo servidor Emby, mas a consulta dos perfis falhou temporariamente. Não foi guardado nada.",
+        "menu_options": {
+          "retry_profiles": "Voltar a consultar os perfis",
+          "confirm_connection_only": "Rever apenas a reparação da ligação",
+          "cancel_connection_only": "Cancelar"
+        }
+      },
+      "confirm_connection_only": {
+        "title": "Rever apenas a reparação da ligação",
+        "description": "Ligação: {current_origin} → {new_origin}. Verificação do certificado: {current_verify} → {new_verify}. {api_key_handling}\n\nO perfil de navegação, o acesso a imagens e as definições de descoberta não mudam. As funcionalidades que dependem do perfil podem continuar indisponíveis.",
+        "data": {
+          "confirm": "Confirmo estas alterações à ligação."
+        }
       }
     },
     "error": {
@@ -199,13 +219,18 @@
       "timeout": "Connection timed out. The server may be unreachable or slow to respond.",
       "ssl_error": "SSL certificate verification failed. Enable 'Verify SSL Certificate' option or check your certificate.",
       "unsupported_version": "This Emby server version is not supported. Please upgrade to version 4.9.1.90 or later.",
-      "unknown": "An unexpected error occurred. Please check the logs for details."
+      "unknown": "An unexpected error occurred. Please check the logs for details.",
+      "connection_confirmation_required": "Confirme as alterações à ligação para continuar.",
+      "profiles_invalid": "O servidor não devolveu uma lista de perfis válida. Verifique o servidor ou o proxy e tente novamente. Nenhuma definição foi alterada.",
+      "profiles_denied": "O servidor recusou o acesso à lista de perfis. Verifique as permissões da chave API do Emby. Nenhuma definição foi alterada."
     },
     "abort": {
       "reconfigure_successful": "A ligação ao Emby e o perfil de navegação foram atualizados.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
-      "unsupported_version": "This Emby server version is not supported"
+      "unsupported_version": "This Emby server version is not supported",
+      "connection_only_successful": "Ligação atualizada. O perfil de navegação, o acesso a imagens e as definições de descoberta não foram alterados.",
+      "connection_only_cancelled": "Reconfiguração cancelada. Nenhuma definição foi alterada."
     }
   },
   "entity": {

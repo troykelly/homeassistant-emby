@@ -96,13 +96,19 @@ class EmbyServerError(EmbyError):
     Raised for HTTP 5xx responses from the Emby server.
     """
 
-    def __init__(self, message: str) -> None:
+    def __init__(self, message: str, *, status: int | None = None) -> None:
         """Initialize server error.
 
         Args:
             message: The error message.
+            status: HTTP response status, if this is an HTTP server error.
         """
         super().__init__(message, translation_key="server_error")
+        self.status = status
+
+
+class EmbyInvalidResponseError(EmbyServerError):
+    """The server returned a payload that does not match the API contract."""
 
 
 class EmbyInvalidServerInfoError(EmbyServerError):
