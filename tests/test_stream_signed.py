@@ -17,7 +17,8 @@ from aiohttp.test_utils import make_mocked_request
 from homeassistant.components.http.auth import SIGN_QUERY_PARAM, STORAGE_KEY, async_setup_auth
 from homeassistant.components.http.const import KEY_HASS_REFRESH_TOKEN_ID
 from homeassistant.components.media_player import MediaClass
-from homeassistant.components.media_source import MediaSourceItem, Unresolvable
+from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers.http import KEY_HASS, request_handler_factory
 
@@ -419,7 +420,9 @@ class TestProxyUpstream:
         coordinator.data = {}
         coordinator.server_name = "Emby"
         coordinator.hass = hass
-        coordinator.client.async_get_users = AsyncMock(return_value=[{"Id": profile}])
+        coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": profile, "Policy": {"IsDisabled": False}}]
+        )
         coordinator.client.async_get_user_views = AsyncMock(
             return_value=[{"Id": "home", "Name": "Home Videos", "CollectionType": "homevideos"}]
         )
@@ -530,11 +533,15 @@ class TestProxyUpstream:
         assert calls[0][1]["headers"] == {"X-Emby-Token": SECRET_KEY, "Range": "bytes=0-1023"}
 
         # Browse must still revalidate the configured profile, not borrow a session.
-        coordinator.client.async_get_users.return_value = [{"Id": "other-user"}]
-        with pytest.raises(Unresolvable, match="no longer exists"):
+        coordinator.client.async_get_users.return_value = [
+            {"Id": "other-user", "Policy": {"IsDisabled": False}}
+        ]
+        coordinator.client.async_get_items.reset_mock()
+        with pytest.raises(BrowseError, match="The selected Emby profile is missing or disabled"):
             await source.async_browse_media(
                 MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/library/home", None)
             )
+        coordinator.client.async_get_items.assert_not_called()
         assert not hass.states.async_all("media_player")
         coordinator.client.async_play_items.assert_not_called()
 
