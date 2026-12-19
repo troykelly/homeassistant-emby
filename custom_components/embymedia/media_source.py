@@ -32,8 +32,11 @@ from .browse import (
     BROWSE_PAGE_SIZE as BROWSE_PAGE_SIZE,
 )
 from .browse import (
+    FLAT_LIBRARY_FOLDERS,
     VIRTUAL_FOLDERS,
     async_browse_error,
+    async_flat_library_page,
+    async_flat_library_title,
     async_page_links,
     async_require_browse_profile,
     async_virtual_folder_page,
@@ -136,7 +139,17 @@ class _SessionRecord:
 # exist, so the library is never fetched whole just to count it.
 _PAGE_SUFFIX_RE = re.compile(r"^(?P<base>.+)/page/(?P<start>\d+)$")
 _PAGED_FOLDERS = frozenset(
-    {"library", "season", "folder", "album", "playlist", "collection", "boxset", "moviecollection"}
+    {
+        "library",
+        "season",
+        "folder",
+        "album",
+        "playlist",
+        "collection",
+        "boxset",
+        "moviecollection",
+        *FLAT_LIBRARY_FOLDERS,
+    }
 )
 _PAGED_FILTERS = frozenset(
     {
@@ -594,6 +607,10 @@ class EmbyMediaSource(MediaSource):
 
         server_id, content_type, route = parse_identifier(item.identifier)
         try:
+            if content_type in FLAT_LIBRARY_FOLDERS and (
+                route is None or re.fullmatch(r"[^/]+(?:/page/[0-9]+)?", route) is None
+            ):
+                raise ValueError("Invalid flat library route")
             if content_type in VIRTUAL_FOLDERS and route is not None:
                 if not route.startswith("page/"):
                     raise ValueError("Invalid virtual folder route")
@@ -671,6 +688,11 @@ class EmbyMediaSource(MediaSource):
         if any(not part.strip() for part in parts):
             raise await async_browse_error(self.hass, "browse_unknown_folder")
         single_id = item_id if len(parts) == 1 else None
+
+        if content_type in FLAT_LIBRARY_FOLDERS and single_id:
+            return await self._async_browse_flat_library(
+                coordinator, user_id, content_type, single_id, start_index
+            )
 
         if content_type == "library" and single_id:
             # Browse library contents
@@ -963,6 +985,37 @@ class EmbyMediaSource(MediaSource):
             children=children,
         )
 
+    async def _async_browse_flat_library(
+        self,
+        coordinator: EmbyDataUpdateCoordinator,
+        user_id: str,
+        kind: str,
+        library_id: str,
+        start_index: int,
+    ) -> BrowseMediaSource:
+        """Render ordinary item tiles and retain the library in page links."""
+        result = await async_flat_library_page(coordinator, user_id, kind, library_id, start_index)
+        children = [
+            self._item_to_browse_media_source(coordinator, item) for item in result["Items"]
+        ]
+        children.extend(
+            await self._async_page_nodes(
+                coordinator, kind, library_id, start_index, has_more_pages(result, start_index)
+            )
+        )
+        title = await async_flat_library_title(self.hass, kind)
+        require_current_browse_profile(coordinator, user_id)
+        return BrowseMediaSource(
+            domain=DOMAIN,
+            identifier=build_identifier(coordinator.server_id, kind, library_id),
+            media_class=MediaClass.DIRECTORY,
+            media_content_type="video/",
+            title=title,
+            can_play=False,
+            can_expand=True,
+            children=children,
+        )
+
     async def _async_browse_library(
         self,
         coordinator: EmbyDataUpdateCoordinator,
@@ -1056,6 +1109,11 @@ class EmbyMediaSource(MediaSource):
             ("Genre", "moviegenre", MediaClass.DIRECTORY),
             ("Studio", "moviestudio", MediaClass.DIRECTORY),
             ("Collections", "moviecollection", MediaClass.DIRECTORY),
+            (
+                await async_flat_library_title(self.hass, "allmovies"),
+                "allmovies",
+                MediaClass.DIRECTORY,
+            ),
         ]
 
         children: list[BrowseMediaSource] = []
@@ -1588,6 +1646,11 @@ class EmbyMediaSource(MediaSource):
             ("Decade", "tvdecade", MediaClass.DIRECTORY),
             ("Genre", "tvgenre", MediaClass.DIRECTORY),
             ("Studio", "tvstudio", MediaClass.DIRECTORY),
+            (
+                await async_flat_library_title(self.hass, "allseries"),
+                "allseries",
+                MediaClass.DIRECTORY,
+            ),
         ]
 
         children: list[BrowseMediaSource] = []
@@ -2822,7 +2885,7 @@ class EmbyMediaSource(MediaSource):
 
         server_id, content_type, item_id = parse_identifier(item.identifier)
 
-        if content_type in VIRTUAL_FOLDERS:
+        if content_type in VIRTUAL_FOLDERS or content_type in FLAT_LIBRARY_FOLDERS:
             raise Unresolvable("Browse folders are not playable")
         if content_type is None or item_id is None:
             raise Unresolvable(f"Invalid identifier format: {item.identifier}")

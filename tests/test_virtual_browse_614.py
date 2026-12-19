@@ -356,3 +356,206 @@ async def test_invalid_virtual_item_response_is_a_safe_error(
     with pytest.raises(BrowseError, match="Could not browse Emby media") as error:
         await browser.browse(browser.route("favorites"))
     assert "private" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("kind", "menu", "title", "item_type", "library", "collection"),
+    [
+        ("allmovies", "movielibrary", "All Movies", "Movie", "movies", "movies"),
+        ("allseries", "tvlibrary", "All Series", "Series", "shows", "tvshows"),
+    ],
+)
+async def test_flat_library_pages(
+    browser: _Browser,
+    kind: str,
+    menu: str,
+    title: str,
+    item_type: str,
+    library: str,
+    collection: str,
+) -> None:
+    """Preserve category routes and use a single recursive, sorted item page."""
+    entry = browser.coordinator
+    entry.client.async_get_user_views.return_value = [
+        {"Id": library, "Name": "Library", "CollectionType": collection},
+        {"Id": "another", "Name": "Other library", "CollectionType": collection},
+    ]
+    signed_thumbnail = "/api/emby/image/fixture-server/item/Primary?authSig=fixture"
+    entry.get_image_url.return_value = signed_thumbnail
+    root = await browser.browse(browser.route())
+    assert root.children is not None
+    separator = "/" if browser.source else ":"
+    assert browser.identifier(root.children[0]) == browser.route(f"{menu}{separator}{library}")
+    menu_node = await browser.browse(browser.identifier(root.children[0]))
+    assert menu_node.children is not None
+    folder = next(node for node in menu_node.children if node.title == title)
+    assert folder.can_expand and not folder.can_play
+    route = browser.identifier(folder)
+    base = f"{kind}{separator}{library}"
+    assert route == browser.route(base)
+    assert browser.route(f"{'movieaz' if kind == 'allmovies' else 'tvaz'}{separator}{library}") in [
+        browser.identifier(node) for node in menu_node.children
+    ]
+    api = entry.client.async_get_items
+    api.assert_not_awaited()
+    for offset, profile, count, links in (
+        (0, USER_A, 100, ["Next page"]),
+        (100, USER_B, 2, ["Previous page"]),
+        (0, USER_B, 0, []),
+    ):
+        rows = [
+            {
+                "Id": f"item-{i}",
+                "Name": f"Title {i:03}",
+                "Type": item_type,
+                "ImageTags": {"Primary": "tag"} if i % 2 == 0 else {},
+            }
+            for i in range(offset, offset + count)
+        ]
+        api.return_value = {"Items": rows, "TotalRecordCount": 102 if count else 0}
+        before = api.await_count
+        page = await browser.browse(route)
+        assert browser.identifier(page) == route
+        assert page.title == title and page.can_expand and not page.can_play
+        assert api.await_count == before + 1
+        api.assert_awaited_with(
+            profile,
+            parent_id=library,
+            include_item_types=item_type,
+            sort_by="SortName",
+            sort_order="Ascending",
+            limit=100,
+            start_index=offset,
+            recursive=True,
+        )
+        assert page.children is not None
+        media, navigation = page.children[:count], page.children[count:]
+        assert [node.title for node in media] == [row["Name"] for row in rows]
+        for i, node in enumerate(media, offset):
+            assert node.thumbnail == (signed_thumbnail if i % 2 == 0 else None)
+            assert node.can_play == (item_type == "Movie")
+            assert node.can_expand == (item_type == "Series")
+            assert browser.identifier(node) == (
+                f"fixture-server/{item_type.lower()}/item-{i}"
+                if browser.source
+                else f"{'item' if item_type == 'Movie' else 'series'}:item-{i}"
+            )
+        assert [node.title for node in navigation] == links
+        assert all(node.can_expand and not node.can_play for node in navigation)
+        if navigation:
+            route = browser.identifier(navigation[-1])
+            assert route == browser.route(base, 100 if offset == 0 else 0)
+        if offset == 0 and count:
+            browser.hass.config_entries.async_update_entry(
+                entry.config_entry, data={CONF_USER_ID: USER_B}
+            )
+    entry.get_session.assert_not_called()
+    entry.client.async_play_items.assert_not_called()
+
+
+@pytest.mark.parametrize("suffix", ["", "/movies/page/no", "/movies/page/1", "/movies/extra"])
+async def test_flat_invalid_route(browser: _Browser, suffix: str) -> None:
+    """Do not reinterpret a malformed page as the first page."""
+    if browser.source:
+        route = f"fixture-server/allmovies{suffix}"
+    elif suffix.startswith("/movies/page/"):
+        route = f"page:{suffix.rsplit('/', 1)[1]}:allmovies:movies"
+    else:
+        route = "allmovies" + suffix.replace("/", ":")
+    with pytest.raises(BrowseError, match="Unknown Emby media folder"):
+        await browser.browse(route)
+    browser.coordinator.client.async_get_items.assert_not_awaited()
+
+
+async def test_flat_scope_and_playback_guards(browser: _Browser) -> None:
+    """A stale library or wrong library type cannot yield a flat page or play."""
+    base = "allmovies/movies" if browser.source else "allmovies:movies"
+    entry = browser.coordinator
+    entry.client.async_get_user_views.return_value = [
+        {"Id": "movies", "Name": "Shows", "CollectionType": "tvshows"}
+    ]
+    with pytest.raises(BrowseError, match="Could not browse Emby media"):
+        await browser.browse(browser.route(base))
+    entry.client.async_get_items.assert_not_awaited()
+    entry.get_session.return_value = MagicMock(session_id="fixture-session")
+    for offset in (None, 100):
+        route = browser.route(base, offset)
+        assert route is not None
+        if browser.source:
+            with pytest.raises(Unresolvable, match="not playable"):
+                await browser.media_source.async_resolve_media(
+                    MediaSourceItem(browser.hass, DOMAIN, route, None)
+                )
+        else:
+            with pytest.raises(HomeAssistantError, match="not playable"):
+                await browser.player.async_play_media("video", route)
+    entry.client.async_play_items.assert_not_called()
+
+
+async def test_headless_flat_route_in_stock_ha_media(
+    hass: HomeAssistant, browse_coordinator: MagicMock
+) -> None:
+    """The global Media command opens the new view without an active player."""
+    browse_coordinator.client.async_get_items.return_value = {
+        "Items": [{"Id": "native", "Name": "A Film", "Type": "Movie"}]
+    }
+    result = await _browse_ws(hass, "/fixture-server/allmovies/movies")
+    result.send_error.assert_not_called()
+    [movie] = result.send_result.call_args.args[1]["children"]
+    assert movie["media_content_id"] == "media-source://embymedia/fixture-server/movie/native"
+    assert movie["can_play"] is True
+    browse_coordinator.get_session.assert_not_called()
+
+
+@pytest.mark.parametrize("step", ["users", "views", "items"])
+async def test_flat_profile_race(browser: _Browser, step: str) -> None:
+    """Never return an old-profile page after profile verification or library lookup."""
+    entry = browser.coordinator
+    client = entry.client
+    api = {
+        "users": client.async_get_users,
+        "views": client.async_get_user_views,
+        "items": client.async_get_items,
+    }[step]
+    value = api.return_value
+
+    async def change(*args: object, **kwargs: object) -> object:
+        browser.hass.config_entries.async_update_entry(
+            entry.config_entry, data={CONF_USER_ID: USER_B}
+        )
+        return value
+
+    api.side_effect = change
+    route = browser.route("allmovies/movies" if browser.source else "allmovies:movies", 100)
+    with pytest.raises(BrowseError, match="Could not browse Emby media"):
+        await browser.browse(route)
+    assert client.async_get_items.await_count == int(step == "items")
+    entry.get_session.assert_not_called()
+
+
+async def test_flat_rejects_wrong_type_and_disabled_profile(browser: _Browser) -> None:
+    """An episode is not a movie, and a disabled profile cannot fetch a page."""
+    client = browser.coordinator.client
+    route = browser.route("allmovies/movies" if browser.source else "allmovies:movies")
+    client.async_get_items.return_value = {
+        "Items": [{"Id": "ep", "Name": "Episode", "Type": "Episode"}]
+    }
+    with pytest.raises(BrowseError, match="Could not browse Emby media"):
+        await browser.browse(route)
+    client.async_get_items.reset_mock()
+    client.async_get_users.return_value = [{"Id": USER_A, "Policy": {"IsDisabled": True}}]
+    with pytest.raises(BrowseError, match="profile is missing or disabled"):
+        await browser.browse(route)
+    client.async_get_items.assert_not_awaited()
+
+
+async def test_flat_titles_translated(browser: _Browser) -> None:
+    """Directory labels and opened pages retain the same native translation."""
+    browser.hass.config.language = "de"
+    menu = browser.route("movielibrary/movies" if browser.source else "movielibrary:movies")
+    result = await browser.browse(menu)
+    assert result.children is not None
+    folder = next(node for node in result.children if node.title == "Alle Filme")
+    page = await browser.browse(browser.identifier(folder))
+    assert page.title == "Alle Filme"
+    assert page.children == []
