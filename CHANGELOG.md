@@ -28,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Series resume is an explicit action for a specific Emby player. Omit `enqueue` or use `play` or `replace`; `add` and `next` are not supported. The action resolves one episode only and never enqueues the remaining series. The Continue Watching folder still lists items without automatically seeking when selected.
 
 ### Supported versions
-- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both were tested for headless browse and targetless signed stream regression (PR #666). The merged changes also passed their individual offline test gates.
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both were tested for headless browse and targetless signed stream regression on the merged release runtime (`a0b76b4`). The merged changes also passed their individual offline test gates.
 - Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
-- Emby Server 4.10.2.0 was tested with a disposable server and a named profile. On both Core versions the headless browse traversal had 365 nodes, 219 playable items and no errors, with no active Emby players. Signed range requests returned HTTP 206 without a target for movies, home videos, episodes and tracks. Explicit resume selection was checked with real Emby progress and intercepted player dispatch, not actual device playback. These are source checks, not tests of the published release ZIP or Marketplace upgrade.
+- Emby Server 4.10.2.0 was tested with a disposable server and a named profile. On both Core versions the merged runtime's headless browse traversal had 366 nodes, 219 playable items and no errors, with no active Emby players. Signed range requests returned HTTP 206 without a target for movies, home videos, episodes and tracks. Explicit resume selection was checked with real Emby progress and intercepted player dispatch, not actual device playback. These are source checks, not tests of the published release ZIP or Marketplace upgrade.
 - Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
 
 ### Known issues
