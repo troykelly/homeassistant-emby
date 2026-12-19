@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from homeassistant.components.media_player import (
@@ -15,6 +15,7 @@ from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.browse import (
+    BROWSE_PAGE_SIZE,
     decode_content_id,
     emby_type_to_media_class,
     encode_content_id,
@@ -587,14 +588,18 @@ class TestBrowseMediaThumbnails:
             {"Id": "home", "Name": "Home Videos", "CollectionType": "homevideos"}
         ]
         client.async_get_items.side_effect = [
-            {"Items": [{"Id": "folder", "Name": "Day Trips", "Type": "Folder"}]},
+            {
+                "Items": [{"Id": "folder", "Name": "Day Trips", "Type": "Folder"}],
+                "TotalRecordCount": 1,
+            },
             {
                 "Items": [
                     {"Id": "clip", "Name": "Day at the lake", "Type": "Video"},
                     {"Id": "movie", "Name": "Movie", "Type": "Movie"},
                     {"Id": "photo", "Name": "Photo", "Type": "Photo"},
                     {"Id": "other", "Name": "Unknown", "Type": "Unknown"},
-                ]
+                ],
+                "TotalRecordCount": 4,
             },
         ]
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
@@ -619,8 +624,10 @@ class TestBrowseMediaThumbnails:
         assert movie.media_class == MediaClass.MOVIE
         for leaf in (photo, other):
             assert not leaf.can_play and not leaf.can_expand
-        assert client.async_get_items.call_args.args == ("user-xyz-789",)
-        assert client.async_get_items.call_args.kwargs == {"parent_id": "folder"}
+        assert client.async_get_items.await_args_list == [
+            call("user-xyz-789", parent_id="home", limit=BROWSE_PAGE_SIZE, start_index=0),
+            call("user-xyz-789", parent_id="folder", limit=BROWSE_PAGE_SIZE, start_index=0),
+        ]
         client.async_play_items.assert_not_called()
 
 
