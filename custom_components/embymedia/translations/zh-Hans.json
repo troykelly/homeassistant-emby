@@ -1,7 +1,9 @@
 {
   "common": {
     "browse_previous_page": "上一页",
-    "browse_next_page": "下一页"
+    "browse_next_page": "下一页",
+    "browse_resume": "继续观看",
+    "browse_favorites": "收藏"
   },
   "exceptions": {
     "browse_profile_absent": {

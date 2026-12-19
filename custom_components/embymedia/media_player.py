@@ -29,9 +29,12 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .browse import (
     BROWSE_PAGE_SIZE,
     PLAYER_PAGE_ROUTE,
+    VIRTUAL_FOLDERS,
     async_browse_error,
     async_page_links,
     async_require_browse_profile,
+    async_virtual_folder_page,
+    async_virtual_folder_titles,
     can_expand_emby_type,
     can_play_emby_type,
     decode_content_id,
@@ -42,6 +45,7 @@ from .browse import (
     is_browse_decade,
     letter_filter,
     parse_browse_offset,
+    require_current_browse_profile,
 )
 from .entity import EmbyEntity
 from .exceptions import EmbyError
@@ -857,8 +861,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if session is None:
             return
 
-        if media_id.partition(":")[0] == PLAYER_PAGE_ROUTE:
+        route_type = media_id.partition(":")[0]
+        if route_type == PLAYER_PAGE_ROUTE:
             raise HomeAssistantError("Browse pages are not playable")
+        if route_type in VIRTUAL_FOLDERS:
+            raise HomeAssistantError("Browse folders are not playable")
 
         # Determine the play command based on enqueue option
         play_command = "PlayNow"
@@ -1074,7 +1081,11 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             "person": self._async_browse_person,
             "movietag": self._async_browse_movies_by_tag,
         }
-        if browse_folder := folder_routes.get(content_type):
+        if content_type in VIRTUAL_FOLDERS:
+            if ids:
+                raise await async_browse_error(self.hass, "browse_unknown_folder")
+            page = await self._async_browse_virtual_folder(user_id, content_type, start_index)
+        elif browse_folder := folder_routes.get(content_type):
             if len(ids) != 1:
                 raise await async_browse_error(self.hass, "browse_unknown_folder")
             page = await browse_folder(user_id, ids[0], start_index=start_index)
@@ -1183,11 +1194,49 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         for library in libraries:
             children.append(self._library_to_browse_media(library))
 
+        children.extend(
+            BrowseMedia(
+                media_class=MediaClass.DIRECTORY,
+                media_content_id=kind,
+                media_content_type=MediaType.VIDEO,
+                title=title,
+                can_play=False,
+                can_expand=True,
+            )
+            for kind, title in (await async_virtual_folder_titles(self.hass)).items()
+        )
         return BrowseMedia(
             media_class=MediaClass.DIRECTORY,
             media_content_id="",
             media_content_type=MediaType.VIDEO,
             title="Emby",
+            can_play=False,
+            can_expand=True,
+            children=children,
+        )
+
+    async def _async_browse_virtual_folder(
+        self, user_id: str, kind: str, start_index: int
+    ) -> BrowseMedia:
+        """Return regular item IDs and native navigation for a profile folder."""
+        result = await async_virtual_folder_page(self.coordinator, user_id, kind, start_index)
+        items = result["Items"]
+        children = [self._item_to_browse_media(item) for item in items]
+        children.extend(
+            await self._async_page_nodes(
+                kind,
+                MediaType.VIDEO,
+                start_index,
+                has_next_page(items, result.get("TotalRecordCount"), start_index),
+            )
+        )
+        title = (await async_virtual_folder_titles(self.hass))[kind]
+        require_current_browse_profile(self.coordinator, user_id)
+        return BrowseMedia(
+            media_class=MediaClass.DIRECTORY,
+            media_content_id=kind,
+            media_content_type=MediaType.VIDEO,
+            title=title,
             can_play=False,
             can_expand=True,
             children=children,

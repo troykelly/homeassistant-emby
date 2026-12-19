@@ -121,8 +121,10 @@ async def test_headless_browse_through_category_to_playable_or_empty(
     coordinator.client.async_get_users.assert_not_called()
 
     library = await _browse_ws(hass, f"/{coordinator.server_id}")
-    [movies] = library.send_result.call_args.args[1]["children"]
+    movies, resume, favorites = library.send_result.call_args.args[1]["children"]
     assert movies["title"] == "Movies"
+    assert resume["title"] == "Continue Watching"
+    assert favorites["title"] == "Favorites"
     assert server["title"] == "Fixture"
     coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
 
@@ -157,7 +159,9 @@ async def test_browse_accepts_exact_enabled_profile_regardless_of_other_rows(
     response = await _browse_ws(hass, f"/{coordinator.server_id}")
     response.send_error.assert_not_called()
     assert [child["title"] for child in response.send_result.call_args.args[1]["children"]] == [
-        "Movies"
+        "Movies",
+        "Continue Watching",
+        "Favorites",
     ]
     coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
 
@@ -312,7 +316,10 @@ async def test_source_browse_validates_real_client_items_response(
     response = await _browse_ws(hass, f"/{coordinator.server_id}{path}")
     if body == {"Items": []}:
         response.send_error.assert_not_called()
-        assert response.send_result.call_args.args[1]["children"] == []
+        children = response.send_result.call_args.args[1]["children"]
+        assert [child["title"] for child in children] == (
+            ["Continue Watching", "Favorites"] if not path else []
+        )
     else:
         response.send_result.assert_not_called()
         _, code, message = response.send_error.call_args.args

@@ -364,7 +364,11 @@ class TestOlderHomeAssistantGuard:
             )
 
         assert [child.title for child in root.children or []] == [f"Server {SERVER_A}"]
-        assert [child.title for child in server.children or []] == ["Films"]
+        assert [child.title for child in server.children or []] == [
+            "Films",
+            "Continue Watching",
+            "Favorites",
+        ]
         assert server.can_search is False
         assert (root.children or [])[0].can_search is False
 

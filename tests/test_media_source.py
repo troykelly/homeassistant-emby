@@ -159,7 +159,7 @@ class TestBrowseMediaSource:
         result = await media_source.async_browse_media(item)
 
         assert result is not None
-        assert len(result.children) == 2
+        assert len(result.children) == 4
         assert result.children[0].title == "Movies"
         assert result.children[0].thumbnail == "http://emby.local:8096/image"
         assert result.children[1].title == "TV Shows"
@@ -881,7 +881,7 @@ class TestLiveTVLibraryBrowsing:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        assert len(result.children) == 2
+        assert len(result.children) == 4
         # Movies library should use movielibrary identifier for category browsing
         assert result.children[0].identifier == f"{mock_server_info['Id']}/movielibrary/lib-movies"
         # Live TV library should use livetv identifier
@@ -2595,7 +2595,7 @@ class TestMediaSourceLibraryTypeRouting:
         result = await media_source.async_browse_media(item)
 
         assert result.children is not None
-        assert len(result.children) == 4
+        assert len(result.children) == 6
         # Movies -> movielibrary
         assert result.children[0].identifier == f"{mock_server_info['Id']}/movielibrary/lib-movies"
         # TV Shows -> tvlibrary

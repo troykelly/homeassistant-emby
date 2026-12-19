@@ -32,9 +32,12 @@ from .browse import (
     BROWSE_PAGE_SIZE as BROWSE_PAGE_SIZE,
 )
 from .browse import (
+    VIRTUAL_FOLDERS,
     async_browse_error,
     async_page_links,
     async_require_browse_profile,
+    async_virtual_folder_page,
+    async_virtual_folder_titles,
     can_expand_emby_type,
     can_play_emby_type,
     emby_types_for_search,
@@ -42,6 +45,7 @@ from .browse import (
     is_browse_decade,
     letter_filter,
     parse_browse_offset,
+    require_current_browse_profile,
 )
 from .const import (
     CONF_DIRECT_PLAY,
@@ -590,7 +594,12 @@ class EmbyMediaSource(MediaSource):
 
         server_id, content_type, route = parse_identifier(item.identifier)
         try:
-            item_id, start_index = split_page_marker(route)
+            if content_type in VIRTUAL_FOLDERS and route is not None:
+                if not route.startswith("page/"):
+                    raise ValueError("Invalid virtual folder route")
+                item_id, start_index = None, parse_browse_offset(route.removeprefix("page/"))
+            else:
+                item_id, start_index = split_page_marker(route)
         except ValueError as err:
             raise await async_browse_error(self.hass, "browse_unknown_folder") from err
         is_page = route != item_id
@@ -652,6 +661,11 @@ class EmbyMediaSource(MediaSource):
         if content_type is None:
             # Browse server libraries
             return await self._async_browse_server(coordinator, user_id)
+
+        if content_type in VIRTUAL_FOLDERS:
+            return await self._async_browse_virtual_folder(
+                coordinator, user_id, content_type, start_index
+            )
 
         parts = item_id.split("/") if item_id is not None else []
         if any(not part.strip() for part in parts):
@@ -893,6 +907,18 @@ class EmbyMediaSource(MediaSource):
                 )
             )
 
+        children.extend(
+            BrowseMediaSource(
+                domain=DOMAIN,
+                identifier=build_identifier(coordinator.server_id, kind),
+                media_class=MediaClass.DIRECTORY,
+                media_content_type="video/",
+                title=title,
+                can_play=False,
+                can_expand=True,
+            )
+            for kind, title in (await async_virtual_folder_titles(self.hass)).items()
+        )
         return _mark_searchable(
             BrowseMediaSource(
                 domain=DOMAIN,
@@ -904,6 +930,37 @@ class EmbyMediaSource(MediaSource):
                 can_expand=True,
                 children=children,
             )
+        )
+
+    async def _async_browse_virtual_folder(
+        self,
+        coordinator: EmbyDataUpdateCoordinator,
+        user_id: str,
+        kind: str,
+        start_index: int,
+    ) -> BrowseMediaSource:
+        """Return regular item IDs and signed thumbnails inside the virtual route."""
+        result = await async_virtual_folder_page(coordinator, user_id, kind, start_index)
+        children = [
+            self._item_to_browse_media_source(coordinator, item) for item in result["Items"]
+        ]
+        children.extend(
+            _nav_node(coordinator, kind, f"page/{offset}", title, "video/")
+            for offset, title in await async_page_links(
+                self.hass, start_index, has_more_pages(result, start_index)
+            )
+        )
+        title = (await async_virtual_folder_titles(self.hass))[kind]
+        require_current_browse_profile(coordinator, user_id)
+        return BrowseMediaSource(
+            domain=DOMAIN,
+            identifier=build_identifier(coordinator.server_id, kind),
+            media_class=MediaClass.DIRECTORY,
+            media_content_type="video/",
+            title=title,
+            can_play=False,
+            can_expand=True,
+            children=children,
         )
 
     async def _async_browse_library(
@@ -2765,6 +2822,8 @@ class EmbyMediaSource(MediaSource):
 
         server_id, content_type, item_id = parse_identifier(item.identifier)
 
+        if content_type in VIRTUAL_FOLDERS:
+            raise Unresolvable("Browse folders are not playable")
         if content_type is None or item_id is None:
             raise Unresolvable(f"Invalid identifier format: {item.identifier}")
         if "/page/" in item_id:
