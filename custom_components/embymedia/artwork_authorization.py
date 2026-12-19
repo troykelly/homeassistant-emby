@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final, TypedDict, TypeGuard
 
@@ -24,7 +26,10 @@ if TYPE_CHECKING:
 _PROFILE_ID_RE: Final = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _LOOKUP_TIMEOUT: Final = aiohttp.ClientTimeout(total=3)
 _MAX_LOOKUP_BYTES: Final = 256 * 1024
+_MAX_TOTAL_LOOKUP_BYTES: Final = 1024 * 1024
+_AUTHORIZATION_DEADLINE_SECONDS: Final = 5
 _MAX_SEARCH_RESULTS: Final = 50
+_MAX_SEARCH_PAGES: Final = 10
 _MAX_SEARCH_NAME_LENGTH: Final = 512
 
 # Emby omits some visible types unless explicitly selected. Do not add Playlist:
@@ -65,6 +70,13 @@ class _ItemMetadata(TypedDict):
     Id: str
     Type: str
     Name: str
+
+
+@dataclass
+class _LookupBudget:
+    """Shared response byte budget for a single authorization decision."""
+
+    remaining: int
 
 
 def _is_profile(value: object) -> TypeGuard[_ProfileResponse]:
@@ -141,52 +153,77 @@ async def _async_item_visible(
         return False
 
     url = f"{client.base_url}/Users/{profile}"
+    budget = _LookupBudget(_MAX_TOTAL_LOOKUP_BYTES)
     try:
-        # The server-level API key can still query items for a disabled profile.
-        # Verify profile status independently before trusting the item result.
-        user = await _async_lookup(session, client, url)
-        if not _is_profile(user) or user["Id"] != profile or user["Policy"]["IsDisabled"]:
-            return False
-        # Emby's direct Ids lookup can bypass user library filters. Its result
-        # is only a hint for the search below and never authorization evidence.
-        metadata = await _async_lookup(
-            session, client, f"{client.base_url}/Items", {"Ids": item_id}
-        )
-        if not _is_items_response(metadata) or len(metadata["Items"]) != 1:
-            return False
-        item = metadata["Items"][0]
-        if not _is_item_metadata(item) or item["Id"] != item_id:
-            return False
-        item_type = item["Type"]
+        async with asyncio.timeout(_AUTHORIZATION_DEADLINE_SECONDS):
+            # The server-level API key can still query items for a disabled profile.
+            # Verify profile status independently before trusting the item result.
+            user = await _async_lookup(session, client, url, budget)
+            if not _is_profile(user) or user["Id"] != profile or user["Policy"]["IsDisabled"]:
+                return False
+            # Emby's direct Ids lookup can bypass user library filters. Its result
+            # is only a hint for the search below and never authorization evidence.
+            metadata = await _async_lookup(
+                session, client, f"{client.base_url}/Items", budget, {"Ids": item_id}
+            )
+            if not _is_items_response(metadata) or len(metadata["Items"]) != 1:
+                return False
+            item = metadata["Items"][0]
+            if not _is_item_metadata(item) or item["Id"] != item_id:
+                return False
+            return await _async_search_visible(session, client, f"{url}/Items", budget, item)
+    except (ValueError, aiohttp.ClientError, OSError, RecursionError):
+        return False
+
+
+async def _async_search_visible(
+    session: aiohttp.ClientSession,
+    client: EmbyClient,
+    url: str,
+    budget: _LookupBudget,
+    item: _ItemMetadata,
+) -> bool:
+    """Search bounded pages in the profile's own recursive item listing."""
+    seen_pages: set[frozenset[tuple[str, str]]] = set()
+    for page in range(_MAX_SEARCH_PAGES):
         result = await _async_lookup(
             session,
             client,
-            f"{url}/Items",
+            url,
+            budget,
             {
                 "Recursive": "true",
-                "IncludeItemTypes": item_type,
+                "IncludeItemTypes": item["Type"],
                 "SearchTerm": item["Name"],
                 "Limit": str(_MAX_SEARCH_RESULTS),
+                "StartIndex": str(page * _MAX_SEARCH_RESULTS),
             },
         )
-    except (ValueError, aiohttp.ClientError, OSError, RecursionError):
-        return False
-    return (
-        _is_items_response(result)
-        and len(result["Items"]) <= _MAX_SEARCH_RESULTS
-        and any(
-            isinstance(entry, dict)
-            and entry.get("Id") == item_id
-            and entry.get("Type") == item_type
+        if not _is_items_response(result) or len(result["Items"]) > _MAX_SEARCH_RESULTS:
+            return False
+        # Ignore changing metadata and order when detecting a repeated page.
+        membership = frozenset(
+            (entry["Id"], entry["Type"])
             for entry in result["Items"]
+            if isinstance(entry, dict)
+            and isinstance(entry.get("Id"), str)
+            and isinstance(entry.get("Type"), str)
         )
-    )
+        if membership in seen_pages:
+            return False
+        if (item["Id"], item["Type"]) in membership:
+            return True
+        if len(result["Items"]) < _MAX_SEARCH_RESULTS:
+            return False
+        seen_pages.add(membership)
+    return False
 
 
 async def _async_lookup(
     session: aiohttp.ClientSession,
     client: EmbyClient,
     url: str,
+    budget: _LookupBudget,
     params: dict[str, str] | None = None,
 ) -> object:
     """Read a bounded authorization response from the configured Emby server."""
@@ -203,6 +240,7 @@ async def _async_lookup(
         body = bytearray()
         async for chunk in response.content.iter_chunked(4096):
             body.extend(chunk)
-            if len(body) > _MAX_LOOKUP_BYTES:
+            budget.remaining -= len(chunk)
+            if len(body) > _MAX_LOOKUP_BYTES or budget.remaining < 0:
                 return None
         return json.loads(body)

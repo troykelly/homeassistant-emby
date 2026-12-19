@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import timedelta
@@ -18,7 +19,7 @@ from homeassistant.components.http.auth import STORAGE_KEY, async_setup_auth, as
 from homeassistant.components.http.const import KEY_HASS
 from homeassistant.helpers.http import KEY_AUTHENTICATED, request_handler_factory
 
-from custom_components.embymedia import image_proxy
+from custom_components.embymedia import artwork_authorization, image_proxy
 from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import DOMAIN
 from tests.ha_test_support import MockConfigEntry
@@ -36,6 +37,7 @@ BASE = "https://emby.local:8920"
 SECRET = "api-secret"
 USER = {"Id": PROFILE, "Policy": {"IsDisabled": False}}
 VISIBLE = {"Items": [{"Id": ITEM, "Type": "MusicAlbum"}]}
+FIRST_PAGE = {"Items": [{"Id": f"other-{i}", "Type": "MusicAlbum"} for i in range(50)]}
 NAME = "Álbum & The + Mix #1"
 METADATA = {"Items": [{"Id": ITEM, "Type": "MusicAlbum", "Name": NAME}]}
 PRIVATE = "private, no-store"
@@ -176,6 +178,7 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
         "IncludeItemTypes": "MusicAlbum",
         "SearchTerm": NAME,
         "Limit": "50",
+        "StartIndex": "0",
     }
     for lookup in scenario.lookup.call_args_list:
         assert lookup.kwargs["headers"] == {"X-Emby-Token": SECRET}
@@ -186,6 +189,135 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
     assert denied.status == HTTPStatus.FORBIDDEN
     assert denied.headers["Cache-Control"] == PRIVATE
     assert scenario.images.call_count == 1
+
+
+async def test_visible_item_at_rank_51_rechecks_profile(scenario: Scenario) -> None:
+    """Use Emby's zero-based StartIndex, also on a cached artwork request."""
+    library = FIRST_PAGE["Items"] + VISIBLE["Items"]
+
+    def lookup(url: str, *, params: dict[str, str] | None, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _reply(METADATA)
+        if not url.endswith("/Items"):
+            return _reply(USER)
+        assert params is not None
+        start = int(params.get("StartIndex", "0"))
+        limit = int(params["Limit"])
+        return _reply({"Items": library[start : start + limit], "TotalRecordCount": len(library)})
+
+    scenario.lookup.side_effect = lookup
+    for _ in range(2):
+        assert (await scenario.get(0)).status == HTTPStatus.OK
+    assert scenario.images.call_count == 1
+    calls = scenario.lookup.call_args_list
+    assert len(calls) == 8
+    for index in (0, 4):
+        assert calls[index].args == (f"{BASE}/Users/{PROFILE}",)
+        assert calls[index + 1].args == (f"{BASE}/Items",)
+        for offset, start in enumerate(("0", "50"), 2):
+            call = calls[index + offset]
+            assert call.args == (f"{BASE}/Users/{PROFILE}/Items",)
+            assert call.kwargs["params"] == {
+                "Recursive": "true",
+                "IncludeItemTypes": "MusicAlbum",
+                "SearchTerm": NAME,
+                "Limit": "50",
+                "StartIndex": start,
+            }
+
+    scenario.lookup.side_effect = [_reply({"Id": PROFILE, "Policy": {"IsDisabled": True}})]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 9
+    assert scenario.images.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "last_page",
+    [
+        {"Items": []},
+        {"Items": [{"Id": ITEM, "Type": "Movie"}]},
+        {"Items": [{"Id": ITEM.upper(), "Type": "MusicAlbum"}]},
+        {"Items": {}},
+        {"Items": VISIBLE["Items"] * 51},
+    ],
+)
+async def test_later_page_must_prove_exact_membership(
+    scenario: Scenario, last_page: object
+) -> None:
+    scenario.lookup.side_effect = [
+        _reply(USER),
+        _reply(METADATA),
+        _reply(FIRST_PAGE),
+        _reply(last_page),
+    ]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 4
+    scenario.images.assert_not_called()
+
+
+async def test_repeated_page_ends_search(scenario: Scenario) -> None:
+    """A server ignoring StartIndex must not be queried until the page bound."""
+    scenario.lookup.side_effect = [
+        _reply(USER),
+        _reply(METADATA),
+        _reply(FIRST_PAGE),
+        _reply({"Items": list(reversed(FIRST_PAGE["Items"]))}),
+        _reply(VISIBLE),
+    ]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 4
+    scenario.images.assert_not_called()
+
+
+async def test_search_has_page_bound(scenario: Scenario) -> None:
+    """Even unique full pages cannot continue indefinitely."""
+    pages = [
+        {"Items": [{"Id": f"other-{page}-{i}", "Type": "MusicAlbum"} for i in range(50)]}
+        for page in range(10)
+    ]
+    scenario.lookup.side_effect = [
+        _reply(USER),
+        _reply(METADATA),
+        *[_reply(page) for page in pages],
+        _reply(VISIBLE),
+    ]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 12
+    scenario.images.assert_not_called()
+
+
+async def test_search_has_aggregate_byte_bound(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bodies = [USER, METADATA, FIRST_PAGE, VISIBLE]
+    limit = sum(len(json.dumps(body).encode()) for body in bodies) - 1
+    monkeypatch.setattr(artwork_authorization, "_MAX_TOTAL_LOOKUP_BYTES", limit)
+    scenario.lookup.side_effect = [_reply(body) for body in bodies]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 4
+    scenario.images.assert_not_called()
+
+
+async def test_deadline_applies_across_lookups(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two responses can each meet the deadline but exceed it in aggregate."""
+    monkeypatch.setattr(artwork_authorization, "_AUTHORIZATION_DEADLINE_SECONDS", 0.3)
+
+    def slow_reply(body: object) -> MagicMock:
+        response = _reply(body)
+
+        async def iter_chunked(size: int) -> AsyncIterator[bytes]:
+            await asyncio.sleep(0.2)
+            yield json.dumps(body).encode()
+
+        response.content.iter_chunked = iter_chunked
+        return response
+
+    scenario.lookup.side_effect = [slow_reply(USER), slow_reply(METADATA), _reply(VISIBLE)]
+    assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
+    assert scenario.lookup.call_count == 2
+    scenario.images.assert_not_called()
 
 
 async def test_direct_item_lookup_is_not_visibility(scenario: Scenario) -> None:
