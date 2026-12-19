@@ -64,6 +64,9 @@ def _rows(start: int, limit: int, item_type: str) -> list[EmbyBrowseItem]:
         ("movietag:lib:tag", "Movie", {"tag_ids": "tag"}),
         ("musicartistletter:lib:A", "MusicArtist", {"name_starts_with": "A"}),
         ("musicalbumletter:lib:A", "MusicAlbum", {"name_starts_with": "A"}),
+        ("musicartistletter:lib:#", "MusicArtist", {"name_less_than": "A"}),
+        ("musicalbumletter:lib:#", "MusicAlbum", {"name_less_than": "A"}),
+        ("musicplaylists:lib", "Playlist", {}),
         ("musicgenre:lib:genre", "MusicAlbum", {"genre_ids": "genre"}),
     ],
 )
@@ -153,7 +156,13 @@ async def test_player_pages_existing_container_route(
 
 
 @pytest.mark.parametrize(
-    ("kind", "item_type"), [("movieazletter", "Movie"), ("tvazletter", "Series")]
+    ("kind", "item_type"),
+    [
+        ("movieazletter", "Movie"),
+        ("tvazletter", "Series"),
+        ("musicartistletter", "MusicArtist"),
+        ("musicalbumletter", "MusicAlbum"),
+    ],
 )
 async def test_source_keeps_partition_in_native_media_pages(
     hass: HomeAssistant, browse_coordinator: MagicMock, kind: str, item_type: str
@@ -193,6 +202,8 @@ async def test_source_keeps_partition_in_native_media_pages(
     [
         ("Movie", {"name_less_than": "A"}, "NameLessThan", "A"),
         ("Series", {"name_less_than": "A"}, "NameLessThan", "A"),
+        ("MusicArtist", {"name_less_than": "A"}, "NameLessThan", "A"),
+        ("MusicAlbum", {"name_less_than": "A"}, "NameLessThan", "A"),
         ("Movie,Series", {"person_ids": "actor"}, "PersonIds", "actor"),
         ("Movie", {"tag_ids": "tag"}, "TagIds", "tag"),
     ],

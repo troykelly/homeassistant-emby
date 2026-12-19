@@ -2369,19 +2369,14 @@ class TestMusicBrowsingEdgeCases:
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test that browsing # (hash) filters non-alpha artists."""
+        """Render artists using Emby's pre-A sort partition, not display names."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
-        # Return mixed results - API doesn't filter non-alpha, we must do it
         mock_coordinator_for_browse.client.async_get_items.return_value = {
             "Items": [
                 {"Id": "artist-1", "Name": "2Pac", "Type": "MusicArtist"},
                 {"Id": "artist-2", "Name": "3 Doors Down", "Type": "MusicArtist"},
-                {
-                    "Id": "artist-3",
-                    "Name": "AC/DC",
-                    "Type": "MusicArtist",
-                },  # Should be filtered out
+                {"Id": "artist-3", "Name": "AC/DC", "Type": "MusicArtist"},
             ],
             "TotalRecordCount": 3,
             "StartIndex": 0,
@@ -2396,10 +2391,10 @@ class TestMusicBrowsingEdgeCases:
 
         assert isinstance(result, BrowseMedia)
         assert result.children is not None
-        # Only non-alpha artists should be included
-        assert len(result.children) == 2
+        assert len(result.children) == 3
         assert result.children[0].title == "2Pac"
         assert result.children[1].title == "3 Doors Down"
+        assert result.children[2].title == "AC/DC"
 
     @pytest.mark.asyncio
     async def test_browse_albums_by_letter(
@@ -2453,14 +2448,14 @@ class TestMusicBrowsingEdgeCases:
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test that browsing # (hash) filters non-alpha albums."""
+        """Preserve an album whose display title differs from its sort name."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         mock_coordinator_for_browse.client.async_get_items.return_value = {
             "Items": [
                 {"Id": "album-1", "Name": "1989", "Type": "MusicAlbum"},
                 {"Id": "album-2", "Name": "21", "Type": "MusicAlbum"},
-                {"Id": "album-3", "Name": "Abbey Road", "Type": "MusicAlbum"},  # Filtered
+                {"Id": "album-3", "Name": "Abbey Road", "Type": "MusicAlbum"},
             ],
             "TotalRecordCount": 3,
             "StartIndex": 0,
@@ -2475,7 +2470,8 @@ class TestMusicBrowsingEdgeCases:
 
         assert isinstance(result, BrowseMedia)
         assert result.children is not None
-        assert len(result.children) == 2
+        assert len(result.children) == 3
+        assert result.children[2].title == "Abbey Road"
 
     @pytest.mark.asyncio
     async def test_browse_genre_items(

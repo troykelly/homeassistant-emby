@@ -173,7 +173,7 @@ async def async_flat_library_page(
         start_index=start_index,
         recursive=True,
     )
-    _validate_virtual_folder_items(result)
+    validate_browse_items(result)
     if any(item["Type"] != folder.item_type for item in result["Items"]):
         raise EmbyServerError("Unexpected flat library item type")
     return result
@@ -204,22 +204,22 @@ async def async_virtual_folder_page(
         recursive=True,
         filters=folder.item_filter,
     )
-    _validate_virtual_folder_items(result)
+    validate_browse_items(result)
     return result
 
 
-def _validate_virtual_folder_items(result: EmbyItemsResponse) -> None:
-    """Reject malformed rows before rendering any virtual folder page."""
+def validate_browse_items(result: EmbyItemsResponse) -> None:
+    """Reject malformed rows before converting them to native browse children."""
     for item in result["Items"]:
         if any(
             not isinstance(item.get(key), str) or not item[key] for key in ("Id", "Name", "Type")
         ):
-            raise EmbyServerError("Invalid virtual folder item")
+            raise EmbyServerError("Invalid browse item")
         image_tags = item.get("ImageTags", {})
         if not isinstance(image_tags, dict) or any(
             not isinstance(tag, str) for tag in image_tags.values()
         ):
-            raise EmbyServerError("Invalid virtual folder artwork metadata")
+            raise EmbyServerError("Invalid browse artwork metadata")
 
 
 def require_current_browse_profile(coordinator: EmbyDataUpdateCoordinator, user_id: str) -> None:
