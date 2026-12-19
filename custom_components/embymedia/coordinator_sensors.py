@@ -8,7 +8,7 @@ import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
@@ -538,6 +538,7 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
         Args:
             active: True if WebSocket connection is active.
         """
+        previous_interval = self.update_interval
         self._websocket_active = active
         if active:
             # Extend polling interval when WebSocket handles real-time updates
@@ -553,6 +554,18 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                 "WebSocket inactive: restored library polling to %s seconds",
                 self._default_scan_interval,
             )
+        # Core does not re-arm the existing timer when update_interval changes.
+        # Leave an already-correct timer alone on repeated status notifications.
+        if self._listeners and (
+            previous_interval != self.update_interval or self._unsub_refresh is None
+        ):
+            self._schedule_refresh()
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        """Do not re-arm polling when an outstanding refresh finishes after unload."""
+        if not self._shutdown_requested:
+            super()._schedule_refresh()
 
     async def _async_update_data(self) -> EmbyLibraryData:
         """Fetch library data from Emby server.

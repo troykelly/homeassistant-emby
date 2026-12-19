@@ -404,6 +404,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         """
         self._polling_disabled = True
         self.update_interval = None  # type: ignore[misc]
+        # Core's update_interval setter does not cancel a pending timer.
+        self._async_unsub_refresh()
         _LOGGER.info(
             "WebSocket stable after %d messages, disabling polling for %s",
             self._ws_consecutive_success,
@@ -422,6 +424,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 If False (default), use the configured scan interval.
         """
         self._polling_disabled = False
+        previous_interval = self.update_interval
         # #375: re-enabling polling follows a failure; re-arm the outage log.
         self._outage_logged = False
         if use_websocket_interval:
@@ -438,8 +441,16 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             self._health_check_task.cancel()
             self._health_check_task = None
         self._cancel_push_expiry()
-        if self._listeners:
+        if self._listeners and (
+            previous_interval != self.update_interval or self._unsub_refresh is None
+        ):
             self._schedule_refresh()
+
+    @callback
+    def _schedule_refresh(self) -> None:
+        """Do not re-arm polling when an outstanding refresh finishes after unload."""
+        if not self._shutdown_requested:
+            super()._schedule_refresh()
 
     def _cancel_push_expiry(self) -> None:
         """Cancel the timer that guards polling suppression."""
@@ -509,6 +520,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
                 self.server_name,
                 err,
             )
+            self._on_websocket_error()
 
     def _is_web_player(self, session: EmbySession) -> bool:
         """Check if a session is from a web browser.

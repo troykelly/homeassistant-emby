@@ -356,6 +356,7 @@ class TestOutageFlagClearedOnAnyContact:
         coordinator._health_check_task = None
         coordinator._push_expiry_unsub = None
         coordinator._listeners = {}
+        coordinator.update_interval = None
 
         with caplog.at_level(logging.WARNING):
             await coordinator.async_health_check()
