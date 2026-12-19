@@ -32,7 +32,7 @@
 **1️⃣ Install**
 
 Open [Settings → Marketplace](docs/INSTALLATION.md#home-assistant-marketplace) (2026.11+).
-Use **Add from link** with `troykelly/homeassistant-emby`.
+Use **Add from link** with `https://github.com/troykelly/homeassistant-emby`.
 Install **Emby Media**.
 
 </td>
@@ -42,15 +42,14 @@ Install **Emby Media**.
 
 Settings → Devices & Services
 Add Integration → **Emby Media**
-Enter host + API key
+Enter the host and API key, then choose a browsing profile.
 
 </td>
 <td width="33%" align="center">
 
 **3️⃣ Enjoy**
 
-Your Emby clients appear
-as media players instantly!
+Open **Media → Emby**, or start a compatible Emby client to control it from Home Assistant.
 
 </td>
 </tr>
@@ -105,16 +104,16 @@ Lights dim when your movie starts. Playback pauses when the doorbell rings. Volu
 <tr>
 <td width="50%">
 
-### 🗣️ "Hey Google, play The Office"
+### 🗣️ Voice Control and Library Search
 
-Full voice assistant integration. Search your library, play content by name, control playback—all by voice through Google Home, Alexa, or Home Assistant's Assist.
+Exposing an Emby player to a voice assistant does not share your Emby library by title. Supported controls depend on the assistant and player. Use Home Assistant's Media browser to find titles, or [expose a script to run a specific playback action](docs/USER_GUIDE.md#voice-control-and-title-search).
 
 </td>
 <td width="50%">
 
 ### 📺 Browse Your Library
 
-Navigate your entire Emby library right from Home Assistant. Browse by genre, year, actor, or collection. Click to play on any connected device.
+Navigate the library your Emby browsing profile can see. Browse by genre, year, actor, or collection, then play on a compatible device.
 
 </td>
 </tr>
@@ -123,14 +122,14 @@ Navigate your entire Emby library right from Home Assistant. Browse by genre, ye
 
 ### 🔊 Play Emby Music Anywhere
 
-Cast your Emby music library to ANY Home Assistant media player—Sonos, Chromecast, smart speakers. Your music, everywhere.
+Play tracks from Emby Media Source on compatible devices that can reach Home Assistant and decode the stream.
 
 </td>
 <td width="50%">
 
 ### ⚡ Real-Time Everything
 
-WebSocket connection means instant updates. See what's playing, track progress, react to events—no polling delays, no stale data.
+Get session updates through WebSocket, with polling as a fallback when session updates stop.
 
 </td>
 </tr>
@@ -184,9 +183,9 @@ Follow the [step-by-step installation guide](docs/INSTALLATION.md) for setup and
 | Port | `8096` | Default HTTP port |
 | Use SSL | ☐ | Check for HTTPS |
 | API Key | `abc123...` | From step above |
-| Verify SSL | ☐ | Uncheck for self-signed certs |
+| Verify SSL Certificate | ☑ | Keep on for HTTPS; see [TLS trust](docs/CONFIGURATION.md#tls-trust) |
 
-4. Click **Submit** — entities appear automatically!
+4. Click **Submit** and choose an enabled [Emby browsing profile](docs/CONFIGURATION.md#user-selection) for library access, or choose **No browsing profile** to leave browsing off.
 
 **[📖 Full Configuration Reference →](docs/CONFIGURATION.md)**
 
@@ -372,25 +371,26 @@ Standard `media_player.*` services work as expected: play, pause, stop, seek, vo
 
 ## 🎵 Media Browsing
 
-Browse your entire library from Home Assistant:
+Browse the libraries visible to the selected Emby profile in **Media → Emby** or from an Emby player:
 
 | Library | Browse Options |
 |---------|---------------|
-| **Movies** | A-Z, Year, Decade, Genre, Studio, Collections, People, Tags |
-| **TV Shows** | A-Z, Year, Decade, Genre, Studio → Series → Season → Episode |
-| **Music** | Artists, Albums, Genres, Playlists (all with A-Z filtering) |
+| **Movies** | All Movies, A-Z, Year, Decade, Genre, Studio, Collections, People, Tags |
+| **TV Shows** | All Series, A-Z, Year, Decade, Genre, Studio → Series → Season → Episode |
+| **Music** | Artists and Albums (A-Z), Genres, Playlists |
 | **Live TV** | Channel listing |
 | **Playlists** | All user playlists |
 | **Collections** | All collections |
 
-### Cast Emby Content Anywhere
+**Continue Watching** and **Favorites** appear after the libraries. Selecting an item in Continue Watching does not seek to its saved position. To resume a series explicitly on an Emby player, see [Resume an Emby Series](docs/AUTOMATIONS.md#resume-an-emby-series).
 
-The **Media Source** provider lets you play Emby content on ANY Home Assistant media player:
+### Play Emby Content on Compatible Targets
+
+The **Media Source** provider lets compatible Home Assistant media players play Emby streams. The target needs access to Home Assistant and must support the stream format:
 
 - 📺 Cast to Chromecast
 - 🔊 Stream to Sonos
 - 🎵 Play on Google/Nest speakers
-- 📻 Send to any media_player entity
 
 ---
 
@@ -401,8 +401,8 @@ The **Media Source** provider lets you play Emby content on ANY Home Assistant m
 
 1. Verify Emby is running: Open `http://your-server:8096` in browser
 2. Check firewall allows the port
-3. Try IP address instead of hostname
-4. For HTTPS: Try disabling "Verify SSL"
+3. Check that Home Assistant can resolve and reach the configured endpoint.
+4. For HTTPS, use the certificate's hostname and check [TLS trust](docs/CONFIGURATION.md#tls-trust).
 
 </details>
 
@@ -439,7 +439,7 @@ The **Media Source** provider lets you play Emby content on ANY Home Assistant m
 1. **Settings** → **Devices & Services**
 2. Find **Emby Media** → Click ⋮ → **Download Diagnostics**
 
-Share the file when reporting issues (API keys are auto-redacted).
+Diagnostics contain health summaries and aggregate metrics, not the entry configuration or individual sessions. [Review the file and rename it if the filename identifies the server or device](docs/TROUBLESHOOTING.md#download-diagnostics) before sharing.
 
 <p align="center">
   <strong><a href="docs/TROUBLESHOOTING.md">📖 Full Troubleshooting Guide →</a></strong>

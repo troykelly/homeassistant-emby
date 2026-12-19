@@ -4,8 +4,7 @@ Use this guide to decide what to show in Home Assistant, who should see the
 artwork, and where to play your media. See [Installation](INSTALLATION.md) and
 the [Configuration Reference](CONFIGURATION.md) for setup.
 
-This guide describes Emby Media v0.12.1. It requires Home Assistant Core
-2026.8.0 or later and Emby Server 4.9.1.90 or later (excluding beta previews).
+This guide describes behavior as of [Emby Media v0.16.0](https://github.com/troykelly/homeassistant-emby/releases/tag/v0.16.0). It requires Home Assistant Core 2026.8.0 or later and Emby Server 4.9.1.90 or later (excluding beta previews).
 
 ## Who should see this poster?
 
@@ -66,11 +65,24 @@ place sensitive titles or artwork from other sources on a shared dashboard.
 ## Browse without an Emby player
 
 Open **Media → Emby → your server** in Home Assistant. You can browse with no
-active Emby session and no Emby player entities. Select a playable item to use
-the browser or a compatible target. If Media says the profile is missing or
-disabled, use the server entry's [Reconfigure](CONFIGURATION.md#recover-an-existing-connection)
-menu, not the Media screen. An empty folder after a successful browse is not
-the same as a profile error.
+active Emby session and no Emby player entities. Select a playable item (such
+as a movie, episode, track or home video) to use the browser or a compatible
+target. If Media says the profile is missing or disabled, use the server
+entry's [Reconfigure](CONFIGURATION.md#recover-an-existing-connection) menu, not
+the Media screen. An empty folder after a successful browse is not the same as
+a profile error.
+
+**Continue Watching** and **Favorites** appear after the libraries in both
+**Media → Emby** and an Emby player's browse screen. Both use the server
+entry's selected Emby profile. Continue Watching helps you find items with
+saved progress; selecting an item is ordinary playback, not an automatic
+seek to that position.
+
+**Resume a series on an Emby player:** Use the explicit
+[`media_player.play_media` action](AUTOMATIONS.md#resume-an-emby-series) with
+`resume_series:<series-id>`. It selects one episode using the configured
+profile's progress and starts it at the position Emby reports. This needs a
+specific, active Emby player and is not a control in the global Media browser.
 
 **Keyboard tip:** If focus is hard to see in Grid, open the Media three-dot menu
 and choose **List**. Press **Tab** to focus the named item row and **Enter** to
@@ -79,14 +91,24 @@ play it. This native Home Assistant workaround was verified on Core 2026.12.2.
 **Large libraries:** **Next page** and **Previous page** move through large
 folders in either Media browse path. The Home Assistant text filter matches
 only the current page. For example, clear it and move to the next page if a
-title is not on the first page. For movies and shows, pick an A–Z folder to
-narrow the library before paging; **#** groups titles that Emby sorts before A.
+title is not on the first page. Open **All Movies** in a movie library or
+**All Series** in a TV library for a flat alphabetical list. Series still open
+into seasons. Pick an A–Z folder instead to narrow the library before paging;
+for movies and shows, **#** groups titles that Emby sorts before A.
 Artist and album **#** folders can still show few or no matches on one page
 even when a later page contains matches.
 
-The v0.12.1 release also makes home videos selectable for playback. If you
-have v0.12.0 or earlier, see the [v0.12.1 release notes](../CHANGELOG.md#0121---2026-12-19)
-before upgrading.
+## Voice control and title search
+
+Home Assistant can browse the selected profile's library. Emby Media also
+provides scoped search to Home Assistant callers that support its media
+search interface. This does not register your Emby library as a title catalog
+in Google Home or Alexa and does not guarantee free-form title commands in
+Assist. Exposing a player may allow basic controls, depending on the assistant
+and player. For a specific title or series, create a Home Assistant script
+that targets your Emby player and uses the native Emby item ID (or the
+[explicit resume selector](AUTOMATIONS.md#resume-an-emby-series)). Expose that
+script to your assistant if it supports scripts.
 
 ## Use Emby Media away from home
 

@@ -86,6 +86,7 @@ config/
 2. In Home Assistant, go to **Settings** → **Devices & services** → **Add integration** if the setup dialog is not already open.
 3. Search for **Emby Media**. Choose **Emby Media**, not the built-in **Emby** integration.
 4. Enter your Emby Server connection details and API key, then submit. See [Configuration](CONFIGURATION.md) for the available options.
+5. Choose an enabled Emby browsing profile for library access, or choose **No browsing profile** to leave browsing off. See [User Selection](CONFIGURATION.md#user-selection) for what else requires a profile.
 
 ## Update Emby Media
 
@@ -119,6 +120,14 @@ If two Emby servers reported the same client, Home Assistant splits the shared d
 If it stays stale, report the Core version, the repository URL and its installed status, the three version values or whether the update entity is absent or unavailable, whether GitHub is connected, and the time and time zone of the last startup or refresh. Include only relevant, redacted Repair or log excerpts. Do not share tokens, device codes, `.env`, or configuration files. Do not remove or reinstall Emby Media to diagnose a stale update. These steps apply to native Marketplace, not HACS.
 
 Maintainers can verify the public release separately with the [Marketplace release acceptance check](marketplace-release-acceptance.md).
+
+### Repair or reinstall without editing storage
+
+1. [Create a Home Assistant backup](https://www.home-assistant.io/common-tasks/general/#backups). In **Settings → Devices & services**, look for an existing **Emby Media** entry for that server. Removing the downloaded integration files or the package repository does not necessarily remove the configured entry.
+2. If the entry exists, restore missing files using the same installation method and restart Home Assistant. Check **Repairs** and **Logs** if it does not load. If the connection or profile changed, [Reconfigure the existing entry](CONFIGURATION.md#recover-an-existing-connection) instead of adding it again. An "already configured" message means you should look for the existing entry, not create another one with another address.
+3. If you intentionally want a clean setup, remove only the intended server entry using its **Delete** option in **Devices & services**. This can remove associated entities and break dashboard or automation references. Check those references first. Reinstall using one supported method if the files are missing, then restart and [set up Emby Media](#set-up-emby-media).
+
+Do not edit `.storage` files or delete registry records to get past a duplicate-entry message. If the entry is not visible or deletion fails, report the issue with redacted logs. For a stale Marketplace update, use the [update checklist](#marketplace-does-not-show-a-new-update) instead of reinstalling.
 
 ### Integration Not Showing Up
 
@@ -157,11 +166,11 @@ chmod -R 755 custom_components/embymedia
 
 1. Check [existing issues](https://github.com/troykelly/homeassistant-emby/issues)
 2. Search [Home Assistant Community Forums](https://community.home-assistant.io/)
-3. [Open a new issue](https://github.com/troykelly/homeassistant-emby/issues/new?template=bug_report.md) with:
+3. [Open a new issue](https://github.com/troykelly/homeassistant-emby/issues/new?template=1_bug_report.yml) with:
    - Your Home Assistant version
    - Your Emby Server version
    - Installation method used
-   - Relevant log entries
+   - Relevant, redacted log entries
 
 ---
 
