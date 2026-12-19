@@ -9,7 +9,6 @@ import pytest
 from homeassistant.config_entries import ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.embymedia.api import EmbyBrowsingProfile
 from custom_components.embymedia.artwork_policy import (
@@ -20,6 +19,7 @@ from custom_components.embymedia.artwork_policy import (
 )
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
+from tests.ha_test_support import MockConfigEntry
 
 
 @pytest.fixture
