@@ -599,7 +599,7 @@
         "title": "Emby-Optionen",
         "description": "Optionale Einstellungen für die Emby-Integration konfigurieren.",
         "data": {
-          "scan_interval": "Scan interval (seconds)",
+          "scan_interval": "Abfrageintervall (Sekunden)",
           "enable_websocket": "Enable WebSocket",
           "ignored_devices": "Ignored devices",
           "ignore_web_players": "Ignore web browser players",
@@ -613,15 +613,15 @@
           "prefix_remote": "Prefix remote names with 'Emby'",
           "prefix_button": "Prefix button names with 'Emby'",
           "enable_discovery_sensors": "Sensoren für die Medienerkennung aktivieren",
-          "discovery_scan_interval": "Aktualisierungsintervall für Sensoren zur Medienerkennung (Sekunden)",
-          "websocket_interval": "WebSocket session interval (ms)",
-          "library_scan_interval": "Aktualisierungsintervall für Bibliotheksstatistiken (Sekunden)",
-          "server_scan_interval": "Aktualisierungsintervall für den Serverstatus (Sekunden)"
+          "discovery_scan_interval": "Erkennungsintervall (Sekunden)",
+          "websocket_interval": "WebSocket-Sitzungsintervall (ms)",
+          "library_scan_interval": "Bibliotheksstatistikintervall (Sekunden)",
+          "server_scan_interval": "Serverstatusintervall (Sekunden)"
         },
         "data_description": {
-          "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
+          "scan_interval": "Emby-Server alle 5–300 Sekunden auf Änderungen abfragen (Standard: 10).",
           "enable_websocket": "Use WebSocket for real-time updates (reduces polling)",
-          "websocket_interval": "How often the WebSocket requests session updates from Emby (500-10000ms, default: 1500)",
+          "websocket_interval": "Sitzungsdaten über WebSocket alle 500–10000 ms bei Emby abfragen (Standard: 1500).",
           "ignored_devices": "Comma-separated list of device names to ignore. Matching is by the exact device name shown in Emby, case-insensitive; a device name cannot contain a comma (e.g., 'Server, Backup Device')",
           "ignore_web_players": "Hide media players from web browser sessions (Emby Web, Chrome, Firefox, etc.)",
           "direct_play": "Try direct play before transcoding",

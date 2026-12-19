@@ -15,12 +15,18 @@ from custom_components.embymedia.config_flow import EmbyConfigFlow
 from custom_components.embymedia.const import (
     DEFAULT_DISCOVERY_SCAN_INTERVAL,
     DEFAULT_LIBRARY_SCAN_INTERVAL,
+    DEFAULT_SCAN_INTERVAL,
     DEFAULT_SERVER_SCAN_INTERVAL,
+    DEFAULT_WEBSOCKET_INTERVAL,
     DOMAIN,
     MAX_LIBRARY_SCAN_INTERVAL,
+    MAX_SCAN_INTERVAL,
     MAX_SERVER_SCAN_INTERVAL,
+    MAX_WEBSOCKET_INTERVAL,
     MIN_LIBRARY_SCAN_INTERVAL,
+    MIN_SCAN_INTERVAL,
     MIN_SERVER_SCAN_INTERVAL,
+    MIN_WEBSOCKET_INTERVAL,
 )
 
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN
@@ -73,6 +79,7 @@ def test_interval_labels_have_units_and_actual_ranges(catalog: Path) -> None:
         "zh-Hans": "秒",
     }[catalog.stem]
     for key, minimum, maximum, default in [
+        ("scan_interval", MIN_SCAN_INTERVAL, MAX_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
         (
             "discovery_scan_interval",
             300,
@@ -96,6 +103,28 @@ def test_interval_labels_have_units_and_actual_ranges(catalog: Path) -> None:
         description = options["data_description"][key]
         for value in (minimum, maximum, default):
             assert str(value) in description
+
+    ws = options["data_description"]["websocket_interval"]
+    ms_unit = {"zh-Hans": "毫秒", "ru": "мс"}.get(catalog.stem, "ms")
+    assert ms_unit in options["data"]["websocket_interval"]
+    for value in (MIN_WEBSOCKET_INTERVAL, MAX_WEBSOCKET_INTERVAL, DEFAULT_WEBSOCKET_INTERVAL):
+        assert str(value) in ws
+
+
+@pytest.mark.parametrize("catalog", CATALOGS, ids=lambda path: path.stem)
+def test_interval_labels_are_compact_and_localized(catalog: Path) -> None:
+    """Guard against long float labels wrapping over values on narrow native dialogs."""
+    options = json.loads(catalog.read_text(encoding="utf-8"))["options"]["step"]["init"]
+    english = json.loads(CATALOGS[0].read_text(encoding="utf-8"))["options"]["step"]["init"]
+    for key, label in options["data"].items():
+        if "interval" not in key:
+            continue
+        assert len(label) <= 45, (catalog.stem, key, label)
+        if catalog.stem not in {"strings", "en", "en-AU"}:
+            assert label != english["data"][key]
+            assert options["data_description"][key] != english["data_description"][key]
+    if catalog.stem == "de":
+        assert options["data"]["discovery_scan_interval"] == "Erkennungsintervall (Sekunden)"
 
 
 @pytest.mark.parametrize("language", ["de", "en", "xx"])
