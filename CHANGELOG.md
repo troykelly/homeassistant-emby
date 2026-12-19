@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-19
+
+### Fixed
+- Fix blank video and a stuck 0:00 playback dialog when selecting a movie for the Web browser in Home Assistant Media, including **Movies → Genre → Science Fiction**. Converted MP4 streams explicitly request H.264 video and AAC audio rather than relying on Emby's default codecs. Direct MP4 playback, WebM, media-source routing and bitrate settings are unchanged ([#679](https://github.com/troykelly/homeassistant-emby/issues/679), [PR #680](https://github.com/troykelly/homeassistant-emby/pull/680)). No configuration migration is required for this patch.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both Core versions were tested with signed streams in a Chromium video element from Genre and All Movies, with decoding and advancing playback verified. The stable lane decoded all 192 frames through the end. Native Media Web browser dialog playback was also verified on Core 2026.12.2.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this patch.
+- Emby Server 4.10.2.0 was tested with a synthetic HEVC/AC3 MKV that returned HTTP 500 in v0.17.0. With the fix the converted MP4 decoded at 480 × 270 with advancing playback time in the native Home Assistant dialog; a direct MP4 remained playable. These source checks do not establish physical player playback or verification of the exact published ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- The existing v0.17.0 profile, artwork and series-resume limitations remain unchanged. Stock Home Assistant Media Grid focus and folder activation remain limited; use **Media → overflow menu → List** for visible keyboard focus, and Tab to recover focus after Reconfigure validation. Native Media alert contrast remains an upstream frontend issue ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.17.0] - 2026-12-19
 
 ### Added
@@ -1025,7 +1039,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.14.0...v0.15.0
