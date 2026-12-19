@@ -133,7 +133,7 @@
           "user_id": "Emby-Profil zum Durchsuchen"
         },
         "data_description": {
-          "user_id": "Das Profil bestimmt, welche Bibliotheken Home Assistant durchsuchen kann. Ohne Profil erfassen aktivierte Erkennungssensoren alle Emby-Benutzer, aber die Bibliotheken lassen sich nicht durchsuchen."
+          "user_id": "Das Profil bestimmt, welche Bibliotheken Home Assistant durchsuchen kann. Aktivierte Erkennungssensoren erfassen nur das ausgewählte Profil, ohne Profil dagegen alle Emby-Benutzer. Ohne Profil bleibt die Mediennavigation deaktiviert. Ein Profilwechsel kann ändern, welche Sensoren verfügbar sind."
         }
       },
       "user": {
@@ -155,13 +155,13 @@
         }
       },
       "user_select": {
-        "title": "Select User",
-        "description": "Select a user context for {server_name}. Choose 'Use admin context' to use the API key without a specific user.",
+        "title": "Profil zum Durchsuchen auswählen",
+        "description": "Wähle das Emby-Profil, mit dem Home Assistant {server_name} durchsucht.",
         "data": {
-          "user_id": "User"
+          "user_id": "Emby-Profil zum Durchsuchen"
         },
         "data_description": {
-          "user_id": "The user whose libraries and permissions will be used"
+          "user_id": "Das Profil bestimmt, welche Bibliotheken Home Assistant durchsuchen kann. Aktivierte Erkennungssensoren erfassen nur das ausgewählte Profil, ohne Profil dagegen alle Emby-Benutzer. Ohne Profil bleibt die Mediennavigation deaktiviert. Ein Profilwechsel kann ändern, welche Sensoren verfügbar sind."
         }
       },
       "reauth_confirm": {
@@ -224,6 +224,15 @@
       },
       "live_tv_enabled": {
         "name": "Live TV Enabled"
+      },
+      "transcoding_full_hardware": {
+        "name": "Vollständige Hardware-Videotranskodierung"
+      },
+      "transcoding_mixed": {
+        "name": "Gemischte Videotranskodierung"
+      },
+      "transcoding_software": {
+        "name": "Software-Videotranskodierung"
       }
     },
     "sensor": {
@@ -310,6 +319,12 @@
       },
       "user_playlist_count": {
         "name": "User Playlists"
+      },
+      "plugins": {
+        "name": "Erweiterungen"
+      },
+      "transcoding_sessions": {
+        "name": "Transkodierungssitzungen"
       }
     },
     "image": {
@@ -583,6 +598,44 @@
           "description": "Liste der Element-IDs, die aus der Sammlung entfernt werden sollen."
         }
       }
+    },
+    "clear_queue": {
+      "name": "Wiedergabe stoppen (Warteschlange bleibt erhalten)",
+      "description": "Stoppt die Wiedergabe auf einem Emby-Client, ohne die Warteschlange zu leeren. Siehe #425."
+    },
+    "run_scheduled_task": {
+      "name": "Geplante Aufgabe ausführen",
+      "description": "Führt eine geplante Aufgabe auf einem Emby-Server sofort aus. Administratorrechte erforderlich. Wähle den Emby-Server ausdrücklich aus; es gibt keine Standardauswahl.",
+      "fields": {
+        "config_entry": {
+          "name": "Emby-Server",
+          "description": "Wähle den Emby-Server für diese Aktion aus. Das Feld ist erforderlich, auch wenn nur ein Server vorhanden ist."
+        },
+        "task_id": {
+          "name": "Aufgaben-ID",
+          "description": "ID der geplanten Aufgabe."
+        }
+      }
+    },
+    "restart_server": {
+      "name": "Server neu starten",
+      "description": "Startet einen Emby-Server neu. Administratorrechte erforderlich. Wähle den Emby-Server ausdrücklich aus; es gibt keine Standardauswahl.",
+      "fields": {
+        "config_entry": {
+          "name": "Emby-Server",
+          "description": "Wähle den Emby-Server für diese Aktion aus. Das Feld ist erforderlich, auch wenn nur ein Server vorhanden ist."
+        }
+      }
+    },
+    "shutdown_server": {
+      "name": "Server herunterfahren",
+      "description": "Fährt einen Emby-Server herunter. Administratorrechte erforderlich. Wähle den Emby-Server ausdrücklich aus; es gibt keine Standardauswahl.",
+      "fields": {
+        "config_entry": {
+          "name": "Emby-Server",
+          "description": "Wähle den Emby-Server für diese Aktion aus. Das Feld ist erforderlich, auch wenn nur ein Server vorhanden ist."
+        }
+      }
     }
   },
   "options": {
@@ -591,7 +644,7 @@
         "title": "Emby-Optionen",
         "description": "Optionale Einstellungen für die Emby-Integration konfigurieren.",
         "data": {
-          "scan_interval": "Scan interval (seconds)",
+          "scan_interval": "Abfrageintervall (Sekunden)",
           "enable_websocket": "Enable WebSocket",
           "ignored_devices": "Ignored devices",
           "ignore_web_players": "Ignore web browser players",
@@ -604,14 +657,16 @@
           "prefix_notify": "Prefix notify names with 'Emby'",
           "prefix_remote": "Prefix remote names with 'Emby'",
           "prefix_button": "Prefix button names with 'Emby'",
-          "enable_discovery_sensors": "Enable discovery sensors",
-          "discovery_scan_interval": "Discovery scan interval (seconds)",
-          "websocket_interval": "WebSocket session interval (ms)"
+          "enable_discovery_sensors": "Sensoren für die Medienerkennung aktivieren",
+          "discovery_scan_interval": "Erkennungsintervall (Sekunden)",
+          "websocket_interval": "WebSocket-Sitzungsintervall (ms)",
+          "library_scan_interval": "Bibliotheksstatistikintervall (Sekunden)",
+          "server_scan_interval": "Serverstatusintervall (Sekunden)"
         },
         "data_description": {
-          "scan_interval": "How often to poll the Emby server for updates (5-300 seconds)",
+          "scan_interval": "Emby-Server alle 5–300 Sekunden auf Änderungen abfragen (Standard: 10).",
           "enable_websocket": "Use WebSocket for real-time updates (reduces polling)",
-          "websocket_interval": "How often the WebSocket requests session updates from Emby (500-10000ms, default: 1500)",
+          "websocket_interval": "Sitzungsdaten über WebSocket alle 500–10000 ms bei Emby abfragen (Standard: 1500).",
           "ignored_devices": "Comma-separated list of device names to ignore. Matching is by the exact device name shown in Emby, case-insensitive; a device name cannot contain a comma (e.g., 'Server, Backup Device')",
           "ignore_web_players": "Hide media players from web browser sessions (Emby Web, Chrome, Firefox, etc.)",
           "direct_play": "Try direct play before transcoding",
@@ -623,8 +678,10 @@
           "prefix_notify": "When enabled, notification entities will have 'Emby' prefix in their device names",
           "prefix_remote": "When enabled, remote entities will have 'Emby' prefix in their device names",
           "prefix_button": "When enabled, button entities will have 'Emby' prefix in their device names",
-          "enable_discovery_sensors": "Create sensors for Next Up, Continue Watching, Recently Added, and Suggestions (requires a user to be selected)",
-          "discovery_scan_interval": "Discovery scan interval (seconds)"
+          "enable_discovery_sensors": "Bei ausgewähltem Emby-Profil erfassen die Sensoren nur dieses Profil. Ohne Profil erfassen sie alle Emby-Benutzer; die Mediennavigation bleibt deaktiviert. Ein Profilwechsel kann ändern, welche Sensoren verfügbar sind.",
+          "discovery_scan_interval": "Aktive Erkennungssensoren alle 300–3600 Sekunden aktualisieren (Standard: 900).",
+          "library_scan_interval": "Bibliotheksstatistiken wie die Anzahl der Medienelemente alle 3600–86400 Sekunden aktualisieren (Standard: 3600).",
+          "server_scan_interval": "Serverinformationen und Aufgabenstatus alle 300–3600 Sekunden aktualisieren (Standard: 300)."
         }
       }
     }
