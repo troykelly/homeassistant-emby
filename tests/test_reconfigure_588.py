@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from string import Formatter
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -11,12 +12,16 @@ import voluptuous as vol
 from homeassistant.config_entries import SOURCE_RECONFIGURE, SOURCE_USER, ConfigFlowResult
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.translation import async_get_translations
 
 from custom_components.embymedia.api import EmbyBrowsingProfile, EmbyClient
-from custom_components.embymedia.const import DOMAIN, get_configured_user_id
+from custom_components.embymedia.artwork_policy import CONF_ARTWORK_ACCESS
+from custom_components.embymedia.config_flow import EmbyConfigFlow
+from custom_components.embymedia.const import DOMAIN, EMBY_MIN_VERSION, get_configured_user_id
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidResponseError,
     EmbyInvalidServerInfoError,
     EmbyServerError,
     EmbySSLError,
@@ -248,15 +253,351 @@ async def test_profile_lookup_failure_then_retry(
         [],
     ]
     flow = await _start(hass, entry)
-    for _ in range(3):
+    for error in ("profiles_unavailable", "profiles_unavailable", "profiles_invalid"):
         result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
         assert result["step_id"] == "reconfigure"
-        assert result["errors"] == {"base": "profiles_unavailable"}
+        assert result["errors"] == {"base": error}
         assert "user_id" not in entry.data
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], _CONNECTION)
     assert result["step_id"] == "reconfigure_profile"
     assert "off" in result["description_placeholders"]["profile_status"]
     assert next(iter(result["data_schema"].schema)).default is vol.UNDEFINED
+
+
+@pytest.mark.parametrize("profile_data", [{}, {"user_id": ""}, {"user_id": "family"}])
+@pytest.mark.parametrize("key", ["", "saved-secret", "new-secret"])
+async def test_confirm_connection_only_preserves_scope(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_emby_client: MagicMock,
+    profile_data: dict[str, str],
+    key: str,
+) -> None:
+    """An explicit second validation may change only approved connection fields."""
+    hass.config_entries.async_update_entry(
+        entry,
+        data={**entry.data, **profile_data, "verify_ssl": False},
+        options={
+            **entry.options,
+            "enable_discovery_sensors": False,
+            CONF_ARTWORK_ACCESS: {
+                "allow_shared_urls": False,
+                "allow_unmapped_users": False,
+                "profiles": {"ha-user": "emby-user"},
+            },
+        },
+    )
+    current_data, current_options = dict(entry.data), dict(entry.options)
+    mock_emby_client.async_get_browsing_profiles.side_effect = EmbyTimeoutError("timeout")
+    flow = await _start(hass, entry)
+    flow_id = flow["flow_id"]
+    proposal = {
+        **_CONNECTION,
+        **({"host": " new.local ", "api_key": key} if key == "new-secret" else {"api_key": key}),
+    }
+    menu = await hass.config_entries.flow.async_configure(flow_id, proposal)
+    assert menu["type"] is FlowResultType.MENU
+    assert menu["menu_options"] == [
+        "retry_profiles",
+        "confirm_connection_only",
+        "cancel_connection_only",
+    ]
+    review = await hass.config_entries.flow.async_configure(
+        flow_id, {"next_step_id": "confirm_connection_only"}
+    )
+    assert review["step_id"] == "confirm_connection_only"
+    assert review["data_schema"]({}) == {"confirm": False}
+    assert "secret" not in str(review)
+    review_text = review["description_placeholders"]
+    assert review_text["current_origin"] == "https://emby.local:443"
+    assert review_text["new_origin"] == (
+        "https://new.local:443" if key == "new-secret" else "https://emby.local:443"
+    )
+    assert (
+        "replaces" in review_text["api_key_handling"]
+        if key == "new-secret"
+        else "will not change" in review_text["api_key_handling"]
+    )
+    for value in ({}, {"confirm": False}):
+        unconfirmed = await hass.config_entries.flow.async_configure(flow_id, value)
+        assert unconfirmed["errors"] == {"confirm": "connection_confirmation_required"}
+        assert entry.data == current_data
+        assert mock_emby_client.async_get_browsing_profiles.await_count == 1
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_entry:
+        saved = await hass.config_entries.flow.async_configure(flow_id, {"confirm": True})
+    assert saved["reason"] == "connection_only_successful"
+    reload_entry.assert_called_once_with(entry.entry_id)
+    assert mock_emby_client.async_get_server_info.await_count == 2
+    assert mock_emby_client.async_get_browsing_profiles.await_count == 2
+    assert entry.data == {
+        **current_data,
+        "verify_ssl": True,
+        **({"host": "new.local", "api_key": key} if key == "new-secret" else {}),
+    }
+    assert entry.options == current_options
+    assert entry.title == "My cinema" and entry.unique_id == "test-server-id-12345"
+
+
+@pytest.mark.parametrize("choice", ["retry_profiles", "confirm_connection_only"])
+@pytest.mark.parametrize(
+    "outcome", ["restored", "empty", "denied", "invalid", "wrong_server", "before", "during"]
+)
+async def test_repair_revalidation_does_not_save_changed_prerequisites(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_emby_client: MagicMock,
+    choice: str,
+    outcome: str,
+) -> None:
+    """Retry and commit both recheck the snapshot, identity and profile state."""
+    profile_lookup = mock_emby_client.async_get_browsing_profiles
+    profile_lookup.side_effect = EmbyTimeoutError("timeout")
+    flow_id = (await _start(hass, entry))["flow_id"]
+    menu = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    assert menu["type"] is FlowResultType.MENU
+    if choice == "confirm_connection_only":
+        await hass.config_entries.flow.async_configure(flow_id, {"next_step_id": choice})
+    if outcome in {"restored", "empty"}:
+        profile_lookup.side_effect = None
+        profile_lookup.return_value = (
+            [EmbyBrowsingProfile("family", "Family")] if outcome == "restored" else []
+        )
+    elif outcome == "denied":
+        profile_lookup.side_effect = EmbyAuthenticationError("denied")
+    elif outcome == "invalid":
+        profile_lookup.side_effect = None
+        profile_lookup.return_value = [EmbyBrowsingProfile("browsing_off", "Invalid")]
+    elif outcome == "wrong_server":
+        mock_emby_client.async_get_server_info.return_value = {"Id": "other", "Version": "4.9.0.0"}
+    elif outcome == "before":
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "scan_interval": 40}
+        )
+    elif outcome == "during":
+
+        async def concurrent() -> None:
+            hass.config_entries.async_update_entry(entry, data={**entry.data, "user_id": "deleted"})
+            raise EmbyTimeoutError("timeout")
+
+        profile_lookup.side_effect = concurrent
+    with patch.object(hass.config_entries, "async_schedule_reload") as reload_entry:
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {"next_step_id": choice} if choice == "retry_profiles" else {"confirm": True}
+        )
+    reload_entry.assert_not_called()
+    if outcome in {"restored", "empty"}:
+        assert result["step_id"] == "reconfigure_profile"
+        selector = next(iter(result["data_schema"].schema.values()))
+        expected_ids = ["browsing_off", "family"] if outcome == "restored" else ["browsing_off"]
+        assert [option["value"] for option in selector.config["options"]] == expected_ids
+    else:
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {
+            "base": {
+                "denied": "profiles_denied",
+                "invalid": "profiles_invalid",
+                "wrong_server": "wrong_server",
+                "before": "configuration_changed",
+                "during": "configuration_changed",
+            }[outcome]
+        }
+    assert profile_lookup.await_count == (1 if outcome in {"wrong_server", "before"} else 2)
+
+
+async def test_retry_repeated_failure_then_cancel(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    mock_emby_client: MagicMock,
+) -> None:
+    mock_emby_client.async_get_browsing_profiles.side_effect = EmbyTimeoutError("timeout")
+    flow_id = (await _start(hass, entry))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    menu = await hass.config_entries.flow.async_configure(
+        flow_id, {"next_step_id": "retry_profiles"}
+    )
+    assert menu["type"] is FlowResultType.MENU
+    assert mock_emby_client.async_get_server_info.await_count == 2
+    assert mock_emby_client.async_get_browsing_profiles.await_count == 2
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"next_step_id": "cancel_connection_only"}
+    )
+    assert result["reason"] == "connection_only_cancelled"
+
+
+@pytest.mark.parametrize(
+    "failure", [EmbyTimeoutError("timeout"), EmbyServerError("busy", status=503)]
+)
+async def test_transient_profile_result_is_not_shared(
+    failure: EmbyServerError | EmbyTimeoutError,
+) -> None:
+    """Mutating one outcome must not change the next classification."""
+    flow = EmbyConfigFlow()
+    client = MagicMock(spec=EmbyClient)
+    client.async_get_browsing_profiles.side_effect = failure
+    first = await flow._async_refresh_reconfigure_profiles(client)
+    first["base"] = "changed_by_caller"
+    second = await flow._async_refresh_reconfigure_profiles(client)
+    assert second == {"base": "profiles_transient"}
+    assert first is not second
+
+
+async def test_malformed_503_like_result_blocks_repair(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
+) -> None:
+    """A malformed response remains a server error but never opts into repair."""
+    invalid = EmbyInvalidResponseError("malformed profiles", status=503)
+    assert isinstance(invalid, EmbyServerError)
+    mock_emby_client.async_get_browsing_profiles.side_effect = invalid
+    flow_id = (await _start(hass, entry))["flow_id"]
+    result = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "profiles_invalid"}
+
+
+@pytest.mark.parametrize("when", ["initial_lookup", "review", "profile_submit"])
+async def test_repair_menu_no_longer_applies_to_stale_entry(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock, when: str
+) -> None:
+    """Check entry changes at every entrance to the repair branch."""
+    lookup = mock_emby_client.async_get_browsing_profiles
+
+    async def concurrent() -> None:
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "scan_interval": 40}
+        )
+        raise EmbyTimeoutError("timeout")
+
+    flow_id = (await _start(hass, entry))["flow_id"]
+    if when == "initial_lookup":
+        lookup.side_effect = concurrent
+        result = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    elif when == "review":
+        lookup.side_effect = EmbyTimeoutError("timeout")
+        await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, "scan_interval": 40}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {"next_step_id": "confirm_connection_only"}
+        )
+    else:
+        lookup.return_value = [EmbyBrowsingProfile("family", "Family")]
+        await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+        lookup.side_effect = concurrent
+        result = await hass.config_entries.flow.async_configure(flow_id, {"user_id": "family"})
+    assert result["step_id"] == "reconfigure"
+    assert result["errors"] == {"base": "configuration_changed"}
+    assert "user_id" not in entry.data
+
+
+async def test_profile_submit_transient_failure_can_review_connection_only(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
+) -> None:
+    """A normal profile choice is not implicit confirmation of connection-only repair."""
+    lookup = mock_emby_client.async_get_browsing_profiles
+    lookup.side_effect = [[EmbyBrowsingProfile("family", "Family")], EmbyTimeoutError("timeout")]
+    flow_id = (await _start(hass, entry))["flow_id"]
+    await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    result = await hass.config_entries.flow.async_configure(flow_id, {"user_id": "family"})
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.flow.async_configure(
+        flow_id, {"next_step_id": "confirm_connection_only"}
+    )
+    assert result["data_schema"]({}) == {"confirm": False}
+    assert "user_id" not in entry.data
+
+
+@pytest.mark.parametrize("status", [503, 500, 403, 200])
+async def test_real_profile_endpoint_classification(
+    hass: HomeAssistant,
+    entry: MockConfigEntry,
+    status: int,
+) -> None:
+    """Only an actual HTTP 503 permits repair; invalid JSON and denied do not."""
+    session = MagicMock(closed=False)
+    info = MagicMock(status=200)
+    info.json = AsyncMock(return_value={"Id": entry.unique_id, "Version": EMBY_MIN_VERSION})
+    profiles = MagicMock(status=status)
+    profiles.json = AsyncMock(side_effect=ValueError("invalid JSON"))
+    session.request.return_value.__aenter__.side_effect = [info, profiles]
+    flow_id = (await _start(hass, entry))["flow_id"]
+    with patch(
+        "custom_components.embymedia.config_flow.async_get_clientsession", return_value=session
+    ):
+        result = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    if status == 503:
+        assert result["type"] is FlowResultType.MENU
+    else:
+        assert result["step_id"] == "reconfigure"
+        assert result["errors"] == {
+            "base": {500: "profiles_unavailable", 403: "profiles_denied", 200: "profiles_invalid"}[
+                status
+            ]
+        }
+
+
+async def test_repair_runtime_german_copy(
+    hass: HomeAssistant, entry: MockConfigEntry, mock_emby_client: MagicMock
+) -> None:
+    """Resolve the new menu, form, placeholders and confirmation in native HA."""
+    hass.config.language = "de"
+    mock_emby_client.async_get_browsing_profiles.side_effect = EmbyTimeoutError("timeout")
+    flow_id = (await _start(hass, entry))["flow_id"]
+    menu = await hass.config_entries.flow.async_configure(flow_id, _CONNECTION)
+    review = await hass.config_entries.flow.async_configure(
+        flow_id, {"next_step_id": "confirm_connection_only"}
+    )
+    translations = await async_get_translations(hass, "de", "config", {DOMAIN})
+    prefix = f"component.{DOMAIN}.config.step"
+    for choice in menu["menu_options"]:
+        assert translations[f"{prefix}.connection_repair.menu_options.{choice}"]
+    description = translations[f"{prefix}.confirm_connection_only.description"]
+    text = description.format_map(review["description_placeholders"])
+    assert "Der gespeicherte API-Schlüssel bleibt unverändert." in text
+    assert "Bibliotheksprofil, Bildzugriff und Erkennungseinstellungen bleiben unverändert." in text
+
+
+def test_connection_repair_catalog_parity() -> None:
+    """Every locale has matching new keys and description parameters."""
+    component = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN
+    formatter = Formatter()
+
+    def flatten(tree: dict[str, object], prefix: str = "") -> dict[str, set[str]]:
+        result = {}
+        for key, value in tree.items():
+            path = f"{prefix}{key}"
+            if isinstance(value, dict):
+                result.update(flatten(value, f"{path}."))
+            else:
+                assert isinstance(value, str) and value.strip(), path
+                result[path] = {field for _, field, _, _ in formatter.parse(value) if field}
+        return result
+
+    def repair_keys(path: Path) -> dict[str, set[str]]:
+        catalog = flatten(json.loads(path.read_text(encoding="utf-8")))
+        return {
+            key: fields
+            for key, fields in catalog.items()
+            if key.startswith(
+                (
+                    "common.repair_",
+                    "config.step.connection_repair.",
+                    "config.step.confirm_connection_only.",
+                    "config.abort.connection_only_",
+                )
+            )
+            or key
+            in {
+                "config.error.connection_confirmation_required",
+                "config.error.profiles_denied",
+                "config.error.profiles_invalid",
+            }
+        }
+
+    base = repair_keys(component / "strings.json")
+    assert len(base) == 17
+    for path in (component / "translations").glob("*.json"):
+        assert repair_keys(path) == base, path.stem
 
 
 async def test_unverified_server_blocks_profile_selection(
@@ -289,7 +630,7 @@ async def test_ipv6_connection_still_checks_version_and_profile_access(
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], attempted)
     assert result["errors"] == {"base": "unsupported_version"}
     result = await hass.config_entries.flow.async_configure(flow["flow_id"], attempted)
-    assert result["errors"] == {"api_key": "invalid_auth"}
+    assert result["errors"] == {"base": "profiles_denied"}
 
 
 @pytest.mark.parametrize("method", ["request", "post", "post_json", "delete"])

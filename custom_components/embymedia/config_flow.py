@@ -5,7 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from ipaddress import IPv6Address
-from typing import cast
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final, cast
 
 import voluptuous as vol
 from homeassistant.config_entries import (
@@ -91,15 +92,27 @@ from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
     EmbyError,
+    EmbyInvalidResponseError,
     EmbyInvalidServerInfoError,
+    EmbyServerError,
     EmbySSLError,
     EmbyTimeoutError,
 )
+
+if TYPE_CHECKING:
+    from datetime import datetime
 
 _LOGGER = logging.getLogger(__name__)
 _NO_BROWSING_PROFILE = "browsing_off"
 _HOSTNAME = re.compile(r"[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*\.?", re.ASCII)
 _RECONFIGURE_FIELDS = (CONF_HOST, CONF_PORT, CONF_SSL, CONF_VERIFY_SSL, CONF_API_KEY)
+_TRANSIENT_PROFILES: Final = MappingProxyType({"base": "profiles_transient"})
+_REPAIR_COPY = {
+    "key_retained": "The saved API key will not change.",
+    "key_replaced": "A replacement API key was entered and validated. Saving replaces the saved key.",
+    "verify_on": "On",
+    "verify_off": "Off",
+}
 _PROFILE_STATUS_FALLBACKS = {
     "missing": "The previous profile is no longer available. Choose an available profile or turn browsing off.",
     "off": "Browsing is off. Choose a profile or select No browsing profile to keep it off.",
@@ -179,6 +192,7 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._selected_user_id: str = ""
         self._reconfigure_input: EmbyConfigFlowUserInput | None = None
         self._reconfigure_original: tuple[object, ...] = ()
+        self._reconfigure_modified_at: datetime | None = None
         self._reconfigure_profiles: list[SelectOptionDict] = []
 
     async def async_step_user(
@@ -801,10 +815,14 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
                     "api_key": api_key or entry.data[CONF_API_KEY],
                 }
                 original = _reconfigure_snapshot(entry)
+                modified_at = entry.modified_at
                 errors = await self._async_check_reconfigure(candidate, entry.unique_id)
-                if not errors:
+                if not errors or errors == _TRANSIENT_PROFILES:
                     self._reconfigure_input = candidate
                     self._reconfigure_original = original
+                    self._reconfigure_modified_at = modified_at
+                    if errors:
+                        return await self.async_step_connection_repair()
                     return await self.async_step_reconfigure_profile()
 
         return self.async_show_form(
@@ -863,16 +881,128 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             profiles = await client.async_get_browsing_profiles()
         except EmbyAuthenticationError:
-            return {CONF_API_KEY: "invalid_auth"}
+            return {"base": "profiles_denied"}
+        except EmbyInvalidResponseError:
+            # Catch this subclass before EmbyServerError: malformed data never permits repair.
+            return {"base": "profiles_invalid"}
+        except EmbyTimeoutError:
+            return _TRANSIENT_PROFILES.copy()
+        except EmbyServerError as err:
+            # Only HTTP 503 and request timeouts qualify; other failures stay blocked.
+            return (
+                _TRANSIENT_PROFILES.copy()
+                if err.status == 503
+                else {"base": "profiles_unavailable"}
+            )
         except EmbyError:
             return {"base": "profiles_unavailable"}
         if any(profile.user_id == _NO_BROWSING_PROFILE for profile in profiles):
-            return {"base": "profiles_unavailable"}
+            return {"base": "profiles_invalid"}
 
         self._reconfigure_profiles = [
             {"value": profile.user_id, "label": profile.name} for profile in profiles
         ]
         return {}
+
+    async def async_step_connection_repair(
+        self, _user_input: dict[str, object] | None = None
+    ) -> ConfigFlowResult:
+        """Offer retry, explicit review, or cancel after a transient profile failure."""
+        if self._get_reconfigure_entry().modified_at != self._reconfigure_modified_at:
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        return self.async_show_menu(
+            step_id="connection_repair",
+            menu_options=["retry_profiles", "confirm_connection_only", "cancel_connection_only"],
+        )
+
+    async def async_step_retry_profiles(
+        self, _user_input: dict[str, object] | None = None
+    ) -> ConfigFlowResult:
+        """Repeat authentication, identity and profile checks without saving."""
+        return await self._async_recheck_connection_repair(confirmed=False)
+
+    async def async_step_cancel_connection_only(
+        self, _user_input: dict[str, object] | None = None
+    ) -> ConfigFlowResult:
+        """Discard the pending repair without applying any settings."""
+        self._reconfigure_input = None
+        return self.async_abort(reason="connection_only_cancelled")
+
+    async def async_step_confirm_connection_only(
+        self, user_input: dict[str, object] | None = None
+    ) -> ConfigFlowResult:
+        """Describe the exact connection changes and require positive confirmation."""
+        candidate = self._reconfigure_input
+        assert candidate is not None
+        entry = self._get_reconfigure_entry()
+        if entry.modified_at != self._reconfigure_modified_at:
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        if user_input is not None and user_input.get("confirm") is True:
+            return await self._async_recheck_connection_repair(confirmed=True)
+
+        translations = await async_get_translations(
+            self.hass, self.hass.config.language, "common", {DOMAIN}
+        )
+        copy = {
+            key: translations.get(f"component.{DOMAIN}.common.repair_{key}", fallback)
+            for key, fallback in _REPAIR_COPY.items()
+        }
+        current_scheme = "https" if entry.data.get(CONF_SSL, DEFAULT_SSL) else "http"
+        new_scheme = "https" if candidate["ssl"] else "http"
+        current_host = normalize_host(entry.data[CONF_HOST])
+        current_port = int(entry.data.get(CONF_PORT, DEFAULT_PORT))
+        current_verify = entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+        return self.async_show_form(
+            step_id="confirm_connection_only",
+            data_schema=vol.Schema({vol.Required("confirm", default=False): bool}),
+            errors={"confirm": "connection_confirmation_required"}
+            if user_input is not None
+            else {},
+            description_placeholders={
+                "current_origin": f"{current_scheme}://{current_host}:{current_port}",
+                "new_origin": f"{new_scheme}://{candidate['host']}:{candidate['port']}",
+                "current_verify": copy["verify_on" if current_verify else "verify_off"],
+                "new_verify": copy["verify_on" if candidate[CONF_VERIFY_SSL] else "verify_off"],
+                "api_key_handling": copy[
+                    "key_retained"
+                    if candidate[CONF_API_KEY] == entry.data[CONF_API_KEY]
+                    else "key_replaced"
+                ],
+            },
+            last_step=True,
+        )
+
+    async def _async_recheck_connection_repair(self, *, confirmed: bool) -> ConfigFlowResult:
+        """Commit only when the unmodified entry still meets all repair prerequisites."""
+        candidate = self._reconfigure_input
+        assert candidate is not None
+        entry = self._get_reconfigure_entry()
+        if entry.modified_at != self._reconfigure_modified_at:
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        errors = await self._async_check_reconfigure(candidate, entry.unique_id)
+        entry = self._get_reconfigure_entry()
+        if entry.modified_at != self._reconfigure_modified_at:
+            return await self._async_restart_reconfigure({"base": "configuration_changed"})
+        if not errors:
+            # Both a restored list and a valid empty list use the normal selection step.
+            return await self.async_step_reconfigure_profile()
+        if errors != _TRANSIENT_PROFILES:
+            return await self._async_restart_reconfigure(errors)
+        if not confirmed:
+            return await self.async_step_connection_repair()
+
+        data_updates: dict[str, object] = {
+            CONF_HOST: candidate["host"],
+            CONF_PORT: candidate["port"],
+            CONF_SSL: candidate["ssl"],
+            CONF_VERIFY_SSL: candidate["verify_ssl"],
+        }
+        if candidate[CONF_API_KEY] != entry.data[CONF_API_KEY]:
+            data_updates[CONF_API_KEY] = candidate[CONF_API_KEY]
+        self._reconfigure_input = None
+        return self.async_update_reload_and_abort(
+            entry, data_updates=data_updates, reason="connection_only_successful"
+        )
 
     async def async_step_reconfigure_profile(
         self, user_input: dict[str, str] | None = None
@@ -899,6 +1029,8 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
             if _reconfigure_snapshot(entry) != self._reconfigure_original:
                 return await self._async_restart_reconfigure({"base": "configuration_changed"})
             if refresh_errors:
+                if refresh_errors == _TRANSIENT_PROFILES:
+                    return await self.async_step_connection_repair()
                 return await self._async_restart_reconfigure(refresh_errors)
             if not errors:
                 # Empty data overrides stale IDs in existing options without changing them.
@@ -956,6 +1088,7 @@ class EmbyConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _async_restart_reconfigure(self, errors: dict[str, str]) -> ConfigFlowResult:
         """Discard stale credentials and present the current connection settings."""
         self._reconfigure_input = None
+        self._reconfigure_modified_at = None
         self._reconfigure_profiles = []
         return await self.async_step_reconfigure(prior_errors=errors)
 

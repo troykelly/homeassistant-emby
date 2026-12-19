@@ -29,6 +29,7 @@ from custom_components.embymedia.const import (
 from custom_components.embymedia.exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidResponseError,
     EmbyServerError,
 )
 from tests.ha_test_support import MockConfigEntry
@@ -393,6 +394,8 @@ class TestSetupEntry:
         [
             EmbyConnectionError("Connection refused"),
             EmbyServerError("Invalid Emby server information"),
+            EmbyServerError("Service unavailable", status=503),
+            EmbyInvalidResponseError("Server returned invalid JSON"),
         ],
     )
     async def test_setup_entry_connection_failure(

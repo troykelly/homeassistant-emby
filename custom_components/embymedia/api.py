@@ -35,6 +35,7 @@ from .const import (
 from .exceptions import (
     EmbyAuthenticationError,
     EmbyConnectionError,
+    EmbyInvalidResponseError,
     EmbyInvalidServerInfoError,
     EmbyNotFoundError,
     EmbyServerError,
@@ -153,13 +154,13 @@ class EmbyBrowsingProfile:
 def _parse_browsing_profiles(value: object) -> list[EmbyBrowsingProfile]:
     """Read the whole profile list, rejecting ambiguous or malformed results."""
     if not isinstance(value, list):
-        raise EmbyServerError("Invalid Emby browsing profiles: expected an array")
+        raise EmbyInvalidResponseError("Invalid Emby browsing profiles: expected an array")
     records: list[object] = value
     profiles: list[EmbyBrowsingProfile] = []
     seen: set[str] = set()
     for record in records:
         if not isinstance(record, dict):
-            raise EmbyServerError("Invalid Emby browsing profiles: expected a user object")
+            raise EmbyInvalidResponseError("Invalid Emby browsing profiles: expected a user object")
         fields: dict[str, object] = record
         user_id = fields.get("Id")
         name = fields.get("Name")
@@ -170,16 +171,22 @@ def _parse_browsing_profiles(value: object) -> list[EmbyBrowsingProfile]:
             or user_id != user_id.strip()
             or user_id in seen
         ):
-            raise EmbyServerError("Invalid Emby browsing profiles: malformed or duplicate user ID")
+            raise EmbyInvalidResponseError(
+                "Invalid Emby browsing profiles: malformed or duplicate user ID"
+            )
         if not isinstance(name, str) or not name.strip():
-            raise EmbyServerError("Invalid Emby browsing profiles: missing user name")
+            raise EmbyInvalidResponseError("Invalid Emby browsing profiles: missing user name")
         if not isinstance(policy_value, dict):
-            raise EmbyServerError("Invalid Emby browsing profiles: expected a user policy object")
+            raise EmbyInvalidResponseError(
+                "Invalid Emby browsing profiles: expected a user policy object"
+            )
         policy: dict[str, object] = policy_value
         disabled = policy.get("IsDisabled", False)
         system = policy.get("IsSystemUser", False)
         if not isinstance(disabled, bool) or not isinstance(system, bool):
-            raise EmbyServerError("Invalid Emby browsing profiles: expected boolean policy flags")
+            raise EmbyInvalidResponseError(
+                "Invalid Emby browsing profiles: expected boolean policy flags"
+            )
         seen.add(user_id)
         if not (disabled or system):
             profiles.append(EmbyBrowsingProfile(user_id, name))
@@ -500,7 +507,9 @@ class EmbyClient:
 
                 if response.status >= 500:
                     is_error = True
-                    raise EmbyServerError(f"Server error: {response.status} {response.reason}")
+                    raise EmbyServerError(
+                        f"Server error: {response.status} {response.reason}", status=response.status
+                    )
 
                 response.raise_for_status()
 
@@ -514,7 +523,7 @@ class EmbyClient:
                         err,
                     )
                     is_error = True
-                    raise EmbyServerError(f"Server returned invalid JSON: {err}") from err
+                    raise EmbyInvalidResponseError(f"Server returned invalid JSON: {err}") from err
 
         except aiohttp.ClientSSLError as err:
             is_error = True
@@ -561,7 +570,7 @@ class EmbyClient:
             if err.status == 404:
                 raise EmbyNotFoundError(f"Resource not found: {endpoint}") from err
             if err.status >= 500:
-                raise EmbyServerError(f"Server error: {err.status}") from err
+                raise EmbyServerError(f"Server error: {err.status}", status=err.status) from err
             raise EmbyConnectionError(f"HTTP error: {err.status}") from err
 
         except aiohttp.ClientError as err:

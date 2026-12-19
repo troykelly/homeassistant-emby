@@ -19,7 +19,11 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 
 from custom_components.embymedia.api import EmbyClient
-from custom_components.embymedia.exceptions import EmbyNotFoundError, EmbyServerError
+from custom_components.embymedia.exceptions import (
+    EmbyInvalidResponseError,
+    EmbyNotFoundError,
+    EmbyServerError,
+)
 
 
 @dataclass
@@ -184,7 +188,7 @@ class TestYearsProbePolicy:
             if endpoint.startswith("/Years"):
                 calls += 1
                 if calls == 1:
-                    raise EmbyServerError("Server returned invalid JSON")
+                    raise EmbyInvalidResponseError("Server returned invalid JSON")
                 return {"Items": [{"Name": "2022"}]}
             return {"Items": [], "TotalRecordCount": 0}
 

@@ -50,7 +50,11 @@
     "browse_tv_shows": "Сериалы",
     "browse_unknown": "Неизвестно",
     "browse_video": "Видео",
-    "browse_year": "Год"
+    "browse_year": "Год",
+    "repair_key_retained": "Сохранённый ключ API не изменится.",
+    "repair_key_replaced": "Новый ключ API введён и проверен. При сохранении он заменит текущий ключ.",
+    "repair_verify_on": "Включена",
+    "repair_verify_off": "Отключена"
   },
   "exceptions": {
     "browse_profile_absent": {
@@ -183,6 +187,22 @@
           "prefix_remote": "When enabled, remote control devices will have 'Emby' prefix",
           "prefix_button": "When enabled, server action buttons will have 'Emby' prefix"
         }
+      },
+      "connection_repair": {
+        "title": "Список профилей временно недоступен",
+        "description": "Соединение установлено с тем же сервером Emby, но список профилей временно недоступен. Ничего не сохранено.",
+        "menu_options": {
+          "retry_profiles": "Запросить профили повторно",
+          "confirm_connection_only": "Проверить исправление только подключения",
+          "cancel_connection_only": "Отмена"
+        }
+      },
+      "confirm_connection_only": {
+        "title": "Проверить исправление только подключения",
+        "description": "Подключение: {current_origin} → {new_origin}. Проверка сертификата: {current_verify} → {new_verify}. {api_key_handling}\n\nПрофиль просмотра, доступ к изображениям и настройки рекомендаций не изменятся. Функции, зависящие от профиля, могут остаться недоступными.",
+        "data": {
+          "confirm": "Подтверждаю изменения подключения."
+        }
       }
     },
     "error": {
@@ -199,13 +219,18 @@
       "timeout": "Connection timed out. The server may be unreachable or slow to respond.",
       "ssl_error": "SSL certificate verification failed. Enable 'Verify SSL Certificate' option or check your certificate.",
       "unsupported_version": "This Emby server version is not supported. Please upgrade to version 4.9.1.90 or later.",
-      "unknown": "An unexpected error occurred. Please check the logs for details."
+      "unknown": "An unexpected error occurred. Please check the logs for details.",
+      "connection_confirmation_required": "Подтвердите изменения подключения, чтобы продолжить.",
+      "profiles_invalid": "Сервер не вернул корректный список профилей. Проверьте сервер или прокси и повторите попытку. Настройки не изменены.",
+      "profiles_denied": "Сервер отказал в доступе к списку профилей. Проверьте права ключа API Emby. Настройки не изменены."
     },
     "abort": {
       "reconfigure_successful": "Подключение к Emby и профиль для просмотра обновлены.",
       "already_configured": "This Emby server is already configured",
       "reauth_successful": "Re-authentication successful",
-      "unsupported_version": "This Emby server version is not supported"
+      "unsupported_version": "This Emby server version is not supported",
+      "connection_only_successful": "Настройки подключения обновлены. Профиль просмотра, доступ к изображениям и настройки рекомендаций не изменены.",
+      "connection_only_cancelled": "Перенастройка отменена. Настройки не изменены."
     }
   },
   "entity": {
