@@ -189,6 +189,14 @@ the item (for example "Unsupported media ... transcoding is not available for it
 Direct Play, the Max Video Bitrate, or the Video Container, or check the item on the server.
 
 The Max Audio Bitrate is sent as `MaxAudioBitRate` for audio tracks only.
+Playing audio from Emby Media Source through Home Assistant requires an enabled
+Emby browsing profile selected for that server. This applies even when Emby has
+no active playback or controllable players, because its universal audio endpoint
+requires a user. If no profile is selected, or it has been removed or disabled,
+open Settings → Devices & services → Emby Media, then use the server entry's
+Reconfigure option to choose an available profile. The integration verifies the
+selected profile before generating the stream URL and never substitutes another
+session's user or switches to a static audio stream that ignores negotiation.
 
 **Emby player audio attributes:** `audio_codec`, `audio_channel_layout` and
 `audio_display_title` describe the selected **source audio track** in the current

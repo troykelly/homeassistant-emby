@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.media_source import MediaSourceItem
@@ -37,7 +37,10 @@ class TestAudioUniversalEndpoint:
             "/api/embymedia/stream/s/audio/audio-item-456?authSig=x"
         )
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
 
         # Patch _get_coordinator to return our mock
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
@@ -66,7 +69,10 @@ class TestAudioUniversalEndpoint:
         mock_coordinator = MagicMock()
         mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
         item = create_media_item("server-123/track/item-789")
@@ -87,7 +93,10 @@ class TestAudioUniversalEndpoint:
         mock_coordinator = MagicMock()
         mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
         item = create_media_item("server-123/track/item-789")
@@ -107,7 +116,10 @@ class TestAudioUniversalEndpoint:
         mock_coordinator = MagicMock()
         mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
         item = create_media_item("server-123/audio/item-789")
@@ -131,7 +143,10 @@ class TestAudioContainerNegotiation:
         mock_coordinator = MagicMock()
         mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
         item = create_media_item("server-123/track/item-789")
@@ -155,7 +170,10 @@ class TestAudioContainerNegotiation:
         mock_coordinator = MagicMock()
         mock_coordinator.get_stream_url.return_value = "/api/embymedia/stream/s/audio/i?authSig=x"
         mock_coordinator.config_entry.options = {}
-        mock_coordinator.config_entry.data = {}  # unscoped: no configured user
+        mock_coordinator.config_entry.data = {"user_id": "user-123"}
+        mock_coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         media_source._get_coordinator = MagicMock(return_value=mock_coordinator)
 
         item = create_media_item("server-123/track/item-789")

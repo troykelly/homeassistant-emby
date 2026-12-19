@@ -20,6 +20,7 @@ from homeassistant.components.media_player.browse_media import (
     SearchMedia,
     SearchMediaQuery,
 )
+from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.components.media_source import (
     BrowseMediaSource,
     MediaSource,
@@ -2908,10 +2909,17 @@ class EmbyMediaSource(MediaSource):
 
         # Generate stream URL based on content type
         if content_type in ("track", "audio"):
-            # Use universal audio endpoint for better compatibility
+            # Emby's universal audio endpoint requires a valid user even with
+            # no active playback or controllable clients.
+            try:
+                user_id = await async_require_browse_profile(coordinator, self.hass)
+                if get_configured_user_id(coordinator.config_entry) != user_id:
+                    raise await async_browse_error(self.hass, "browse_profile_unverified")
+            except BrowseError as err:
+                raise Unresolvable(str(err)) from err
+
             device_id = get_ha_device_id(self.hass)
             play_session_id = generate_play_session_id()
-            user_id = await self._async_get_user_id(coordinator)
 
             params = {
                 "DeviceId": device_id,
@@ -2919,9 +2927,8 @@ class EmbyMediaSource(MediaSource):
                 "TranscodingContainer": "mp3",
                 "AudioCodec": "mp3",
                 "PlaySessionId": play_session_id,
+                "UserId": user_id,
             }
-            if user_id is not None:
-                params["UserId"] = user_id
             max_audio_bitrate = coordinator.config_entry.options.get(CONF_MAX_AUDIO_BITRATE)
             if max_audio_bitrate:
                 # Issue #345: the configured audio bitrate (kbps) caps the request in bps.

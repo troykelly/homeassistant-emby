@@ -12,10 +12,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.components.media_player.errors import BrowseError
-from homeassistant.components.media_source import MediaSourceItem
+from homeassistant.components.media_source import MediaSourceItem, Unresolvable
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
+from custom_components.embymedia.exceptions import EmbyServerError
 from tests.ha_test_support import MockConfigEntry
 
 USER_A = "user-a"
@@ -259,18 +260,21 @@ class TestConfiguredUserSourceConsistency340Media:
         ]
 
 
-class TestAudioUnscopedRequest340:
-    """Unscoped audio resolution must not send a user identity."""
+class TestAudioResolutionProfile:
+    """Universal audio requires a freshly verified profile, not a session user."""
 
     @pytest.mark.asyncio
-    async def test_unscoped_audio_request_has_no_user_id(self, hass: HomeAssistant) -> None:
-        """Unscoped entry -> the universal audio URL carries no UserId."""
+    @pytest.mark.parametrize("sessions", [{}, {"dev-b": MagicMock(user_id=USER_B)}])
+    async def test_unscoped_audio_is_not_resolved(
+        self, hass: HomeAssistant, sessions: dict[str, MagicMock]
+    ) -> None:
+        """Do not issue an unusable URL or borrow a user when no profile is selected."""
         from custom_components.embymedia.media_source import EmbyMediaSource
 
         entry = _make_entry(hass, {})
         coordinator = _make_coordinator(
             entry,
-            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            sessions=sessions,
             views_by_user={},
             users=[],
         )
@@ -279,20 +283,63 @@ class TestAudioUnscopedRequest340:
         media_source = EmbyMediaSource(hass)
         media_source.register_session = MagicMock()  # type: ignore[method-assign]
         item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/track/track-1", None)
-        await media_source.async_resolve_media(item)
+        with pytest.raises(Unresolvable, match="Reconfigure"):
+            await media_source.async_resolve_media(item)
 
-        params = coordinator.get_stream_url.call_args.args[2]
-        assert "UserId" not in params
+        coordinator.get_stream_url.assert_not_called()
+        media_source.register_session.assert_not_called()
+        coordinator.client.async_get_users.assert_not_awaited()
 
-    @pytest.mark.asyncio
-    async def test_configured_user_resolve_uses_a_while_b_active(self, hass: HomeAssistant) -> None:
-        """AC: configured A resolves audio as A while B is the active session."""
+    @pytest.mark.parametrize("state", ["deleted", "disabled", "malformed", "failed", "changed"])
+    async def test_unverified_audio_is_not_resolved(self, hass: HomeAssistant, state: str) -> None:
+        """Reject unavailable or stale verification before signing or tracking a stream."""
         from custom_components.embymedia.media_source import EmbyMediaSource
 
         entry = _make_entry(hass, {CONF_USER_ID: USER_A})
+        coordinator = _make_coordinator(entry, {}, {}, [{"Id": USER_A}])
+        get_users = coordinator.client.async_get_users
+        if state == "deleted":
+            get_users.return_value = []
+        elif state == "disabled":
+            get_users.return_value = [{"Id": USER_A, "Policy": {"IsDisabled": True}}]
+        elif state == "malformed":
+            get_users.return_value = [{"Id": USER_A}]
+        elif state == "failed":
+            get_users.side_effect = EmbyServerError("private upstream detail")
+        else:
+
+            async def change_profile(*, coalesce: bool = False) -> object:
+                hass.config_entries.async_update_entry(
+                    entry, data={**entry.data, CONF_USER_ID: USER_B}
+                )
+                return get_users.return_value
+
+            get_users.side_effect = change_profile
+
+        media_source = EmbyMediaSource(hass)
+        media_source.register_session = MagicMock()  # type: ignore[method-assign]
+        item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/audio/track-1", None)
+        match = "Reconfigure" if state in {"deleted", "disabled"} else "Could not verify"
+        with pytest.raises(Unresolvable, match=match) as error:
+            await media_source.async_resolve_media(item)
+        assert "private upstream detail" not in str(error.value)
+        assert USER_A not in str(error.value)
+        get_users.assert_awaited_once_with(coalesce=True)
+        coordinator.get_stream_url.assert_not_called()
+        media_source.register_session.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("sessions", [{}, {"dev-b": MagicMock(user_id=USER_B)}])
+    async def test_configured_user_resolve_uses_a(
+        self, hass: HomeAssistant, sessions: dict[str, MagicMock]
+    ) -> None:
+        """Headless and other-user-active cases both retain profile A and the bitrate cap."""
+        from custom_components.embymedia.media_source import EmbyMediaSource
+
+        entry = _make_entry(hass, {CONF_USER_ID: USER_A}, {"max_audio_bitrate": "256"})
         coordinator = _make_coordinator(
             entry,
-            sessions={"dev-b": MagicMock(user_id=USER_B)},
+            sessions=sessions,
             views_by_user={},
             users=[{"Id": USER_A, "Name": "A"}],
         )
@@ -305,6 +352,8 @@ class TestAudioUnscopedRequest340:
 
         params = coordinator.get_stream_url.call_args.args[2]
         assert params["UserId"] == USER_A
+        assert params["MaxAudioBitRate"] == "256000"
+        coordinator.client.async_get_users.assert_awaited_once_with(coalesce=True)
 
 
 class TestVideoResolveScoped401:

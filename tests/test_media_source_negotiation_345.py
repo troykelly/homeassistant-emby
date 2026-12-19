@@ -334,7 +334,12 @@ class TestAudioBitrateSetting:
     @pytest.mark.asyncio
     async def test_max_audio_bitrate_is_sent_in_bits_per_second(self) -> None:
         """A 256 kbps setting becomes MaxAudioBitRate=256000 on the audio stream."""
-        coordinator = _coordinator({"max_audio_bitrate": 256}, _playback_info())
+        coordinator = _coordinator(
+            {"max_audio_bitrate": 256}, _playback_info(), data={"user_id": USER_A}
+        )
+        coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": USER_A, "Policy": {"IsDisabled": False}}]
+        )
         media_source = _resolver(coordinator)
         item = MediaSourceItem(MagicMock(), DOMAIN, f"{SERVER_ID}/track/track-1", None)
 
@@ -346,7 +351,10 @@ class TestAudioBitrateSetting:
     @pytest.mark.asyncio
     async def test_audio_has_no_bitrate_cap_when_unset(self) -> None:
         """Without the setting the audio request carries no MaxAudioBitRate."""
-        coordinator = _coordinator({}, _playback_info())
+        coordinator = _coordinator({}, _playback_info(), data={"user_id": USER_A})
+        coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": USER_A, "Policy": {"IsDisabled": False}}]
+        )
         media_source = _resolver(coordinator)
         item = MediaSourceItem(MagicMock(), DOMAIN, f"{SERVER_ID}/track/track-1", None)
 

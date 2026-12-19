@@ -72,15 +72,18 @@ class TestBoundedRegistry:
         source = _source(hass)
         coordinator = _coordinator()
         coordinator.config_entry.options = {}
-        coordinator.config_entry.data = {}
+        coordinator.config_entry.data = {"user_id": "user-123"}
         coordinator.get_stream_url = MagicMock(return_value="/stream")
-        coordinator.client.async_get_users = AsyncMock(return_value=[])
+        coordinator.client.async_get_users = AsyncMock(
+            return_value=[{"Id": "user-123", "Policy": {"IsDisabled": False}}]
+        )
         source._get_coordinator = MagicMock(return_value=coordinator)  # type: ignore[method-assign]
         item = MediaSourceItem(hass, DOMAIN, f"{SERVER_ID}/track/track-1", None)
 
         for _ in range(200):
             await source.async_resolve_media(item)
 
+        assert coordinator.client.async_get_users.await_count == 200
         assert len(source.get_active_sessions(ENTRY_A)) <= MAX_TRACKED_SESSIONS_PER_ENTRY
 
 
