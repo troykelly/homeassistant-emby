@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Protocol
@@ -22,6 +23,7 @@ from homeassistant.components.media_player.browse_media import (
     SearchMediaQuery,
 )
 from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.components.media_source.const import URI_SCHEME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -52,15 +54,20 @@ from .browse import (
 )
 from .entity import EmbyEntity
 from .exceptions import EmbyError
+from .media_source import parse_identifier
 from .models import MediaType as EmbyMediaType
 
 if TYPE_CHECKING:
     from .const import EmbyConfigEntry, EmbyLibraryItem, EmbyPerson
 
-from .const import EmbyBrowseItem, get_configured_user_id
+from .const import DOMAIN, EmbyBrowseItem, get_configured_user_id
 from .coordinator import SESSION_DISCOVERY_CONTEXT, EmbyDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Native Emby IDs are opaque tokens, not routes or comma-separated lists.
+_PLAY_ITEM_ID = re.compile(r"[A-Za-z0-9_-]+")
+_PLAY_ROUTE_ID_COUNTS = {"item": 1, "album": 1, "playlist": 1, "season": 2}
 
 # Limit concurrent service calls to prevent overwhelming the Emby server
 # Value of 1 means only one service action at a time per entity
@@ -865,7 +872,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
 
         Args:
             media_type: Type of media to play.
-            media_id: Media ID, may be encoded as type:id from browse.
+            media_id: Emby item ID, player browse route, or native Media Source URI.
             enqueue: Enqueue behavior (play, add, next, replace).
             **kwargs: Additional arguments (unused).
         """
@@ -873,11 +880,7 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         if session is None:
             return
 
-        route_type = media_id.partition(":")[0]
-        if route_type == PLAYER_PAGE_ROUTE:
-            raise HomeAssistantError("Browse pages are not playable")
-        if route_type in VIRTUAL_FOLDERS or route_type in FLAT_LIBRARY_FOLDERS:
-            raise HomeAssistantError("Browse folders are not playable")
+        content_type, ids = self._parse_play_media_id(media_id)
 
         # Determine the play command based on enqueue option
         play_command = "PlayNow"
@@ -887,15 +890,12 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             play_command = "PlayNext"
         # PLAY and REPLACE both use PlayNow
 
-        # Parse the content ID format
-        if ":" in media_id:
-            content_type, ids = decode_content_id(media_id)
-        else:
-            content_type = "item"
-            ids = [media_id]
-
         # Handle container types (albums, seasons, playlists)
         item_ids = await self._resolve_play_media_ids(content_type, ids)
+        if not item_ids:
+            raise HomeAssistantError("Emby selection has no playable items")
+        if any(not _PLAY_ITEM_ID.fullmatch(item_id) for item_id in item_ids):
+            raise HomeAssistantError("Emby selection contains an invalid item ID")
 
         await self.coordinator.client.async_play_items(
             session.session_id,
@@ -903,6 +903,38 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             start_position_ticks=0,
             play_command=play_command,
         )
+
+    def _parse_play_media_id(self, media_id: str) -> tuple[str, list[str]]:
+        """Translate a local selector without resolving it to a stream URL."""
+        if media_id.startswith(URI_SCHEME):
+            domain, _, identifier = media_id.removeprefix(URI_SCHEME).partition("/")
+            if domain != DOMAIN:
+                raise HomeAssistantError("Only Emby Media Source selections are playable")
+            server_id, source_type, item_id = parse_identifier(identifier)
+            if server_id != self.coordinator.server_id:
+                raise HomeAssistantError("Media Source selection is not from this Emby server")
+            if source_type in {"album", "musicalbum", "playlist"}:
+                content_type = "album" if source_type == "musicalbum" else source_type
+            elif source_type is not None and (
+                source_type == "track" or can_play_emby_type(source_type)
+            ):
+                content_type = "item"
+            else:
+                raise HomeAssistantError("Media Source selection is not playable on Emby")
+            ids = [item_id or ""]
+        else:
+            route, ids = decode_content_id(media_id)
+            content_type, ids = (route, ids) if ids else ("item", [media_id])
+            if route == PLAYER_PAGE_ROUTE:
+                raise HomeAssistantError("Browse pages are not playable")
+            if route in VIRTUAL_FOLDERS or route in FLAT_LIBRARY_FOLDERS:
+                raise HomeAssistantError("Browse folders are not playable")
+
+        if len(ids) != _PLAY_ROUTE_ID_COUNTS.get(content_type) or any(
+            not _PLAY_ITEM_ID.fullmatch(item_id) for item_id in ids
+        ):
+            raise HomeAssistantError("Invalid Emby media ID")
+        return content_type, ids
 
     async def _resolve_play_media_ids(self, content_type: str, ids: list[str]) -> list[str]:
         """Resolve content type and IDs to playable item IDs.
@@ -917,37 +949,32 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         Returns:
             List of playable item IDs.
         """
-        user_id = get_configured_user_id(self.coordinator.config_entry)
-        if user_id is None:
-            return ids
-        await self._async_ensure_user_exists(user_id)
-
         coordinator: EmbyDataUpdateCoordinator = self.coordinator
+        user_id = await async_require_browse_profile(coordinator, self.hass)
+        self._require_current_play_profile(user_id)
         client = coordinator.client
 
         if content_type == "album" and len(ids) == 1:
             # Get all tracks from the album
-            album_id = ids[0]
-            tracks = await client.async_get_album_tracks(user_id, album_id)
-            return [track["Id"] for track in tracks]
-
-        if content_type == "season" and len(ids) >= 2:
+            items = await client.async_get_album_tracks(user_id, ids[0])
+        elif content_type == "season" and len(ids) == 2:
             # Get all episodes from the season
-            series_id = ids[0]
-            season_id = ids[1]
-            episodes = await client.async_get_episodes(user_id, series_id, season_id)
-            return [episode["Id"] for episode in episodes]
-
-        if content_type == "playlist" and len(ids) == 1:
+            items = await client.async_get_episodes(user_id, ids[0], ids[1])
+        elif content_type == "playlist" and len(ids) == 1:
             # Get all items from the playlist
-            playlist_id = ids[0]
-            items = await client.async_get_playlist_items(user_id, playlist_id)
-            return [item["Id"] for item in items]
+            items = await client.async_get_playlist_items(user_id, ids[0])
+        else:
+            return ids[:1]
 
-        # Default: return the first ID as a single item
-        if ids:
-            return [ids[0]]
-        return []
+        self._require_current_play_profile(user_id)
+        return [item["Id"] for item in items]
+
+    def _require_current_play_profile(self, user_id: str) -> None:
+        """Do not dispatch with a profile changed during verification or expansion."""
+        if get_configured_user_id(self.coordinator.config_entry) != user_id:
+            raise HomeAssistantError(
+                "The configured Emby profile changed during playback selection"
+            )
 
     async def async_search_media(
         self,

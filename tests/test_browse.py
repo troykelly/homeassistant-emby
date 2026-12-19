@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 from homeassistant.components.media_player import (
+    DATA_COMPONENT,
     MediaClass,
     MediaPlayerEntityFeature,
     MediaType,
@@ -13,7 +14,10 @@ from homeassistant.components.media_player import (
 from homeassistant.components.media_player.browse_media import BrowseMedia
 from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.setup import async_setup_component
 
+from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.browse import (
     BROWSE_PAGE_SIZE,
     decode_content_id,
@@ -215,6 +219,7 @@ def mock_coordinator_for_browse(hass: HomeAssistant) -> MagicMock:
     client.async_get_items = AsyncMock()
     client.async_get_seasons = AsyncMock()
     client.async_get_episodes = AsyncMock()
+    client.async_get_album_tracks = AsyncMock()
     coordinator.client = client
     coordinator.get_image_url = MagicMock(return_value="http://emby:8096/image.jpg")
 
@@ -747,27 +752,263 @@ class TestAsyncPlayMedia:
         mock_coordinator_for_browse: MagicMock,
         mock_session_with_user: MagicMock,
     ) -> None:
-        """Test play media extracts empty ID when content ID has trailing colon."""
+        """An empty encoded ID must not reach the play command."""
         from custom_components.embymedia.media_player import EmbyMediaPlayer
 
         mock_coordinator_for_browse.get_session.return_value = mock_session_with_user
         mock_coordinator_for_browse.client.async_play_items = AsyncMock()
 
         player = EmbyMediaPlayer(mock_coordinator_for_browse, "device-abc-123")
-        # Edge case: content ID format with colon but empty ID (e.g., "item:")
-        # decode_content_id("item:") returns ("item", [""])
-        await player.async_play_media(
-            media_type=MediaType.VIDEO,
-            media_id="item:",
-        )
+        with pytest.raises(HomeAssistantError, match="Invalid Emby media ID"):
+            await player.async_play_media(media_type=MediaType.VIDEO, media_id="item:")
 
-        # Should extract the empty string as the ID
-        mock_coordinator_for_browse.client.async_play_items.assert_called_once_with(
-            "session-xyz",
-            [""],
-            start_position_ticks=0,
-            play_command="PlayNow",
+        mock_coordinator_for_browse.client.async_play_items.assert_not_awaited()
+
+
+@pytest.fixture
+async def play_media_service(
+    hass: HomeAssistant,
+    mock_coordinator_for_browse: MagicMock,
+    mock_session_with_user: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[str, AsyncMock]:
+    """Register the real player with HA and stub only Emby I/O."""
+    from custom_components.embymedia.media_player import EmbyMediaPlayer
+
+    coordinator = mock_coordinator_for_browse
+    coordinator.config_entry.runtime_data.server_device_id = None
+    mock_session_with_user.user_id = "other-active-user"
+    mock_session_with_user.now_playing = None
+    coordinator.get_session.return_value = mock_session_with_user
+    client = EmbyClient(host="emby.invalid", port=8096, api_key="test-key")
+    post = AsyncMock()
+    monkeypatch.setattr(client, "_request_post", post)
+    for method in ("async_get_users", "async_get_album_tracks"):
+        monkeypatch.setattr(client, method, getattr(coordinator.client, method))
+    coordinator.client = client
+
+    assert await async_setup_component(hass, "media_player", {})
+    player = EmbyMediaPlayer(coordinator, "device-abc-123")
+    await hass.data[DATA_COMPONENT].async_add_entities([player])
+    return player.entity_id, post
+
+
+@pytest.mark.parametrize(
+    ("enqueue", "command"),
+    [("play", "PlayNow"), ("replace", "PlayNow"), ("add", "PlayLast"), ("next", "PlayNext")],
+)
+@pytest.mark.parametrize("emby_type", ["Audio", "Movie"])
+async def test_play_media_source_selection_through_ha(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    enqueue: str,
+    command: str,
+    emby_type: str,
+) -> None:
+    """A real HA browse selection is dispatched as one native Emby POST."""
+    from custom_components.embymedia.media_source import EmbyMediaSource
+
+    coordinator = mock_coordinator_for_browse
+    tile = EmbyMediaSource(hass)._item_to_browse_media_source(
+        coordinator, {"Id": "item-12", "Type": emby_type, "Name": "Selection"}
+    )
+    assert tile.can_play
+    entity_id, post = play_media_service
+    await hass.services.async_call(
+        "media_player",
+        "play_media",
+        {
+            "entity_id": entity_id,
+            "media_content_id": tile.media_content_id,
+            "media_content_type": tile.media_content_type,
+            "enqueue": enqueue,
+        },
+        blocking=True,
+    )
+    post.assert_awaited_once_with(
+        "/Sessions/session-xyz/Playing",
+        params={"ItemIds": "item-12", "StartPositionTicks": "0", "PlayCommand": command},
+    )
+
+
+async def test_native_track_selection_does_not_retry_failed_post(
+    hass: HomeAssistant, play_media_service: tuple[str, AsyncMock]
+) -> None:
+    """The track alias is playable, but failed queue mutations must not be replayed."""
+    from custom_components.embymedia.exceptions import EmbyConnectionError
+
+    entity_id, post = play_media_service
+    post.side_effect = EmbyConnectionError("lost response")
+    with pytest.raises(EmbyConnectionError, match="lost response"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity_id,
+                "media_content_id": "media-source://embymedia/server-123/track/track-12",
+                "media_content_type": "audio/",
+                "enqueue": "next",
+            },
+            blocking=True,
         )
+    post.assert_awaited_once_with(
+        "/Sessions/session-xyz/Playing",
+        params={"ItemIds": "track-12", "StartPositionTicks": "0", "PlayCommand": "PlayNext"},
+    )
+
+
+@pytest.mark.parametrize(
+    "media_id",
+    [
+        "",
+        "media-source://embymedia",
+        "media-source://embymedia//movie/movie-123",
+        "media-source://embymedia/server-123/movie/",
+        "media-source://embymedia/server-123/movie/item/page/100",
+        "media-source://embymedia/server-123/movie/item?x=1",
+        "media-source://embymedia/server-123/movie/item#fragment",
+        "media-source://embymedia/server-123/movie/a,b",
+        "media-source://embymedia/server-123/movie/item%2Fmore",
+        "media-source://embymedia/server-123/movielibrary/lib-456",
+        "media-source://embymedia/other-server/movie/movie-123",
+        "media-source://media_source/local/movie.mp4",
+        "media-source:/embymedia/server-123/movie/movie-123",
+        "https://example.invalid/item",
+        "season:series-1",
+        "item:one:two",
+        "library:lib-456",
+    ],
+)
+async def test_invalid_playback_has_no_dispatch(
+    hass: HomeAssistant, play_media_service: tuple[str, AsyncMock], media_id: str
+) -> None:
+    """Malformed, foreign, and browse-only selectors never reach Emby."""
+    entity_id, post = play_media_service
+    with pytest.raises(HomeAssistantError):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {"entity_id": entity_id, "media_content_id": media_id, "media_content_type": "video"},
+            blocking=True,
+        )
+    post.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "media_id",
+    [
+        "album:album-1",
+        "media-source://embymedia/server-123/album/album-1",
+        "media-source://embymedia/server-123/musicalbum/album-1",
+    ],
+)
+@pytest.mark.parametrize("track_ids", [[], ["track-2", "track-1"], ["track-2", ""]])
+async def test_play_album_with_configured_scope_and_order(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    media_id: str,
+    track_ids: list[str],
+) -> None:
+    """Both inputs use the configured profile and do not queue an empty album."""
+    entity_id, post = play_media_service
+    tracks = mock_coordinator_for_browse.client.async_get_album_tracks
+    tracks.return_value = [{"Id": track_id} for track_id in track_ids]
+    data = {
+        "entity_id": entity_id,
+        "media_content_id": media_id,
+        "media_content_type": "audio/",
+        "enqueue": "add",
+    }
+    if track_ids and all(track_ids):
+        await hass.services.async_call("media_player", "play_media", data, blocking=True)
+        post.assert_awaited_once_with(
+            "/Sessions/session-xyz/Playing",
+            params={
+                "ItemIds": "track-2,track-1",
+                "StartPositionTicks": "0",
+                "PlayCommand": "PlayLast",
+            },
+        )
+    else:
+        with pytest.raises(HomeAssistantError, match=r"no playable items|invalid item ID"):
+            await hass.services.async_call("media_player", "play_media", data, blocking=True)
+        post.assert_not_awaited()
+    tracks.assert_awaited_once_with("user-xyz-789", "album-1")
+
+
+@pytest.mark.parametrize(
+    "media_id", ["album:album-1", "media-source://embymedia/server-123/audio/song-1"]
+)
+@pytest.mark.parametrize("profile_state", ["absent", "deleted", "disabled"])
+async def test_play_media_cannot_fall_back_to_session_profile(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    media_id: str,
+    profile_state: str,
+) -> None:
+    """A server-scoped selector requires an explicit configured profile."""
+    coordinator = mock_coordinator_for_browse
+    if profile_state == "absent":
+        coordinator.config_entry.data = {}
+    else:
+        coordinator.client.async_get_users.return_value = [
+            {"Id": "other-active-user", "Policy": {"IsDisabled": False}},
+            *(
+                [{"Id": "user-xyz-789", "Policy": {"IsDisabled": True}}]
+                if profile_state == "disabled"
+                else []
+            ),
+        ]
+    entity_id, post = play_media_service
+    with pytest.raises(HomeAssistantError, match="profile"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {"entity_id": entity_id, "media_content_id": media_id, "media_content_type": "audio/"},
+            blocking=True,
+        )
+    post.assert_not_awaited()
+    coordinator.client.async_get_album_tracks.assert_not_awaited()
+
+
+@pytest.mark.parametrize("during", ["verification", "expansion"])
+async def test_profile_change_prevents_play_dispatch(
+    hass: HomeAssistant,
+    play_media_service: tuple[str, AsyncMock],
+    mock_coordinator_for_browse: MagicMock,
+    during: str,
+) -> None:
+    """Discard stale profile results before querying tracks or dispatching playback."""
+    coordinator = mock_coordinator_for_browse
+    users = coordinator.client.async_get_users
+    tracks = coordinator.client.async_get_album_tracks
+
+    def switch_profile(*args: object, **kwargs: object) -> object:
+        coordinator.config_entry.data = {"user_id": "other-active-user"}
+        return users.return_value if during == "verification" else [{"Id": "track-1"}]
+
+    if during == "verification":
+        users.side_effect = switch_profile
+    else:
+        tracks.side_effect = switch_profile
+
+    entity_id, post = play_media_service
+    with pytest.raises(HomeAssistantError, match="profile changed"):
+        await hass.services.async_call(
+            "media_player",
+            "play_media",
+            {
+                "entity_id": entity_id,
+                "media_content_id": "album:album-1",
+                "media_content_type": "audio/",
+            },
+            blocking=True,
+        )
+    post.assert_not_awaited()
+    assert tracks.await_count == int(during == "expansion")
 
 
 # =============================================================================
