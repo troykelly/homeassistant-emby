@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from datetime import timedelta
 from typing import TYPE_CHECKING, TypedDict
@@ -14,6 +13,7 @@ from homeassistant.helpers.update_coordinator import (
     UpdateFailed,
 )
 
+from .async_helpers import async_join_tasks
 from .const import (
     CONF_LIBRARY_SCAN_INTERVAL,
     CONF_SERVER_SCAN_INTERVAL,
@@ -26,12 +26,13 @@ from .const import (
     EmbyPlugin,
     EmbyScheduledTask,
     EmbyServerInfo,
-    EmbyVirtualFolder,
 )
 from .exceptions import EmbyConnectionError, EmbyError
 from .families import ServerFamily
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable, Sized
+
     from .api import EmbyClient
     from .const import EmbyConfigEntry
 
@@ -89,9 +90,6 @@ class EmbyLibraryData(TypedDict, total=False):
     artist_count: int
     album_count: int
     song_count: int
-
-    # Virtual folders
-    virtual_folders: list[EmbyVirtualFolder]
 
     # User-specific counts (optional)
     user_favorites_count: int
@@ -233,7 +231,7 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
     async def _async_update_data(self) -> EmbyServerData:
         """Fetch server data from Emby server.
 
-        Uses asyncio.gather() to fetch independent data in parallel for improved performance.
+        Fetches independent data in parallel.
 
         Returns:
             Server data including version, restart status, and scheduled tasks.
@@ -242,33 +240,42 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
             UpdateFailed: If fetching data fails.
         """
         try:
-            # Fetch in parallel using asyncio.gather(). Optional families with no
-            # enabled consumer are skipped and yield their empty defaults (#366).
-            (
-                server_info,
-                tasks,
-                live_tv_data,
-                activity_data,
-                devices_data,
-                plugins,
-            ) = await asyncio.gather(
-                self._take_server_info(),
+            # Optional families with no enabled consumer yield empty defaults (#366).
+            metadata = asyncio.create_task(self._take_server_info())
+            scheduled = asyncio.create_task(
                 self._fetch_scheduled_tasks_safe()
                 if ServerFamily.TASKS in self.families
-                else _empty_tasks(),
+                else _empty_tasks()
+            )
+            live_tv = asyncio.create_task(
                 self._fetch_live_tv_info_safe()
                 if ServerFamily.LIVE_TV in self.families
-                else _empty_live_tv_task(),
+                else _empty_live_tv_task()
+            )
+            activity = asyncio.create_task(
                 self._fetch_activity_log_safe()
                 if ServerFamily.ACTIVITY in self.families
-                else _empty_activity_task(),
+                else _empty_activity_task()
+            )
+            devices_task = asyncio.create_task(
                 self._fetch_devices_safe()
                 if ServerFamily.DEVICES in self.families
-                else _empty_devices_task(),
+                else _empty_devices_task()
+            )
+            plugins_task = asyncio.create_task(
                 self._fetch_plugins_safe()
                 if ServerFamily.PLUGINS in self.families
-                else _empty_plugins(),
+                else _empty_plugins()
             )
+            await async_join_tasks(
+                metadata, scheduled, live_tv, activity, devices_task, plugins_task
+            )
+            server_info = metadata.result()
+            tasks = scheduled.result()
+            live_tv_data = live_tv.result()
+            activity_data = activity.result()
+            devices_data = devices_task.result()
+            plugins = plugins_task.result()
 
             # Calculate running tasks and library scan status
             running_tasks = [t for t in tasks if t.get("State") == "Running"]
@@ -365,24 +372,16 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
 
             # Fetch recording and timer counts if Live TV is enabled
             if live_tv_enabled:
-                # Fetch timers in parallel
-                try:
-                    timers, series_timers = await asyncio.gather(
-                        self.client.async_get_timers(),
-                        self.client.async_get_series_timers(),
-                    )
-                    scheduled_timer_count = len(timers)
-                    series_timer_count = len(series_timers)
-                except (EmbyError, TypeError, AttributeError):
-                    pass
-
-                # Get recording count from recordings API
                 enabled_users: list[str] = live_tv_info.get("EnabledUsers", [])
-                if enabled_users:
-                    with contextlib.suppress(EmbyError, TypeError, AttributeError):
-                        recording_count = await self.client.async_get_recording_count(
-                            user_id=enabled_users[0]
-                        )
+                timers = asyncio.create_task(self._count_timers_safe(self.client.async_get_timers))
+                series = asyncio.create_task(
+                    self._count_timers_safe(self.client.async_get_series_timers)
+                )
+                recordings = asyncio.create_task(self._count_recordings_safe(enabled_users))
+                await async_join_tasks(timers, series, recordings)
+                scheduled_timer_count = timers.result()
+                series_timer_count = series.result()
+                recording_count = recordings.result()
 
             return {
                 "live_tv_enabled": live_tv_enabled,
@@ -402,6 +401,23 @@ class EmbyServerCoordinator(DataUpdateCoordinator[EmbyServerData]):
                 "scheduled_timer_count": 0,
                 "series_timer_count": 0,
             }
+
+    @staticmethod
+    async def _count_timers_safe(fetch: Callable[[], Awaitable[Sized]]) -> int:
+        """Count one timer family independently of the others."""
+        try:
+            return len(await fetch())
+        except (EmbyError, TypeError, AttributeError):
+            return 0
+
+    async def _count_recordings_safe(self, enabled_users: list[str]) -> int:
+        """Count recordings only for a configured Live TV user."""
+        if not enabled_users:
+            return 0
+        try:
+            return await self.client.async_get_recording_count(user_id=enabled_users[0])
+        except (EmbyError, TypeError, AttributeError):
+            return 0
 
     async def _fetch_activity_log_safe(self) -> dict[str, list[EmbyActivityLogEntry] | int]:
         """Fetch activity log with graceful error handling.
@@ -570,31 +586,28 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
     async def _async_update_data(self) -> EmbyLibraryData:
         """Fetch library data from Emby server.
 
-        Uses asyncio.gather() to fetch independent data in parallel for improved performance.
+        Fetches independent counts in parallel.
 
         Returns:
-            Library data including item counts and virtual folders.
+            Library data including item counts.
 
         Raises:
             UpdateFailed: If fetching data fails.
         """
         try:
             if self._user_id:
-                # Fetch all data in parallel (9 calls) when user_id is configured
-                # Split into two gather calls for type safety (mypy limitation with 6+ args)
+                # Fetch eight independent counts when a user is configured.
+                base = asyncio.create_task(self._fetch_base_data())
+                user = asyncio.create_task(self._fetch_user_data(self._user_id))
+                await async_join_tasks(base, user)
+                counts, artist_count, boxset_count = base.result()
                 (
-                    (counts, folders, artist_count, boxset_count),
-                    (
-                        favorites_count,
-                        played_count,
-                        resumable_count,
-                        playlist_count,
-                        user_collection_count,
-                    ),
-                ) = await asyncio.gather(
-                    self._fetch_base_data(),
-                    self._fetch_user_data(self._user_id),
-                )
+                    favorites_count,
+                    played_count,
+                    resumable_count,
+                    playlist_count,
+                    user_collection_count,
+                ) = user.result()
 
                 # Use boxset_count from API, but if user has collections use that count
                 # (user collections may differ from global count)
@@ -609,7 +622,6 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                     artist_count=artist_count,
                     album_count=counts.get("AlbumCount", 0),
                     song_count=counts.get("SongCount", 0),
-                    virtual_folders=folders,
                     user_favorites_count=favorites_count,
                     user_played_count=played_count,
                     user_resumable_count=resumable_count,
@@ -617,8 +629,7 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                     collection_count=final_collection_count,
                 )
             else:
-                # Fetch only basic data in parallel (4 calls) when no user_id
-                counts, folders, artist_count, boxset_count = await self._fetch_base_data()
+                counts, artist_count, boxset_count = await self._fetch_base_data()
 
                 return EmbyLibraryData(
                     movie_count=counts.get("MovieCount", 0),
@@ -627,7 +638,6 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
                     artist_count=artist_count,
                     album_count=counts.get("AlbumCount", 0),
                     song_count=counts.get("SongCount", 0),
-                    virtual_folders=folders,
                     collection_count=boxset_count,
                 )
 
@@ -638,7 +648,7 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
 
     async def _fetch_base_data(
         self,
-    ) -> tuple[EmbyItemCounts, list[EmbyVirtualFolder], int, int]:
+    ) -> tuple[EmbyItemCounts, int, int]:
         """Fetch base library data in parallel.
 
         Note: Artist count and BoxSet count are fetched separately because the
@@ -648,14 +658,13 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
         See: https://emby.media/community/index.php?/topic/98298-boxset-count-now-broken-in-http-api/
 
         Returns:
-            Tuple of (item counts, virtual folders, artist count, boxset count).
+            Tuple of (item counts, artist count, boxset count).
         """
-        return await asyncio.gather(
-            self.client.async_get_item_counts(),
-            self.client.async_get_virtual_folders(),
-            self.client.async_get_artist_count(),
-            self.client.async_get_boxset_count(),
-        )
+        counts = asyncio.create_task(self.client.async_get_item_counts())
+        artists = asyncio.create_task(self.client.async_get_artist_count())
+        boxsets = asyncio.create_task(self.client.async_get_boxset_count())
+        await async_join_tasks(counts, artists, boxsets)
+        return counts.result(), artists.result(), boxsets.result()
 
     async def _fetch_user_data(
         self,
@@ -672,21 +681,33 @@ class EmbyLibraryCoordinator(DataUpdateCoordinator[EmbyLibraryData]):
             Tuple of (favorites_count, played_count, resumable_count,
             playlist_count, collection_count).
         """
-        return await asyncio.gather(
+        favorites = asyncio.create_task(
             self.client.async_get_user_item_count(
                 user_id=user_id,
                 filters="IsFavorite",
-            ),
+            )
+        )
+        played = asyncio.create_task(
             self.client.async_get_user_item_count(
                 user_id=user_id,
                 filters="IsPlayed",
-            ),
+            )
+        )
+        resumable = asyncio.create_task(
             self.client.async_get_user_item_count(
                 user_id=user_id,
                 filters="IsResumable",
-            ),
-            self.client.async_get_playlist_count(user_id=user_id),
-            self.client.async_get_collection_count(user_id=user_id),
+            )
+        )
+        playlists = asyncio.create_task(self.client.async_get_playlist_count(user_id=user_id))
+        collections = asyncio.create_task(self.client.async_get_collection_count(user_id=user_id))
+        await async_join_tasks(favorites, played, resumable, playlists, collections)
+        return (
+            favorites.result(),
+            played.result(),
+            resumable.result(),
+            playlists.result(),
+            collections.result(),
         )
 
 

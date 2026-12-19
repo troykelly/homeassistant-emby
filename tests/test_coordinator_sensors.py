@@ -17,7 +17,6 @@ from custom_components.embymedia.const import (
     DEFAULT_SERVER_SCAN_INTERVAL,
     DOMAIN,
     EmbyScheduledTask,
-    EmbyVirtualFolder,
 )
 from tests.ha_test_support import MockConfigEntry
 
@@ -327,30 +326,16 @@ class TestEmbyLibraryCoordinator:
         assert coordinator.data is not None
         assert coordinator.data["collection_count"] == 51  # NOT 0 from /Items/Counts
 
-    async def test_coordinator_fetch_virtual_folders(
+    async def test_coordinator_does_not_fetch_unused_virtual_folders(
         self,
         hass: HomeAssistant,
         mock_config_entry: MockConfigEntry,
         mock_emby_client: MagicMock,
     ) -> None:
-        """Test EmbyLibraryCoordinator fetches virtual folders."""
+        """Library sensor refreshes do not need folder configuration."""
         from custom_components.embymedia.coordinator_sensors import EmbyLibraryCoordinator
 
-        mock_folders: list[EmbyVirtualFolder] = [
-            {
-                "Name": "Movies",
-                "ItemId": "lib-movies",
-                "CollectionType": "movies",
-                "Locations": ["/media/movies"],
-            },
-            {
-                "Name": "TV Shows",
-                "ItemId": "lib-tv",
-                "CollectionType": "tvshows",
-                "Locations": ["/media/tv"],
-            },
-        ]
-        mock_emby_client.async_get_virtual_folders.return_value = mock_folders
+        mock_emby_client.async_get_virtual_folders.side_effect = AssertionError("unused endpoint")
 
         coordinator = EmbyLibraryCoordinator(
             hass=hass,
@@ -361,9 +346,9 @@ class TestEmbyLibraryCoordinator:
 
         await coordinator.async_refresh()
 
-        assert coordinator.data is not None
-        assert coordinator.data["virtual_folders"] == mock_folders
-        assert len(coordinator.data["virtual_folders"]) == 2
+        assert coordinator.last_update_success
+        mock_emby_client.async_get_virtual_folders.assert_not_awaited()
+        assert "virtual_folders" not in coordinator.data
 
     async def test_coordinator_with_user_id(
         self,
@@ -636,7 +621,7 @@ class TestCoordinatorParallelExecution:
 
         The library coordinator makes independent API calls that should run in parallel,
         including the artist_count and boxset_count workaround methods that bypass the
-        broken /Items/Counts endpoint. With a user_id, it makes 9 calls total:
+        broken /Items/Counts endpoint. With a user_id, it makes 8 calls total:
         - async_get_item_counts
         - async_get_virtual_folders
         - async_get_artist_count (workaround for Emby bug)
@@ -645,7 +630,7 @@ class TestCoordinatorParallelExecution:
         - async_get_playlist_count
         - async_get_collection_count
 
-        Sequential would take 450ms at 50ms each.
+        Sequential would take 400ms at 50ms each.
         """
         import asyncio
         import time
@@ -664,10 +649,6 @@ class TestCoordinatorParallelExecution:
                 "AlbumCount": 75,
                 "SongCount": 1000,
             }
-
-        async def slow_folders(*args: object, **kwargs: object) -> list[object]:
-            await asyncio.sleep(delay_seconds)
-            return []
 
         async def slow_user_count(*args: object, **kwargs: object) -> int:
             await asyncio.sleep(delay_seconds)
@@ -691,7 +672,6 @@ class TestCoordinatorParallelExecution:
 
         mock_client = MagicMock()
         mock_client.async_get_item_counts = AsyncMock(side_effect=slow_counts)
-        mock_client.async_get_virtual_folders = AsyncMock(side_effect=slow_folders)
         mock_client.async_get_artist_count = AsyncMock(side_effect=slow_artist_count)
         mock_client.async_get_boxset_count = AsyncMock(side_effect=slow_boxset_count)
         mock_client.async_get_user_item_count = AsyncMock(side_effect=slow_user_count)
