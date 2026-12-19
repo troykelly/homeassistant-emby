@@ -156,24 +156,39 @@ async def _async_item_visible(
     budget = _LookupBudget(_MAX_TOTAL_LOOKUP_BYTES)
     try:
         async with asyncio.timeout(_AUTHORIZATION_DEADLINE_SECONDS):
+
+            async def fetch_hint() -> tuple[_ItemMetadata | None, int]:
+                return await _async_fetch_hint(session, client, item_id)
+
+            # Wait for the shared hint before making either fresh authorization check.
+            item, hint_bytes = await client.async_share_artwork_metadata(item_id, fetch_hint)
+            budget.remaining -= hint_bytes
+            if item is None or budget.remaining < 0:
+                return False
             # The server-level API key can still query items for a disabled profile.
             # Verify profile status independently before trusting the item result.
             user = await _async_lookup(session, client, url, budget)
             if not _is_profile(user) or user["Id"] != profile or user["Policy"]["IsDisabled"]:
                 return False
-            # Emby's direct Ids lookup can bypass user library filters. Its result
-            # is only a hint for the search below and never authorization evidence.
-            metadata = await _async_lookup(
-                session, client, f"{client.base_url}/Items", budget, {"Ids": item_id}
-            )
-            if not _is_items_response(metadata) or len(metadata["Items"]) != 1:
-                return False
-            item = metadata["Items"][0]
-            if not _is_item_metadata(item) or item["Id"] != item_id:
-                return False
             return await _async_search_visible(session, client, f"{url}/Items", budget, item)
     except (ValueError, aiohttp.ClientError, OSError, RecursionError):
         return False
+
+
+async def _async_fetch_hint(
+    session: aiohttp.ClientSession, client: EmbyClient, item_id: str
+) -> tuple[_ItemMetadata | None, int]:
+    """Fetch only a search hint; Emby's Ids lookup can bypass library filters."""
+    budget = _LookupBudget(_MAX_LOOKUP_BYTES)
+    metadata = await _async_lookup(
+        session, client, f"{client.base_url}/Items", budget, {"Ids": item_id}
+    )
+    if not _is_items_response(metadata) or len(metadata["Items"]) != 1:
+        return None, 0
+    item = metadata["Items"][0]
+    if not _is_item_metadata(item) or item["Id"] != item_id:
+        return None, 0
+    return item, _MAX_LOOKUP_BYTES - budget.remaining
 
 
 async def _async_search_visible(
@@ -227,14 +242,17 @@ async def _async_lookup(
     params: dict[str, str] | None = None,
 ) -> object:
     """Read a bounded authorization response from the configured Emby server."""
-    async with session.get(
-        url,
-        headers={HEADER_AUTHORIZATION: client.api_key},
-        params=params,
-        timeout=_LOOKUP_TIMEOUT,
-        allow_redirects=False,
-        ssl=client.verify_ssl,
-    ) as response:
+    async with (
+        client.artwork_lookup_slots,
+        session.get(
+            url,
+            headers={HEADER_AUTHORIZATION: client.api_key},
+            params=params,
+            timeout=_LOOKUP_TIMEOUT,
+            allow_redirects=False,
+            ssl=client.verify_ssl,
+        ) as response,
+    ):
         if response.status != HTTPStatus.OK:
             return None
         body = bytearray()

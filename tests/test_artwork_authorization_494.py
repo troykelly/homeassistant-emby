@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections import Counter
 from collections.abc import AsyncGenerator, AsyncIterator
 from datetime import timedelta
 from http import HTTPStatus
+from time import perf_counter
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock
@@ -65,7 +67,13 @@ class Scenario:
         self.images = MagicMock()
 
     async def get(
-        self, viewer: int | None = None, *, path: str = PATH, bearer: str = "", server: str = SERVER
+        self,
+        viewer: int | None = None,
+        *,
+        path: str = PATH,
+        bearer: str = "",
+        server: str = SERVER,
+        item_id: str = ITEM,
     ) -> web.StreamResponse:
         """Simulate an HTTP request with an optional bearer token and/or signature."""
         if viewer is not None:
@@ -75,7 +83,7 @@ class Scenario:
         # Model a regular HTTP connection, not a Supervisor Unix socket. Older
         # Core has no Supervisor socket middleware and ignores this cached flag.
         request["ha_supervisor_unix_socket"] = False
-        request.match_info.update(server_id=server, item_id=ITEM, image_type="Primary")
+        request.match_info.update(server_id=server, item_id=item_id, image_type="Primary")
         handler = request_handler_factory(self.hass, self.view, self.view.get)
         return await self.app.middlewares[-1](request, handler)
 
@@ -161,13 +169,246 @@ async def scenario(
     yield instance
 
 
+async def test_warm_artwork_burst_shares_only_metadata(scenario: Scenario) -> None:
+    """Measure 50 overlapping warm reads with a fixed mock upstream latency."""
+    assert (await scenario.get(0)).status == HTTPStatus.OK
+    hits: Counter[str] = Counter()
+    active = peak = 0
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        nonlocal active, peak
+        hits[url] += 1
+        body = METADATA if url == f"{BASE}/Items" else VISIBLE if url.endswith("/Items") else USER
+        response = _reply(body)
+
+        async def iter_chunked(size: int) -> AsyncIterator[bytes]:
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            try:
+                await asyncio.sleep(0.01)
+                yield json.dumps(body).encode()
+            finally:
+                active -= 1
+
+        response.content.iter_chunked = iter_chunked
+        return response
+
+    scenario.lookup.side_effect = lookup
+    start = perf_counter()
+    results = await asyncio.gather(*(scenario.get(0) for _ in range(50)))
+    assert all(result.status == HTTPStatus.OK for result in results)
+    print(f"50 warm reads: {hits.total()} lookups, peak {peak}, {perf_counter() - start:.3f}s")
+    assert hits == {
+        f"{BASE}/Items": 1,
+        f"{BASE}/Users/{PROFILE}": 50,
+        f"{BASE}/Users/{PROFILE}/Items": 50,
+    }
+    assert peak == 10
+    assert scenario.images.call_count == 1
+
+
+def _paused_hint(
+    body: object, started: asyncio.Event, release: asyncio.Event, finished: asyncio.Event
+) -> MagicMock:
+    response = _reply(body)
+
+    async def iter_chunked(size: int) -> AsyncIterator[bytes]:
+        started.set()
+        try:
+            await release.wait()
+            yield json.dumps(body).encode()
+        finally:
+            finished.set()
+
+    response.content.iter_chunked = iter_chunked
+    return response
+
+
+@pytest.mark.parametrize("revocation", ["disabled", "hidden"])
+async def test_revocation_while_metadata_in_flight(scenario: Scenario, revocation: str) -> None:
+    assert (await scenario.get(0)).status == HTTPStatus.OK
+    scenario.lookup.reset_mock()
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    revoked = False
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _paused_hint(METADATA, started, release, finished)
+        if url.endswith("/Items"):
+            return _reply({"Items": []} if revoked and revocation == "hidden" else VISIBLE)
+        return _reply(
+            USER
+            if not (revoked and revocation == "disabled")
+            else {"Id": PROFILE, "Policy": {"IsDisabled": True}}
+        )
+
+    scenario.lookup.side_effect = lookup
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(scenario.get(0))
+        await started.wait()
+        second = group.create_task(scenario.get(0))
+        await asyncio.sleep(0)
+        revoked = True
+        release.set()
+    assert first.result().status == second.result().status == HTTPStatus.FORBIDDEN
+    assert scenario.images.call_count == 1
+    assert Counter(call.args[0] for call in scenario.lookup.call_args_list) == {
+        f"{BASE}/Items": 1,
+        f"{BASE}/Users/{PROFILE}": 2,
+        **({f"{BASE}/Users/{PROFILE}/Items": 2} if revocation == "hidden" else {}),
+    }
+
+
+@pytest.mark.parametrize("leave_waiter", [True, False])
+async def test_cancel_hint_waiters(scenario: Scenario, leave_waiter: bool) -> None:
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _paused_hint(METADATA, started, release, finished)
+        return _reply(VISIBLE if url.endswith("/Items") else USER)
+
+    scenario.lookup.side_effect = lookup
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(scenario.get(0))
+        await started.wait()
+        second = group.create_task(scenario.get(0))
+        await asyncio.sleep(0)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert not finished.is_set()
+        if leave_waiter:
+            release.set()
+            assert (await second).status == HTTPStatus.OK
+        else:
+            second.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await second
+            async with asyncio.timeout(1):
+                await finished.wait()
+    assert sum(call.args[0] == f"{BASE}/Items" for call in scenario.lookup.call_args_list) == 1
+
+    release.set()
+    assert (await scenario.get(0)).status == HTTPStatus.OK
+    assert sum(call.args[0] == f"{BASE}/Items" for call in scenario.lookup.call_args_list) == 2
+
+
+async def test_hint_isolation_by_client_and_item(scenario: Scenario) -> None:
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    hints: list[tuple[str, str]] = []
+
+    def lookup(url: str, *, params: dict[str, str] | None, **kwargs: object) -> MagicMock:
+        if url != f"{BASE}/Items":
+            return _reply(VISIBLE if url.endswith("/Items") else USER)
+        assert params is not None
+        item = params["Ids"]
+        hints.append((item, str(kwargs["headers"])))
+        return _paused_hint(METADATA, started, release, finished)
+
+    scenario.lookup.side_effect = lookup
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(scenario.get(0))
+        await started.wait()
+        other_item = group.create_task(scenario.get(0, item_id="another-item"))
+        await asyncio.sleep(0)
+        scenario.coordinator.client = EmbyClient("emby.local", 8920, "other-key", ssl=True)
+        other_client = group.create_task(scenario.get(0))
+        await asyncio.sleep(0)
+        release.set()
+    assert first.result().status == other_client.result().status == HTTPStatus.OK
+    assert other_item.result().status == HTTPStatus.FORBIDDEN
+    assert set(hints) == {
+        (ITEM, f"{{'X-Emby-Token': '{SECRET}'}}"),
+        ("another-item", f"{{'X-Emby-Token': '{SECRET}'}}"),
+        (ITEM, "{'X-Emby-Token': 'other-key'}"),
+    }
+    assert len(hints) == 3
+
+
+async def test_shared_metadata_charged_to_each_callers_budget(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scenario.policy.profiles[scenario.viewers[1].user.id] = OTHER_PROFILE
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    other_user = {**USER, "Id": OTHER_PROFILE, "Extra": "x"}
+    limit = sum(len(json.dumps(body).encode()) for body in (METADATA, USER, VISIBLE))
+    monkeypatch.setattr(artwork_authorization, "_MAX_TOTAL_LOOKUP_BYTES", limit)
+
+    def lookup(url: str, **kwargs: object) -> MagicMock:
+        if url == f"{BASE}/Items":
+            return _paused_hint(METADATA, started, release, finished)
+        if url.endswith("/Items"):
+            return _reply(VISIBLE)
+        return _reply(other_user if url.endswith(OTHER_PROFILE) else USER)
+
+    scenario.lookup.side_effect = lookup
+    async with asyncio.TaskGroup() as group:
+        first = group.create_task(scenario.get(0))
+        await started.wait()
+        second = group.create_task(scenario.get(1))
+        await asyncio.sleep(0)
+        release.set()
+    assert first.result().status == HTTPStatus.OK
+    assert second.result().status == HTTPStatus.FORBIDDEN
+    assert Counter(call.args[0] for call in scenario.lookup.call_args_list) == {
+        f"{BASE}/Items": 1,
+        f"{BASE}/Users/{PROFILE}": 1,
+        f"{BASE}/Users/{OTHER_PROFILE}": 1,
+        f"{BASE}/Users/{PROFILE}/Items": 1,
+        f"{BASE}/Users/{OTHER_PROFILE}/Items": 1,
+    }
+
+
+async def test_client_close_drains_shared_metadata(scenario: Scenario) -> None:
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    scenario.lookup.side_effect = lambda *_args, **_kwargs: _paused_hint(
+        METADATA, started, release, finished
+    )
+    async with asyncio.TaskGroup() as group:
+        request = group.create_task(scenario.get(0))
+        await started.wait()
+        await scenario.coordinator.client.close()
+        assert finished.is_set()
+        with pytest.raises(asyncio.CancelledError):
+            await request
+    scenario.images.assert_not_called()
+
+
+async def test_wait_for_lookup_slot_counts_against_deadline(
+    scenario: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    full, release = asyncio.Event(), asyncio.Event()
+    attempted: list[str] = []
+
+    def lookup(url: str, *, params: dict[str, str] | None, **kwargs: object) -> MagicMock:
+        if url != f"{BASE}/Items":
+            return _reply(USER)
+        assert params is not None
+        attempted.append(params["Ids"])
+        if len(attempted) == 10:
+            full.set()
+        return _paused_hint(METADATA, asyncio.Event(), release, asyncio.Event())
+
+    scenario.lookup.side_effect = lookup
+    async with asyncio.timeout(2), asyncio.TaskGroup() as group:
+        occupants = [group.create_task(scenario.get(0, item_id=f"item-{i}")) for i in range(10)]
+        await full.wait()
+        monkeypatch.setattr(artwork_authorization, "_AUTHORIZATION_DEADLINE_SECONDS", 0.05)
+        assert (await scenario.get(0, item_id="queued")).status == HTTPStatus.FORBIDDEN
+        assert len(attempted) == 10
+        release.set()
+    assert all(request.result().status == HTTPStatus.FORBIDDEN for request in occupants)
+
+
 async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario) -> None:
     """Successful authorization is repeated on cache hits, even after revocation."""
     assert (await scenario.get(0)).headers["Cache-Control"] == PRIVATE
     assert (await scenario.get(0)).status == HTTPStatus.OK
     assert scenario.images.call_count == 1
     assert scenario.lookup.call_count == 6
-    metadata_call = scenario.lookup.call_args_list[-2]
+    metadata_call = scenario.lookup.call_args_list[-3]
     assert metadata_call.args == (f"{BASE}/Items",)
     assert metadata_call.kwargs["params"]["Ids"] == ITEM
     call = scenario.lookup.call_args
@@ -184,7 +425,7 @@ async def test_rechecks_mapped_visibility_before_cached_bytes(scenario: Scenario
         assert lookup.kwargs["headers"] == {"X-Emby-Token": SECRET}
         assert lookup.kwargs["allow_redirects"] is False
         assert 0 < lookup.kwargs["timeout"].total <= 5
-    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply({"Items": []})]
+    scenario.lookup.side_effect = [_reply(METADATA), _reply(USER), _reply({"Items": []})]
     denied = await scenario.get(0)
     assert denied.status == HTTPStatus.FORBIDDEN
     assert denied.headers["Cache-Control"] == PRIVATE
@@ -212,8 +453,8 @@ async def test_visible_item_at_rank_51_rechecks_profile(scenario: Scenario) -> N
     calls = scenario.lookup.call_args_list
     assert len(calls) == 8
     for index in (0, 4):
-        assert calls[index].args == (f"{BASE}/Users/{PROFILE}",)
-        assert calls[index + 1].args == (f"{BASE}/Items",)
+        assert calls[index].args == (f"{BASE}/Items",)
+        assert calls[index + 1].args == (f"{BASE}/Users/{PROFILE}",)
         for offset, start in enumerate(("0", "50"), 2):
             call = calls[index + offset]
             assert call.args == (f"{BASE}/Users/{PROFILE}/Items",)
@@ -225,9 +466,12 @@ async def test_visible_item_at_rank_51_rechecks_profile(scenario: Scenario) -> N
                 "StartIndex": start,
             }
 
-    scenario.lookup.side_effect = [_reply({"Id": PROFILE, "Policy": {"IsDisabled": True}})]
+    scenario.lookup.side_effect = [
+        _reply(METADATA),
+        _reply({"Id": PROFILE, "Policy": {"IsDisabled": True}}),
+    ]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
-    assert scenario.lookup.call_count == 9
+    assert scenario.lookup.call_count == 10
     assert scenario.images.call_count == 1
 
 
@@ -245,8 +489,8 @@ async def test_later_page_must_prove_exact_membership(
     scenario: Scenario, last_page: object
 ) -> None:
     scenario.lookup.side_effect = [
-        _reply(USER),
         _reply(METADATA),
+        _reply(USER),
         _reply(FIRST_PAGE),
         _reply(last_page),
     ]
@@ -258,8 +502,8 @@ async def test_later_page_must_prove_exact_membership(
 async def test_repeated_page_ends_search(scenario: Scenario) -> None:
     """A server ignoring StartIndex must not be queried until the page bound."""
     scenario.lookup.side_effect = [
-        _reply(USER),
         _reply(METADATA),
+        _reply(USER),
         _reply(FIRST_PAGE),
         _reply({"Items": list(reversed(FIRST_PAGE["Items"]))}),
         _reply(VISIBLE),
@@ -276,8 +520,8 @@ async def test_search_has_page_bound(scenario: Scenario) -> None:
         for page in range(10)
     ]
     scenario.lookup.side_effect = [
-        _reply(USER),
         _reply(METADATA),
+        _reply(USER),
         *[_reply(page) for page in pages],
         _reply(VISIBLE),
     ]
@@ -289,7 +533,7 @@ async def test_search_has_page_bound(scenario: Scenario) -> None:
 async def test_search_has_aggregate_byte_bound(
     scenario: Scenario, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bodies = [USER, METADATA, FIRST_PAGE, VISIBLE]
+    bodies = [METADATA, USER, FIRST_PAGE, VISIBLE]
     limit = sum(len(json.dumps(body).encode()) for body in bodies) - 1
     monkeypatch.setattr(artwork_authorization, "_MAX_TOTAL_LOOKUP_BYTES", limit)
     scenario.lookup.side_effect = [_reply(body) for body in bodies]
@@ -314,7 +558,7 @@ async def test_deadline_applies_across_lookups(
         response.content.iter_chunked = iter_chunked
         return response
 
-    scenario.lookup.side_effect = [slow_reply(USER), slow_reply(METADATA), _reply(VISIBLE)]
+    scenario.lookup.side_effect = [slow_reply(METADATA), slow_reply(USER), _reply(VISIBLE)]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
     assert scenario.lookup.call_count == 2
     scenario.images.assert_not_called()
@@ -347,10 +591,9 @@ async def test_direct_item_lookup_is_not_visibility(scenario: Scenario) -> None:
 )
 async def test_cannot_verify_enabled_profile(scenario: Scenario, profile_reply: object) -> None:
     """Missing, disabled, mismatched, and malformed profiles fail closed."""
-    scenario.lookup.side_effect = None
-    scenario.lookup.return_value = _reply(profile_reply)
+    scenario.lookup.side_effect = [_reply(METADATA), _reply(profile_reply)]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
-    assert scenario.lookup.call_count == 1
+    assert scenario.lookup.call_count == 2
     scenario.images.assert_not_called()
 
 
@@ -369,7 +612,7 @@ async def test_cannot_verify_enabled_profile(scenario: Scenario, profile_reply: 
 )
 async def test_requires_exact_visible_item(scenario: Scenario, item_reply: object) -> None:
     """Require an exact item and a type with a supported visibility query."""
-    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply(item_reply)]
+    scenario.lookup.side_effect = [_reply(METADATA), _reply(USER), _reply(item_reply)]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
     scenario.images.assert_not_called()
 
@@ -389,9 +632,9 @@ async def test_requires_exact_visible_item(scenario: Scenario, item_reply: objec
 )
 async def test_requires_usable_item_metadata(scenario: Scenario, metadata: object) -> None:
     """Missing, ambiguous and unsupported metadata cannot authorize artwork."""
-    scenario.lookup.side_effect = [_reply(USER), _reply(metadata)]
+    scenario.lookup.side_effect = [_reply(metadata)]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
-    assert scenario.lookup.call_count == 2
+    assert scenario.lookup.call_count == 1
     scenario.images.assert_not_called()
 
 
@@ -435,8 +678,8 @@ async def test_cache_separates_profile_viewer_and_shared(scenario: Scenario) -> 
     assert (await scenario.get(1)).status == HTTPStatus.OK
     scenario.policy.profiles[scenario.viewers[0].user.id] = OTHER_PROFILE
     scenario.lookup.side_effect = [
-        _reply({**USER, "Id": OTHER_PROFILE}),
         _reply(METADATA),
+        _reply({**USER, "Id": OTHER_PROFILE}),
         _reply(VISIBLE),
     ]
     assert (await scenario.get(0)).status == HTTPStatus.OK
@@ -516,7 +759,7 @@ async def test_oversized_artwork_still_authorized_and_private(
     assert result.status == HTTPStatus.OK
     assert result.headers["Cache-Control"] == PRIVATE
     write.assert_awaited_once_with(b"artwork")
-    scenario.lookup.side_effect = [_reply(USER), _reply(METADATA), _reply({"Items": []})]
+    scenario.lookup.side_effect = [_reply(METADATA), _reply(USER), _reply({"Items": []})]
     assert (await scenario.get(0)).status == HTTPStatus.FORBIDDEN
     assert scenario.images.call_count == 2
     prepare.assert_awaited_once()

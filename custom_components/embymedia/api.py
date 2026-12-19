@@ -43,6 +43,8 @@ from .exceptions import (
 from .metrics import MetricsCollector
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from .const import (
         EmbyActivityLogResponse,
         EmbyBrowseItem,
@@ -88,6 +90,7 @@ YEARS_FALLBACK_MAX_PAGES = 200
 # cap bounds a server that never reports a short page.
 COUNT_PAGE_SIZE = 100
 COUNT_FALLBACK_MAX_PAGES = 200
+_MAX_CONCURRENT_ARTWORK_LOOKUPS = 10
 
 
 def _read_integration_version() -> str:
@@ -251,6 +254,9 @@ class EmbyClient:
         self._metrics = MetricsCollector()
         # Request coalescer for concurrent identical requests (#290)
         self._coalescer = RequestCoalescer()
+        self.artwork_lookup_slots: asyncio.Semaphore = asyncio.Semaphore(
+            _MAX_CONCURRENT_ARTWORK_LOOKUPS
+        )
 
     async def __aenter__(self) -> Self:
         """Enter async context manager."""
@@ -348,6 +354,12 @@ class EmbyClient:
     def reset_coalescer_stats(self) -> None:
         """Reset request coalescer statistics."""
         self._coalescer.reset_stats()
+
+    async def async_share_artwork_metadata[T](
+        self, item_id: str, fetch: Callable[[], Awaitable[T]]
+    ) -> T:
+        """Share only an in-flight metadata hint for this client generation."""
+        return await self._coalescer.coalesce(f"artwork-metadata:{item_id}", fetch)
 
     async def _async_get_headers(self, include_auth: bool = True) -> dict[str, str]:
         """Build headers for API requests.
