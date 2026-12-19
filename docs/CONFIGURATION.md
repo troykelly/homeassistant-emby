@@ -190,6 +190,17 @@ Direct Play, the Max Video Bitrate, or the Video Container, or check the item on
 
 The Max Audio Bitrate is sent as `MaxAudioBitRate` for audio tracks only.
 
+**Emby player audio attributes:** `audio_codec`, `audio_channel_layout` and
+`audio_display_title` describe the selected **source audio track** in the current
+Emby session. The integration matches `PlayState.AudioStreamIndex` (including
+zero) to an audio stream's `Index`, not to its position in the stream list.
+If the index is absent, invalid or does not match an audio stream, the first
+audio stream is used as a compatibility fallback; unavailable fields are
+omitted. A track change within the same item updates these attributes from
+session updates without additional requests. They do not describe the
+transcoded output format or the codec/layout actually delivered to or decoded
+by the playback device.
+
 **Client support:** These settings are sent to Emby through Home Assistant's stream proxy, so
 they apply to any Home Assistant media player that plays the returned stream. Some clients
 ignore a container or bitrate hint, and some cannot play `mkv` or `webm` at all. Direct Play
