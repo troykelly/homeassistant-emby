@@ -145,7 +145,8 @@ async def async_require_browse_profile(
         raise await async_browse_error(hass, "browse_profile_absent")
 
     try:
-        users: object = await coordinator.client.async_get_users()
+        # Keep list membership semantics; a direct user lookup may have different visibility.
+        users: object = await coordinator.client.async_get_users(coalesce=True)
     except EmbyError as err:
         raise await async_browse_error(hass, "browse_profile_unverified") from err
 

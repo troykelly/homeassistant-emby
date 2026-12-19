@@ -483,6 +483,7 @@ class TestUnloadEntry:
 
             assert result is True
             assert mock_config_entry.state is ConfigEntryState.NOT_LOADED
+            client.close.assert_awaited_once()
 
 
 class TestOptionsUpdate:

@@ -147,6 +147,22 @@ class TestTenConsumerCancellation:
 class TestSettlementAndCleanup:
     """Success, response errors and unload leave nothing pending or unobserved."""
 
+    async def test_completed_task_is_not_shared_before_done_callback(self) -> None:
+        """A caller queued just before completion must get a fresh response."""
+        coalescer = RequestCoalescer()
+        following: list[asyncio.Task[object]] = []
+
+        async def fresh() -> object:
+            return "fresh"
+
+        async def first() -> object:
+            following.append(asyncio.create_task(coalescer.coalesce("users", fresh)))
+            return "old"
+
+        assert await coalescer.coalesce("users", first) == "old"
+        assert await following[0] == "fresh"
+        assert coalescer.get_stats()["in_flight"] == 0
+
     @pytest.mark.asyncio
     async def test_success_leaves_no_pending_tasks_or_futures(
         self, loop_errors: list[dict[str, object]]

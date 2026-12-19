@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from homeassistant.components.media_player.errors import BrowseError
+from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.components.media_source.http import websocket_browse_media
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
+from custom_components.embymedia.api import EmbyClient
 from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
 from custom_components.embymedia.exceptions import EmbyConnectionError
 from custom_components.embymedia.media_player import EmbyMediaPlayer
@@ -374,3 +378,115 @@ def test_browse_translation_key_parity() -> None:
         translated = json.loads(path.read_text())["exceptions"]
         assert {key for key in translated if key.startswith("browse_")} == keys
         assert all(translated[key]["message"] for key in keys)
+
+
+@pytest.mark.parametrize(
+    "outcome", ["enabled", "disabled", "unreachable", "cancel_one", "cancel_all", "close"]
+)
+async def test_overlapping_browse_profile_verifications(
+    hass: HomeAssistant, coordinator: MagicMock, outcome: str
+) -> None:
+    """Both browse paths join only the same active verification, then check again."""
+    client = EmbyClient(host="emby.invalid", port=8096, api_key="fixture")
+    coordinator.client = client
+    player = EmbyMediaPlayer(coordinator, "test-device")
+    source = EmbyMediaSource(hass)
+    item = MediaSourceItem(hass, DOMAIN, coordinator.server_id, None)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def fetch(method: str, endpoint: str, include_auth: bool = True) -> object:
+        assert (method, endpoint, include_auth) == ("GET", "/Users", True)
+        started.set()
+        try:
+            await release.wait()
+            if outcome == "unreachable":
+                raise EmbyConnectionError(PRIVATE)
+            return (
+                [{"Id": USER_A, "Policy": {"IsDisabled": True}}]
+                if outcome == "disabled"
+                else [PROFILE]
+            )
+        finally:
+            stopped.set()
+
+    with (
+        patch.object(client, "_request", side_effect=fetch) as request,
+        patch.object(client, "async_get_user_views", return_value=VIEWS) as views,
+    ):
+        tasks = [
+            asyncio.create_task(player.async_browse_media()),
+            asyncio.create_task(source.async_browse_media(item)),
+        ]
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            assert request.await_count == 1
+            if outcome in {"cancel_one", "cancel_all"}:
+                tasks[0].cancel()
+                if outcome == "cancel_all":
+                    tasks[1].cancel()
+            if outcome == "close":
+                await client.close()
+            elif outcome != "cancel_all":
+                release.set()
+            results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
+            await asyncio.wait_for(stopped.wait(), 2)
+            if outcome in {"disabled", "unreachable"}:
+                message = "missing or disabled" if outcome == "disabled" else "Could not verify"
+                assert all(isinstance(result, BrowseError) for result in results)
+                assert all(message in str(result) for result in results)
+                assert all(PRIVATE not in str(result) for result in results)
+                views.assert_not_called()
+            elif outcome in {"cancel_all", "close"}:
+                assert all(isinstance(result, asyncio.CancelledError) for result in results)
+                views.assert_not_called()
+            elif outcome == "cancel_one":
+                assert isinstance(results[0], asyncio.CancelledError)
+                assert not isinstance(results[1], BaseException)
+                views.assert_awaited_once_with(USER_A)
+            else:
+                assert all(not isinstance(result, BaseException) for result in results)
+                assert views.await_count == 2
+            assert client.get_coalescer_stats()["in_flight"] == 0
+            request.side_effect = None
+            request.return_value = [OTHER]
+            with pytest.raises(BrowseError, match="missing or disabled"):
+                await source.async_browse_media(item)
+            assert request.await_count == 2
+        finally:
+            release.set()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await client.close()
+
+
+async def test_overlapping_profile_reads_are_browse_only_and_per_client() -> None:
+    """The same upstream host does not cause different clients to share verification."""
+    first = EmbyClient(host="emby.invalid", port=8096, api_key="fixture")
+    second = EmbyClient(host="emby.invalid", port=8096, api_key="fixture")
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fetch(*_args: object) -> object:
+        started.set()
+        await release.wait()
+        return [PROFILE]
+
+    with (
+        patch.object(first, "_request", side_effect=fetch) as request,
+        patch.object(second, "_request", return_value=[OTHER]) as other_request,
+    ):
+        browse = asyncio.create_task(first.async_get_users(coalesce=True))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            plain = asyncio.create_task(first.async_get_users())
+            try:
+                assert await asyncio.wait_for(second.async_get_users(coalesce=True), 2) == [OTHER]
+                assert request.await_count == 2
+                other_request.assert_awaited_once_with("GET", "/Users", True)
+            finally:
+                release.set()
+                assert await plain == [PROFILE]
+        finally:
+            release.set()
+            assert await browse == [PROFILE]

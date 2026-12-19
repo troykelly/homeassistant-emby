@@ -170,6 +170,7 @@ class TestEntitySearchTypeMapping:
         )
 
         assert result.result == []
+        mock_coordinator.client.async_get_users.assert_not_called()
         mock_coordinator.client.async_search_items.assert_not_called()
 
     @pytest.mark.asyncio
@@ -223,6 +224,8 @@ class TestEntitySearchTypeMapping:
 
 
 PARITY_QUERIES: list[SearchMediaQuery] = [
+    SearchMediaQuery(search_query=""),
+    SearchMediaQuery(search_query=" \t\n"),
     SearchMediaQuery(search_query="Dark", media_content_type=MediaType.MUSIC),
     SearchMediaQuery(search_query="Dark", media_content_type=MediaType.MOVIE),
     SearchMediaQuery(search_query="Dark", media_content_type=MediaType.VIDEO),
@@ -269,3 +272,6 @@ class TestEntityAndMediaSourceParity:
 
         assert entity_sent == source_sent
         assert entity_types == source_types
+        if not source_sent:
+            source_client.async_get_users.assert_not_called()
+            mock_coordinator.client.async_get_users.assert_not_called()

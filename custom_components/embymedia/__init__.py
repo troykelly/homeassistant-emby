@@ -526,6 +526,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         _LOGGER.debug("WebSocket disabled by configuration for %s", server_name)
 
     # Register cleanup callbacks
+    entry.async_on_unload(client.close)
     entry.async_on_unload(session_coordinator.async_shutdown_websocket)
     # HA reloads on enable only. A disable must reload too so a family whose
     # last consumer is disabled stops polling (#366).
