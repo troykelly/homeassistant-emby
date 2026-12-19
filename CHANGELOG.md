@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-19
+
+### Added
+- **Continue Watching** and **Favorites** appear after the libraries in both Home Assistant **Media → Emby** and Emby media-player browse. Both folders use the selected Emby profile. The global Media browser does not need an active Emby player. Continue Watching lists resumable items; it does not automatically seek to the saved position ([#614](https://github.com/troykelly/homeassistant-emby/issues/614), [PR #639](https://github.com/troykelly/homeassistant-emby/pull/639)).
+- The [Emby Media User Guide](https://github.com/troykelly/homeassistant-emby/blob/e7d7d69/docs/USER_GUIDE.md) explains artwork permissions for one admin, separate household logins and a shared display. It distinguishes per-viewer artwork checks from discovery metadata, browsing and playback ([#633](https://github.com/troykelly/homeassistant-emby/issues/633), [PR #637](https://github.com/troykelly/homeassistant-emby/pull/637)).
+
+### Fixed
+- Emby API requests now report the installed integration version in the `User-Agent` header (`HomeAssistant/Emby/0.13.0` for this release) instead of the old hard-coded version ([#622](https://github.com/troykelly/homeassistant-emby/issues/622), [PR #638](https://github.com/troykelly/homeassistant-emby/pull/638)).
+- Overlapping profile checks share only the in-flight Emby request. Later requests verify the profile again; no permissions are cached. In each browse path, a test of 20 simultaneous root listings reduced upstream requests from 40 to 21. Blank or contradictory media-player searches no longer contact Emby ([#600](https://github.com/troykelly/homeassistant-emby/issues/600), [PR #636](https://github.com/troykelly/homeassistant-emby/pull/636)).
+- Restore transport controls for remote-enabled Android TV sessions, such as NVIDIA Shield, that report the expected general commands but omit explicit playstate commands. Explicit capabilities still take precedence. The fallback does not add Seek ([#625](https://github.com/troykelly/homeassistant-emby/issues/625), [PR #641](https://github.com/troykelly/homeassistant-emby/pull/641)).
+
+### Tests
+- Update the combined-suite fixtures to expect shared profile verification while preserving profile-change and rejection checks in both browse paths ([#642](https://github.com/troykelly/homeassistant-emby/issues/642), [PR #643](https://github.com/troykelly/homeassistant-emby/pull/643)).
+
+### Upgrade notes
+- Browsing still requires a named profile. Go to **Settings → Devices & services → Emby Media**, open the server entry's menu and select **Reconfigure**. The integration does not use the profile of an active session as a fallback.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later. Core 2026.12.2 is the stable acceptance lane. The combined source was tested offline on both Core versions: 3,509 passed, 1 skipped and 100% integration coverage per lane.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested with a disposable server and a named profile on both Core versions. With no Emby players, the browse traversal had 363 nodes, 219 playable items and no errors on each Core version. Signed range requests without a playback target returned HTTP 206 and 1,024 bytes each for a home video, movie, episode and track. These checks did not install the release ZIP or verify the Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Continue Watching does not implement automatic resume seeking. Explicit series resume based on profile progress remains separate work ([#616](https://github.com/troykelly/homeassistant-emby/issues/616)).
+- The Android TV transport controls were tested in native Home Assistant with synthetic Shield sessions and intercepted command dispatch only. No physical Shield was tested.
+- Artist and album `#` results can still miss matches on later pages, and entity music playlist queries may omit the library scope ([#630](https://github.com/troykelly/homeassistant-emby/issues/630)). Unscoped universal audio can still fail without a named profile ([#612](https://github.com/troykelly/homeassistant-emby/issues/612)).
+- For visible keyboard focus on playback controls, choose **List** from the **Media** overflow menu. Native Media alert contrast and Reconfigure keyboard focus findings remain open ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.12.1] - 2026-12-19
 
 ### Fixed
@@ -882,7 +911,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.1...v0.13.0
 [0.12.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.11.0...v0.11.1
