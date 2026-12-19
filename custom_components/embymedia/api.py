@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import time
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
@@ -43,7 +44,7 @@ from .exceptions import (
 from .metrics import MetricsCollector
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Iterator
 
     from .const import (
         EmbyActivityLogResponse,
@@ -248,6 +249,7 @@ class EmbyClient:
         # handed to the next async_get_server_info() call once (#372). Never cached
         # across attempts: consumed on first use and dropped on close().
         self._transient_info: EmbyServerInfo | None = None
+        self._startup_request_slots: asyncio.Semaphore | None = None
         # Browse cache for expensive API calls (5 minute TTL)
         self._browse_cache = BrowseCache(ttl_seconds=300.0, max_entries=500)
         # Metrics collector for API call tracking (#293)
@@ -405,6 +407,15 @@ class EmbyClient:
             self._owns_session = True
         return self._session
 
+    @contextmanager
+    def limit_startup_requests(self) -> Iterator[None]:
+        """Cap concurrent reads during the first refreshes of this entry."""
+        self._startup_request_slots = asyncio.Semaphore(8)
+        try:
+            yield
+        finally:
+            self._startup_request_slots = None
+
     async def _request(
         self,
         method: str,
@@ -449,16 +460,21 @@ class EmbyClient:
         is_error = False
 
         try:
-            async with session.request(
-                method,
-                url,
-                headers=headers,
-                ssl=ssl_context,
-                allow_redirects=False,
-                timeout=(
-                    aiohttp.ClientTimeout(total=timeout) if timeout is not None else self._timeout
-                ),
-            ) as response:
+            async with (
+                self._startup_request_slots or nullcontext(),
+                session.request(
+                    method,
+                    url,
+                    headers=headers,
+                    ssl=ssl_context,
+                    allow_redirects=False,
+                    timeout=(
+                        aiohttp.ClientTimeout(total=timeout)
+                        if timeout is not None
+                        else self._timeout
+                    ),
+                ) as response,
+            ):
                 _LOGGER.debug(
                     "Emby API response: %s %s for %s %s",
                     response.status,

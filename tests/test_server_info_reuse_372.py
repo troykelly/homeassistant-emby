@@ -14,8 +14,11 @@ and path, so the tests observe the wire-level GET count of /System/Info.
 
 from __future__ import annotations
 
+import asyncio
+from collections import Counter
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractContextManager, asynccontextmanager
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -194,6 +197,170 @@ def _capture_server_coordinators() -> tuple[
         return coordinator
 
     return captured, _factory
+
+
+class StartupEmbyServer(CountingEmbyServer):
+    """Track HTTP concurrency and timing with no sockets or live credentials."""
+
+    def __init__(self, *, denied: bool = False) -> None:
+        super().__init__()
+        self.add_host(PRIMARY_HOST, PRIMARY_INFO, status=401 if denied else 200)
+        self.active: set[str] = set()
+        self.completed: set[str] = set()
+        self.peak = 0
+        self.overlap: dict[str, set[str]] = {}
+        self.first_request: float | None = None
+        self.last_response = 0.0
+
+    @asynccontextmanager
+    async def request(
+        self, method: str, url: str, **kwargs: object
+    ) -> AsyncIterator[_FakeResponse]:
+        from urllib.parse import urlsplit
+
+        path = urlsplit(url).path
+        if self.first_request is None:
+            self.first_request = perf_counter()
+        self.overlap.setdefault(path, set()).update(self.active)
+        self.active.add(path)
+        self.peak = max(self.peak, len(self.active))
+        try:
+            await asyncio.sleep(0.020)
+            if path == "/LiveTv/Info":
+                self.requests.append((method, PRIMARY_HOST, path))
+                yield _FakeResponse(200, {"IsEnabled": True, "EnabledUsers": ["tv-user"]})
+            elif path.startswith("/LiveTv/"):
+                self.requests.append((method, PRIMARY_HOST, path))
+                assert "/LiveTv/Info" in self.completed
+                if path.endswith("/Timers"):
+                    yield _FakeResponse(503, {})
+                else:
+                    yield _FakeResponse(200, {"TotalRecordCount": 4, "Items": [{"Id": "one"}]})
+            elif path == "/Users":
+                self.requests.append((method, PRIMARY_HOST, path))
+                yield _FakeResponse(403, {})
+            else:
+                async with super().request(method, url, **kwargs) as response:
+                    yield response
+        finally:
+            self.last_response = perf_counter()
+            self.active.remove(path)
+            self.completed.add(path)
+
+
+@pytest.mark.parametrize("denied", [False, True])
+async def test_setup_requests_overlap_after_identity_validation(
+    hass: HomeAssistant, denied: bool
+) -> None:
+    """Measure setup with an optional profile and a timer failure, preserving other data."""
+    entry = _entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_ENABLE_WEBSOCKET: False})
+    server = StartupEmbyServer(denied=denied)
+    with _install_fake_server(server):
+        start = perf_counter()
+        loaded = await hass.config_entries.async_setup(entry.entry_id)
+        elapsed = perf_counter() - start
+        paths = Counter(path for _, _, path in server.requests)
+        assert server.first_request is not None
+        request_span = server.last_response - server.first_request
+        print(
+            f"startup: {elapsed * 1000:.1f} ms; request span {request_span * 1000:.1f} ms; "
+            f"{sum(paths.values())} requests; peak {server.peak}"
+        )
+
+        assert not server.active
+        assert paths[SYSTEM_INFO_PATH] == 1
+        assert all(SYSTEM_INFO_PATH not in active for active in server.overlap.values())
+        if denied:
+            assert not loaded
+            assert paths == {SYSTEM_INFO_PATH: 1}
+            return
+
+        assert loaded
+        assert paths["/Library/VirtualFolders"] == 0
+        assert paths["/Users"] == 1
+        independent = {"/Users", "/Sessions", "/Artists", "/LiveTv/Info"}
+        for path in independent:
+            overlaps = server.overlap[path] | {
+                other for other, active in server.overlap.items() if path in active
+            }
+            assert independent - {path} <= overlaps
+        assert {"/LiveTv/Timers", "/LiveTv/SeriesTimers"} <= server.overlap["/LiveTv/Recordings"]
+        assert server.peak == 8
+        assert not entry.runtime_data.discovery_coordinators
+        assert entry.runtime_data.server_coordinator.data["recording_count"] == 4
+        assert entry.runtime_data.server_coordinator.data["scheduled_timer_count"] == 0
+        assert entry.runtime_data.server_coordinator.data["series_timer_count"] == 1
+        assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_startup_joins_http_requests_before_cleanup(
+    hass: HomeAssistant, cancel: bool
+) -> None:
+    """A required refresh failure or caller cancellation settles all siblings."""
+    from urllib.parse import urlsplit
+
+    release = asyncio.Event()
+    started = asyncio.Event()
+    active: set[str] = set()
+    cancelled: set[str] = set()
+
+    class BlockingServer(CountingEmbyServer):
+        @asynccontextmanager
+        async def request(
+            self, method: str, url: str, **kwargs: object
+        ) -> AsyncIterator[_FakeResponse]:
+            path = urlsplit(url).path
+            if path == SYSTEM_INFO_PATH:
+                async with super().request(method, url, **kwargs) as response:
+                    yield response
+                return
+            active.add(path)
+            if {"/Users", "/Sessions", "/ScheduledTasks", "/Artists"} <= active:
+                started.set()
+            try:
+                if path == "/Sessions" and not cancel:
+                    await started.wait()
+                    yield _FakeResponse(503, {})
+                else:
+                    await release.wait()
+                    pytest.fail(f"Request was not cancelled: {path}")
+            except asyncio.CancelledError:
+                cancelled.add(path)
+                raise
+            finally:
+                active.remove(path)
+
+    server = BlockingServer()
+    server.add_host(PRIMARY_HOST, PRIMARY_INFO)
+    entry = _entry()
+    entry.add_to_hass(hass)
+    hass.config_entries.async_update_entry(entry, options={CONF_ENABLE_WEBSOCKET: False})
+    captured, factory = _capture_server_coordinators()
+    with (
+        _install_fake_server(server),
+        patch("custom_components.embymedia.EmbyServerCoordinator", side_effect=factory),
+    ):
+        setup = asyncio.create_task(hass.config_entries.async_setup(entry.entry_id))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            if cancel:
+                setup.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(setup, 2)
+            else:
+                assert not await asyncio.wait_for(setup, 2)
+                assert entry.state is ConfigEntryState.SETUP_RETRY
+            assert {"/Users", "/ScheduledTasks", "/Artists"} <= cancelled
+            assert not active
+            assert captured and not captured[0].has_pending_server_info
+            assert not getattr(entry, "runtime_data", None)
+        finally:
+            setup.cancel()
+            release.set()
+            await asyncio.gather(setup, return_exceptions=True)
 
 
 class TestSetupIssuesOneInfoFetch:

@@ -37,6 +37,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .api import EmbyClient
 from .artwork_policy import ARTWORK_ACCESS_SCHEMA, CONF_ARTWORK_ACCESS, store_artwork_policies
+from .async_helpers import async_join_tasks
 from .const import (
     CONF_API_KEY,
     CONF_DIRECT_PLAY,
@@ -71,6 +72,7 @@ from .const import (
     VIDEO_CONTAINERS,
     EmbyConfigEntry,
     EmbyRuntimeData,
+    EmbyUser,
     get_configured_user_id,
 )
 from .coordinator import EmbyDataUpdateCoordinator
@@ -310,6 +312,15 @@ def _async_schedule_discovery_refreshes(
         )
 
 
+async def _async_get_discovery_users(client: EmbyClient) -> list[EmbyUser]:
+    """Read profiles without making discovery permissions a setup requirement."""
+    try:
+        return await client.async_get_users()
+    except EmbyError:
+        _LOGGER.warning("Could not enumerate users for discovery sensors")
+        return []
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool:
     """Set up Emby from a config entry.
 
@@ -334,6 +345,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         verify_ssl=bool(entry.data.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)),
         session=session,
     )
+    entry.async_on_unload(client.close)
 
     try:
         # One authenticated /System/Info GET: validation stores it, identity reads it (#372).
@@ -408,6 +420,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         CONF_DISCOVERY_SCAN_INTERVAL, DEFAULT_DISCOVERY_SCAN_INTERVAL
     )
 
+    # Start only after identity validation. The fixed task set shares an HTTP
+    # budget; no per-profile refresh runs until after platform forwarding.
+    server_coordinator.seed_server_info(server_info)
+    try:
+        with client.limit_startup_requests():
+            profiles: asyncio.Task[list[EmbyUser]] | None = None
+            tasks: list[asyncio.Task[object]] = []
+            if enable_discovery and not user_id:
+                profiles = asyncio.create_task(_async_get_discovery_users(client))
+                tasks.append(profiles)
+            for refresh in (
+                session_coordinator.async_config_entry_first_refresh,
+                server_coordinator.async_config_entry_first_refresh,
+                library_coordinator.async_config_entry_first_refresh,
+            ):
+                tasks.append(asyncio.create_task(refresh()))
+            await async_join_tasks(*tasks)
+            users = profiles.result() if profiles is not None else []
+    finally:
+        server_coordinator.release_server_info()
+
     if enable_discovery:
         request_slots = asyncio.Semaphore(DISCOVERY_REQUEST_LIMIT)
         if user_id:
@@ -424,46 +457,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
             )
         else:
             # Admin context - create coordinators for ALL users
-            try:
-                users = await client.async_get_users()
-                for user in users:
-                    uid = str(user.get("Id", ""))
-                    uname = str(user.get("Name", "Unknown"))
-                    if uid:
-                        discovery_coordinators[uid] = EmbyDiscoveryCoordinator(
-                            hass=hass,
-                            client=client,
-                            server_id=server_id,
-                            config_entry=entry,
-                            user_id=uid,
-                            scan_interval=discovery_scan_interval,
-                            user_name=uname,
-                            families=enabled_discovery_families(
-                                server_id, uid, disabled_unique_ids
-                            ),
-                            request_slots=request_slots,
-                        )
-                _LOGGER.debug(
-                    "Created discovery coordinators for %d users",
-                    len(discovery_coordinators),
-                )
-            except EmbyError as err:
-                _LOGGER.warning(
-                    "Failed to fetch users for discovery sensors: %s. "
-                    "Discovery sensors will not be available.",
-                    err,
-                )
-
-    # Hand this attempt's validated metadata to the first server refresh (#372).
-    # The seed is consumed by that refresh; release_server_info() clears it if the
-    # setup fails before or during the refresh, so no stale data outlives the attempt.
-    server_coordinator.seed_server_info(server_info)
-    try:
-        await session_coordinator.async_config_entry_first_refresh()
-        await server_coordinator.async_config_entry_first_refresh()
-    finally:
-        server_coordinator.release_server_info()
-    await library_coordinator.async_config_entry_first_refresh()
+            for user in users:
+                uid = str(user.get("Id", ""))
+                uname = str(user.get("Name", "Unknown"))
+                if uid:
+                    discovery_coordinators[uid] = EmbyDiscoveryCoordinator(
+                        hass=hass,
+                        client=client,
+                        server_id=server_id,
+                        config_entry=entry,
+                        user_id=uid,
+                        scan_interval=discovery_scan_interval,
+                        user_name=uname,
+                        families=enabled_discovery_families(server_id, uid, disabled_unique_ids),
+                        request_slots=request_slots,
+                    )
+            _LOGGER.debug(
+                "Created discovery coordinators for %d users", len(discovery_coordinators)
+            )
 
     # Register server device BEFORE forwarding to platforms: client devices
     # link to it, so it must already exist
@@ -526,7 +537,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
         _LOGGER.debug("WebSocket disabled by configuration for %s", server_name)
 
     # Register cleanup callbacks
-    entry.async_on_unload(client.close)
     entry.async_on_unload(session_coordinator.async_shutdown_websocket)
     # HA reloads on enable only. A disable must reload too so a family whose
     # last consumer is disabled stops polling (#366).
