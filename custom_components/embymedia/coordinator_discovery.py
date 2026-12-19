@@ -435,15 +435,9 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
                 result = task.result()
                 if isinstance(result, EmbyConnectionError):
                     connection_error = result
-                    _LOGGER.debug(
-                        "Discovery request failed for user %s: %s", self._user_name, result
-                    )
+                    _LOGGER.debug("Discovery request failed (connection error)")
                 elif isinstance(result, EmbyServerError):
-                    _LOGGER.warning(
-                        "Discovery section unavailable for user %s (server error): %s",
-                        self._user_name,
-                        result,
-                    )
+                    _LOGGER.warning("Discovery section unavailable (server error)")
                 elif isinstance(result, BaseException):
                     raise result
 

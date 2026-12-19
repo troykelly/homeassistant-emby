@@ -589,6 +589,41 @@ async def test_discovery_recovers_by_retrying_only_failed_transport_request(
     assert mock_client.async_get_user_item_count.await_count == 3
 
 
+@pytest.mark.parametrize("error", [EmbyServerError, EmbyConnectionError])
+async def test_discovery_partial_error_log_omits_user_and_error_details(
+    hass: HomeAssistant,
+    mock_client: MagicMock,
+    mock_config_entry: MagicMock,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+) -> None:
+    """Partial error logs never include a user's name, identifier, or error text."""
+    coordinator = EmbyDiscoveryCoordinator(
+        hass,
+        mock_client,
+        "server",
+        mock_config_entry,
+        "private-user-id",
+        user_name="private-user-name",
+    )
+    mock_client.async_get_suggestions.side_effect = error("private-error-content")
+    with caplog.at_level("DEBUG", logger="custom_components.embymedia.coordinator_discovery"):
+        await coordinator._async_update_data()
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "custom_components.embymedia.coordinator_discovery"
+        and (
+            "request failed" in record.getMessage() or "section unavailable" in record.getMessage()
+        )
+    ]
+    assert messages
+    for message in messages:
+        assert "private-user-id" not in message
+        assert "private-user-name" not in message
+        assert "private-error-content" not in message
+
+
 async def test_discovery_retries_only_the_failed_count(
     hass: HomeAssistant, mock_client: MagicMock, mock_config_entry: MagicMock
 ) -> None:
