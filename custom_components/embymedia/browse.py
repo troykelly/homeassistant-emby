@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Final, Literal, TypedDict
 
 from homeassistant.components.media_player import MediaClass
 from homeassistant.components.media_player.browse_media import SearchMediaQuery
@@ -27,7 +27,7 @@ BROWSE_PAGE_SIZE = 100
 MAX_BROWSE_OFFSET = 2_147_483_647
 PLAYER_PAGE_ROUTE = "page"
 
-_BROWSE_LABELS = {
+_BROWSE_LABELS: Final[dict[str, str]] = {
     "albums": "Albums",
     "albums_partition": "Albums - {partition}",
     "album": "Album",
@@ -97,7 +97,12 @@ async def async_browse_labels(hass: HomeAssistant | None) -> dict[str, str]:
 async def async_browse_title(hass: HomeAssistant | None, key: str, **fields: str) -> str:
     """Translate a generated route title and interpolate any partition argument."""
     translations = await _async_browse_translations(hass)
-    return _browse_label(translations, key, _BROWSE_LABELS[key]).format(**fields)
+    fallback = _BROWSE_LABELS[key]
+    try:
+        return _browse_label(translations, key, fallback).format(**fields)
+    except (KeyError, IndexError, ValueError, AttributeError):
+        # A malformed runtime translation must not make the route unavailable.
+        return fallback.format(**fields)
 
 
 @dataclass(frozen=True, slots=True)

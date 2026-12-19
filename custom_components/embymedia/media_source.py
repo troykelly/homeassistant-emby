@@ -98,10 +98,11 @@ _CONTAINER_MIME: dict[str, str] = {
 
 
 # Explicit keys for the generic item routes (including legacy aliases).
-_ITEM_ROUTE_LABELS = {
+_ITEM_ROUTE_LABELS: Final[dict[str, str]] = {
     "album": "album",
     "artist": "artist",
     "audio": "audio",
+    "boxset": "collection",
     "collectionfolder": "folder",
     "episode": "episode",
     "folder": "folder",
@@ -110,6 +111,7 @@ _ITEM_ROUTE_LABELS = {
     "musicartist": "artist",
     "musicvideo": "music_video",
     "person": "person",
+    "playlist": "playlist",
     "season": "season",
     "series": "series",
     "track": "track",
@@ -2730,7 +2732,9 @@ class EmbyMediaSource(MediaSource):
             identifier=build_identifier(coordinator.server_id, content_type, item_id),
             media_class=MediaClass.DIRECTORY,
             media_content_type=container_media_type,
-            title=await async_browse_title(self.hass, _ITEM_ROUTE_LABELS[content_type.lower()]),
+            title=await async_browse_title(
+                self.hass, _ITEM_ROUTE_LABELS.get(content_type.lower(), "folder")
+            ),
             can_play=False,
             can_expand=True,
             children=children,

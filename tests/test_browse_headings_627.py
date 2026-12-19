@@ -9,13 +9,15 @@ from unittest.mock import MagicMock
 
 import pytest
 from homeassistant.components.media_player import MediaClass, MediaType
+from homeassistant.components.media_player.errors import BrowseError
 from homeassistant.components.media_source import MediaSourceItem
 from homeassistant.core import HomeAssistant
 
+from custom_components.embymedia import browse
 from custom_components.embymedia.browse import async_browse_labels, async_browse_title
 from custom_components.embymedia.const import DOMAIN
 from custom_components.embymedia.media_player import EmbyMediaPlayer
-from custom_components.embymedia.media_source import EmbyMediaSource
+from custom_components.embymedia.media_source import _ITEM_ROUTE_LABELS, EmbyMediaSource
 from tests.test_browse_recovery_596 import coordinator as coordinator
 
 
@@ -23,6 +25,61 @@ from tests.test_browse_recovery_596 import coordinator as coordinator
 def _browse_coordinator(request: pytest.FixtureRequest) -> MagicMock:
     """Reuse the no-player fixture from the native browse tests."""
     return request.getfixturevalue(coordinator.__name__)
+
+
+def test_generic_item_route_label_keys() -> None:
+    """Case-insensitive dispatch can route types also handled by exact routes."""
+    assert _ITEM_ROUTE_LABELS.keys() == browse._PLAYABLE_KEYS | browse._EXPANDABLE_KEYS | {
+        "artist",
+        "person",
+        "track",
+    }
+    assert set(_ITEM_ROUTE_LABELS.values()) <= browse._BROWSE_LABELS.keys()
+
+
+@pytest.mark.parametrize(
+    ("route_type", "title"), [("BoxSet", "Sammlung"), ("PlayList", "Wiedergabeliste")]
+)
+async def test_mixed_case_item_routes(
+    hass: HomeAssistant, browse_coordinator: MagicMock, route_type: str, title: str
+) -> None:
+    """Keep legacy route IDs while localizing their generic headings."""
+    hass.config.language = "de"
+    source = EmbyMediaSource(hass)
+    identifier = f"fixture-server/{route_type}/child"
+    result = await source.async_browse_media(MediaSourceItem(hass, DOMAIN, identifier, None))
+    assert result.title == title
+    assert result.identifier == identifier
+    browse_coordinator.client.async_get_items.assert_awaited_once()
+
+
+async def test_unmapped_item_route_has_safe_handling(
+    hass: HomeAssistant, browse_coordinator: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A new expandable type gets a safe label; unsupported types remain rejected."""
+    hass.config.language = "de"
+    source = EmbyMediaSource(hass)
+    item = MediaSourceItem(hass, DOMAIN, "fixture-server/futuretype/child", None)
+    with pytest.raises(BrowseError):
+        await source.async_browse_media(item)
+    browse_coordinator.client.async_get_items.assert_not_awaited()
+    monkeypatch.setattr(browse, "_EXPANDABLE_KEYS", browse._EXPANDABLE_KEYS | {"futuretype"})
+    result = await source.async_browse_media(item)
+    assert result.title == "Ordner"
+    assert result.identifier == item.identifier
+
+
+@pytest.mark.parametrize("broken", ["{Partition}", "{}", "{", "{partition.missing}"])
+async def test_invalid_translation_template_uses_english(
+    hass: HomeAssistant, monkeypatch: pytest.MonkeyPatch, broken: str
+) -> None:
+    """Do not make a browse page unavailable for malformed runtime copy."""
+
+    async def translations(_hass: HomeAssistant | None) -> dict[str, str]:
+        return {f"component.{DOMAIN}.common.browse_movies_partition": broken}
+
+    monkeypatch.setattr(browse, "_async_browse_translations", translations)
+    assert await async_browse_title(hass, "movies_partition", partition="#") == "Movies - #"
 
 
 async def test_folder_and_video_keep_names_capabilities_and_artwork(
