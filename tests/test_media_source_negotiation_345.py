@@ -140,6 +140,8 @@ class TestDirectPlayCapableFixture:
         params = _stream_params(coordinator)
         assert params["Static"] == "true"
         assert params["Container"] == "mp4"
+        assert "VideoCodec" not in params
+        assert "AudioCodec" not in params
         assert "MaxStreamingBitrate" not in params
         assert result.mime_type == "video/mp4"
         assert result.url.startswith(f"/api/embymedia/stream/{SERVER_ID}/video/{ITEM_ID}")
@@ -164,7 +166,7 @@ class TestTranscodeOnlyFixture:
 
     @pytest.mark.asyncio
     async def test_transcode_only_item_uses_configured_container_and_mime(self) -> None:
-        """A transcode-only MKV is served through the configured (mp4) container."""
+        """Request browser-compatible codecs for the default MP4 transcode (#679)."""
         coordinator = _coordinator({}, _playback_info(TRANSCODE_SOURCE))
 
         result = await _resolve_video(coordinator)
@@ -172,6 +174,8 @@ class TestTranscodeOnlyFixture:
         params = _stream_params(coordinator)
         assert params["Static"] == "false"
         assert params["Container"] == "mp4"
+        assert params["VideoCodec"] == "h264"
+        assert params["AudioCodec"] == "aac"
         assert result.mime_type == "video/mp4"
 
     @pytest.mark.asyncio
@@ -181,7 +185,10 @@ class TestTranscodeOnlyFixture:
 
         result = await _resolve_video(coordinator)
 
-        assert _stream_params(coordinator)["Container"] == "webm"
+        params = _stream_params(coordinator)
+        assert params["Container"] == "webm"
+        assert "VideoCodec" not in params
+        assert "AudioCodec" not in params
         assert result.mime_type == "video/webm"
 
 
@@ -232,6 +239,8 @@ class TestNegotiationChangesWithSettings:
         params = _stream_params(coordinator)
         assert params["Static"] == "false"
         assert params["MaxStreamingBitrate"] == "4000000"
+        assert params["VideoCodec"] == "h264"
+        assert params["AudioCodec"] == "aac"
         assert result.mime_type == "video/mp4"
 
     @pytest.mark.asyncio
