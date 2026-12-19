@@ -245,6 +245,38 @@ class MetricsCollector:
     _api_metrics: dict[str, ApiMetrics] = field(default_factory=dict)
     _websocket_stats: WebSocketStats = field(default_factory=WebSocketStats)
     _coordinator_stats: dict[str, CoordinatorStats] = field(default_factory=dict)
+    _artwork_lookups: ApiMetrics = field(default_factory=lambda: ApiMetrics("artwork"))
+
+    def record_artwork_lookup(self, duration_ms: float, error: bool) -> None:
+        """Record the lookup outcome without retaining a route or item ID."""
+        self._artwork_lookups.call_count += 1
+        self._artwork_lookups.total_time_ms += duration_ms
+        self._artwork_lookups.error_count += int(error)
+
+    def to_aggregate_diagnostics(self) -> dict[str, object]:
+        """Exclude all route and coordinator names from downloadable diagnostics."""
+        calls = sum(metrics.call_count for metrics in self._api_metrics.values())
+        updates = sum(stats.update_count for stats in self._coordinator_stats.values())
+        api_ms = sum(metrics.total_time_ms for metrics in self._api_metrics.values())
+        update_ms = sum(stats.total_duration_ms for stats in self._coordinator_stats.values())
+        return {
+            "api_calls": {
+                "count": calls,
+                "errors": sum(metrics.error_count for metrics in self._api_metrics.values()),
+                "avg_ms": round(api_ms / calls, 2) if calls else 0.0,
+            },
+            "coordinators": {
+                "updates": updates,
+                "failures": sum(stats.failure_count for stats in self._coordinator_stats.values()),
+                "avg_duration_ms": round(update_ms / updates, 2) if updates else 0.0,
+            },
+            "websocket": self._websocket_stats.to_dict(),
+            "artwork_lookups": {
+                "count": self._artwork_lookups.call_count,
+                "errors": self._artwork_lookups.error_count,
+                "avg_ms": round(self._artwork_lookups.avg_response_time, 2),
+            },
+        }
 
     def record_api_call(
         self,

@@ -1,81 +1,83 @@
-"""Diagnostics support for Emby integration."""
+"""Privacy-safe diagnostics from the integration's existing runtime snapshots."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
-from homeassistant.components.diagnostics import async_redact_data
-from homeassistant.const import CONF_API_KEY
-
+from .artwork_policy import get_artwork_policy
 from .const import DOMAIN
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.device_registry import DeviceEntry
+    from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
     from .const import EmbyRuntimeData
-    from .coordinator import EmbyDataUpdateCoordinator
 
-# Keys to redact from diagnostics output
-TO_REDACT = {CONF_API_KEY, "api_key", "token", "password"}
+
+def _coordinator_health[T](coordinator: DataUpdateCoordinator[T]) -> dict[str, object]:
+    """Summarize health without serializing data or exception messages."""
+    interval = coordinator.update_interval
+    return {
+        "last_update_success": coordinator.last_update_success,
+        "update_interval_seconds": interval.total_seconds() if interval is not None else None,
+        "has_data": coordinator.data is not None,
+    }
 
 
 async def async_get_config_entry_diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry[EmbyRuntimeData],
-) -> dict[str, Any]:
-    """Return diagnostics for a config entry.
+) -> dict[str, object]:
+    """Return server health and aggregate metrics without configuration or IDs."""
+    runtime = cast("EmbyRuntimeData | None", getattr(entry, "runtime_data", None))
+    if runtime is None:
+        return {"status": "unavailable"}
 
-    Args:
-        hass: Home Assistant instance.
-        entry: Config entry to get diagnostics for.
-
-    Returns:
-        Dictionary containing diagnostic information.
-    """
-    coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
-
-    # Build session list
-    sessions_list: list[dict[str, str | bool]] = []
-    if coordinator.data:
-        for session in coordinator.data.values():
-            sessions_list.append(
-                {
-                    "device_id": session.device_id,
-                    "device_name": session.device_name,
-                    "client": session.client_name,
-                    "is_playing": session.now_playing is not None,
-                }
-            )
-
-    # Get cache stats
-    cache_stats: dict[str, int] = coordinator.client.browse_cache.get_stats()
-
-    # Get efficiency metrics (#293)
-    efficiency_metrics: dict[str, object] = coordinator.client.metrics.to_diagnostics()
+    sessions = runtime.session_coordinator
+    server = runtime.server_coordinator
+    server_info = server.data or {}
+    policy = get_artwork_policy(hass, sessions.server_id)
+    policy_info: dict[str, object] = {"configured": policy is not None}
+    if policy is not None:
+        policy_info.update(
+            allow_unmapped_users=policy.allow_unmapped_users,
+            allow_shared_urls=policy.allow_shared_urls,
+            mapped_user_count=len(policy.profiles),
+        )
+    active_count: int | None = None
+    playing_count: int | None = None
+    if sessions.last_update_success and sessions.data is not None:
+        active_count = len(sessions.data)
+        playing_count = sum(session.now_playing is not None for session in sessions.data.values())
 
     return {
-        "config_entry": {
-            "entry_id": entry.entry_id,
-            "data": async_redact_data(dict(entry.data), TO_REDACT),
-            "options": dict(entry.options),
-        },
+        "status": "online"
+        if server.last_update_success and server.data is not None
+        else "unavailable",
         "server_info": {
-            "server_id": coordinator.server_id,
-            "server_name": coordinator.server_name,
+            key: server_info[key]
+            for key in (
+                "has_pending_restart",
+                "has_update_available",
+                "running_tasks_count",
+                "library_scan_active",
+            )
+            if key in server_info
         },
         "connection_status": {
-            "websocket_enabled": coordinator.websocket_enabled,
-            "last_update_success": coordinator.last_update_success,
-            "update_interval": str(coordinator.update_interval),
+            "websocket_enabled": sessions.websocket_enabled,
+            "websocket_connected": sessions.websocket is not None and sessions.websocket.connected,
+            "sessions": _coordinator_health(sessions),
+            "server": _coordinator_health(server),
+            "library": _coordinator_health(runtime.library_coordinator),
         },
-        "sessions": {
-            "active_count": len(coordinator.data) if coordinator.data else 0,
-            "sessions": sessions_list,
-        },
-        "cache_stats": cache_stats,
-        "efficiency_metrics": efficiency_metrics,
+        "sessions": {"active_count": active_count, "playing_count": playing_count},
+        "cache_stats": sessions.client.browse_cache.get_stats(),
+        "coalescing_stats": sessions.client.get_coalescer_stats(),
+        "efficiency_metrics": sessions.client.metrics.to_aggregate_diagnostics(),
+        "artwork_policy": policy_info,
     }
 
 
@@ -83,64 +85,36 @@ async def async_get_device_diagnostics(
     hass: HomeAssistant,
     entry: ConfigEntry[EmbyRuntimeData],
     device: DeviceEntry,
-) -> dict[str, Any]:
-    """Return diagnostics for a device.
+) -> dict[str, object]:
+    """Distinguish server health from the selected client device's availability."""
+    runtime = cast("EmbyRuntimeData | None", getattr(entry, "runtime_data", None))
+    if runtime is None:
+        return {"status": "unavailable"}
 
-    Args:
-        hass: Home Assistant instance.
-        entry: Config entry the device belongs to.
-        device: Device to get diagnostics for.
+    coordinator = runtime.session_coordinator
+    if (DOMAIN, coordinator.server_id) in device.identifiers:
+        return {"device_type": "server", **await async_get_config_entry_diagnostics(hass, entry)}
 
-    Returns:
-        Dictionary containing device diagnostic information.
-    """
-    coordinator: EmbyDataUpdateCoordinator = entry.runtime_data.session_coordinator
-
-    # Find device_id from device identifiers
-    device_id: str | None = None
-    for identifier in device.identifiers:
-        if identifier[0] == DOMAIN:
-            device_id = identifier[1]
-            break
-
+    device_id = next(
+        (identifier[1] for identifier in device.identifiers if identifier[0] == DOMAIN), None
+    )
     if device_id is None:
         return {"error": "Device not found"}
-
-    # Get session for this device
-    session = (coordinator.data or {}).get(device_id)
-
+    if not coordinator.last_update_success or coordinator.data is None:
+        return {"device_type": "client", "status": "unavailable"}
+    session = coordinator.data.get(device_id)
     if session is None:
-        return {"device_id": device_id, "status": "offline"}
-
-    # Get play state info
-    play_state_info: dict[str, bool | float | None] = {}
-    if session.play_state:
-        play_state_info = {
-            "is_paused": session.play_state.is_paused,
-            "volume_level": session.play_state.volume_level,
-            "is_muted": session.play_state.is_muted,
-        }
-
-    # Get now playing info
-    now_playing_info: dict[str, str | None] | None = None
-    if session.now_playing:
-        media_type_value: str | None = None
-        if session.now_playing.media_type is not None:
-            media_type_value = session.now_playing.media_type.value
-        now_playing_info = {
-            "item_id": session.now_playing.item_id,
-            "name": session.now_playing.name,
-            "type": media_type_value,
-        }
+        return {"device_type": "client", "status": "offline"}
 
     return {
-        "device_id": device_id,
+        "device_type": "client",
         "status": "online",
-        "device_name": session.device_name,
-        "client": session.client_name,
-        "application_version": session.app_version,
         "supports_remote_control": session.supports_remote_control,
-        "supported_commands": session.supported_commands,
-        "playback_state": play_state_info,
-        "now_playing": now_playing_info,
+        "is_playing": session.now_playing is not None,
+        "playback_state": {
+            "is_paused": session.play_state.is_paused,
+            "is_muted": session.play_state.is_muted,
+        }
+        if session.play_state
+        else None,
     }

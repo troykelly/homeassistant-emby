@@ -56,7 +56,7 @@ async def test_warns_only_for_unknown_ids_after_startup(
     if include_typo:
         (message,) = messages
         assert "2 artwork_access" in message
-        assert "diagnostics" in message
+        assert "System/Info" in message
         assert "restart" in message
         assert not any(
             identity in message for identity in (*policies, "private-HA", "private-Emby")
