@@ -622,6 +622,7 @@ async def test_repeated_invalidation_during_follow_up_is_bounded(
     mock_client.async_get_next_up.side_effect = fetch
     await asyncio.wait_for(coordinator.async_refresh(), 2)
     assert calls == 2
+    assert coordinator.data["next_up"][0]["Id"] == "2"
     assert coordinator.get_cache_stats()["entries"] == 0
     await coordinator.async_refresh()
     assert coordinator.data["next_up"][0]["Id"] == "3"

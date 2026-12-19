@@ -246,12 +246,15 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
     async def async_shutdown(self) -> None:
         """Clear cached data and prevent an active load from rearming the poll."""
         await super().async_shutdown()
+        # HA cancels the existing timer in async_shutdown, but a refresh already
+        # in progress still tries to schedule the next poll when it finishes.
         self.update_interval = None  # type: ignore[misc]
         self._discovery_cache.clear()
 
     @callback
     def async_update_listeners(self) -> None:
         """Do not notify sensors about a refresh completed during shutdown."""
+        # HA can notify listeners of a failed update even when data is unchanged.
         if not self._shutdown_requested:
             super().async_update_listeners()
 
@@ -285,8 +288,13 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
     async def async_force_refresh(self) -> EmbyDiscoveryData:
         """Force a refresh of discovery data, bypassing cache.
 
+        Wait for any in-flight discovery load before fetching from the API.
+
         Returns:
-            Fresh discovery data from the API.
+            The latest discovery snapshot fetched from the API.
+
+        Raises:
+            UpdateFailed: If the coordinator has shut down or fetching fails.
         """
         _LOGGER.debug("Force refreshing discovery data for user %s", self._user_id)
         return await self._async_load_discovery(bypass_cache=True)
@@ -309,7 +317,13 @@ class EmbyDiscoveryCoordinator(DataUpdateCoordinator[EmbyDiscoveryData]):
         return await self._async_load_discovery()
 
     async def _async_load_discovery(self, *, bypass_cache: bool = False) -> EmbyDiscoveryData:
-        """Serialize loads and give an invalidated snapshot one immediate retry."""
+        """Serialize loads and retry a snapshot invalidated during I/O once.
+
+        If another invalidation arrives during the retry, the coordinator may
+        publish that second snapshot to keep entities available. It is never
+        cached: the next poll fetches again and only caches a fresh, complete
+        result. This avoids a retry storm when events keep arriving.
+        """
         async with self._discovery_refresh_lock:
             return await self._async_load_discovery_locked(bypass_cache=bypass_cache)
 
