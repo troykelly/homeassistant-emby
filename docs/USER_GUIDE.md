@@ -4,6 +4,9 @@ Use this guide to decide what to show in Home Assistant, who should see the
 artwork, and where to play your media. See [Installation](INSTALLATION.md) and
 the [Configuration Reference](CONFIGURATION.md) for setup.
 
+This guide describes Emby Media v0.12.1. It requires Home Assistant Core
+2026.8.0 or later and Emby Server 4.9.1.90 or later (excluding beta previews).
+
 ## Who should see this poster?
 
 Per-user artwork is a visibility check for images served through the Emby Media
@@ -73,13 +76,17 @@ the same as a profile error.
 and choose **List**. Press **Tab** to focus the named item row and **Enter** to
 play it. This native Home Assistant workaround was verified on Core 2026.12.2.
 
-**Large libraries:** In source builds with the paging fix, **Next page** and
-**Previous page** move through large folders in either Media browse path. The
-Home Assistant text filter matches only the current page. For example, clear
-it and move to the next page if a title is not on the first page. For movies
-and shows, pick an A–Z folder to narrow the library before paging; **#** groups
-titles that Emby sorts before A. The v0.12.0 release does not include the paging
-or home-video selection fixes. See the [release notes](../CHANGELOG.md#0120---2026-12-18).
+**Large libraries:** **Next page** and **Previous page** move through large
+folders in either Media browse path. The Home Assistant text filter matches
+only the current page. For example, clear it and move to the next page if a
+title is not on the first page. For movies and shows, pick an A–Z folder to
+narrow the library before paging; **#** groups titles that Emby sorts before A.
+Artist and album **#** folders can still show few or no matches on one page
+even when a later page contains matches.
+
+The v0.12.1 release also makes home videos selectable for playback. If you
+have v0.12.0 or earlier, see the [v0.12.1 release notes](../CHANGELOG.md#0121---2026-12-19)
+before upgrading.
 
 ## Use Emby Media away from home
 
