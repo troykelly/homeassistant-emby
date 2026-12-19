@@ -182,16 +182,18 @@ class TestEntityUnscopedAndLookupFailure340:
     """Unscoped entries and user-lookup failures fail closed on the entity."""
 
     @pytest.mark.asyncio
-    async def test_unscoped_resolve_returns_ids_unchanged(self) -> None:
-        """Unscoped entry -> no API call; original ids returned, no session user used."""
+    async def test_unscoped_resolve_rejects_playback(self) -> None:
+        """Unscoped entry -> no album lookup and no fallback to a session user."""
+        from homeassistant.components.media_player import BrowseError
+
         coordinator = _coordinator({}, {}, _session_b_first())
         coordinator.client.async_get_album_tracks = AsyncMock()
 
         player = EmbyMediaPlayer(coordinator, DEVICE_ID)
-        ids = await player._resolve_play_media_ids("album", ["album-1"])
+        with pytest.raises(BrowseError, match="No Emby browsing profile"):
+            await player._resolve_play_media_ids("album", ["album-1"])
 
         coordinator.client.async_get_album_tracks.assert_not_called()
-        assert ids == ["album-1"]
 
     @pytest.mark.asyncio
     async def test_unscoped_browse_raises_browse_error(self) -> None:
@@ -258,9 +260,12 @@ class TestDeletedConfiguredUserFailsClosed340:
 
         tracks = AsyncMock(return_value=[{"Id": "t1"}])
         coordinator = _deleted_a_coordinator({"async_get_album_tracks": tracks})
+        coordinator.client.async_get_users.return_value = [
+            {"Id": USER_B, "Policy": {"IsDisabled": False}}
+        ]
         player = EmbyMediaPlayer(coordinator, DEVICE_ID)
 
-        with pytest.raises(BrowseError, match=USER_A):
+        with pytest.raises(BrowseError, match="profile is missing or disabled"):
             await player._resolve_play_media_ids("album", ["album-1"])
 
         tracks.assert_not_called()
