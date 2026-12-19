@@ -134,6 +134,93 @@ async def test_invalid_pushes_do_not_count_or_refresh_age(hass: HomeAssistant) -
         await coordinator.async_shutdown()
 
 
+@pytest.mark.parametrize("stage", ["receive", "message", "disconnect", "connect", "notify"])
+@pytest.mark.usefixtures("socket_enabled")
+async def test_reconnect_survives_unexpected_errors(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture, stage: str
+) -> None:
+    """An unexpected exception cannot end the listener or expose error details."""
+    from custom_components.embymedia.websocket import EmbyWebSocket
+
+    coordinator = _coordinator(hass)
+    subscriptions: list[object] = []
+    secret = "signed-url-with-private-key"
+    release = asyncio.Event()
+    receive = EmbyWebSocket.async_run_receive_loop
+    connect = EmbyWebSocket.async_connect
+    disconnect = EmbyWebSocket.async_disconnect
+    message = coordinator._handle_websocket_message
+    raised = False
+
+    async def socket(request: web.Request) -> web.StreamResponse:
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        subscriptions.append(await ws.receive_json())
+        if len(subscriptions) == 1:
+            await ws.send_json({"MessageType": "Sessions", "Data": []})
+            await ws.close()
+        else:
+            await ws.send_json({"MessageType": "Sessions", "Data": [_session("recovered")]})
+            await release.wait()
+        return ws
+
+    def fail_once(target: str) -> None:
+        nonlocal raised
+        if stage == target and not raised:
+            raised = True
+            if target == "connect":
+                raise ValueError(secret)
+            raise RuntimeError(secret)
+
+    async def flaky_receive(websocket: EmbyWebSocket) -> None:
+        if len(subscriptions) < 2:
+            await _until(lambda: len(subscriptions) >= 1)
+        fail_once("receive")
+        await receive(websocket)
+
+    async def flaky_connect(websocket: EmbyWebSocket) -> None:
+        if subscriptions:
+            fail_once("connect")
+        await connect(websocket)
+
+    async def flaky_disconnect(websocket: EmbyWebSocket) -> None:
+        await disconnect(websocket)
+        fail_once("disconnect")
+
+    def flaky_message(kind: str, data: object) -> None:
+        fail_once("message")
+        message(kind, data)
+
+    def flaky_notify(connected: bool) -> None:
+        if not connected:
+            fail_once("notify")
+
+    app = web.Application()
+    app.router.add_get("/embywebsocket", socket)
+    with (
+        patch("custom_components.embymedia.coordinator.DEFAULT_RECONNECT_INTERVAL", 0.02),
+        patch.object(EmbyWebSocket, "async_run_receive_loop", flaky_receive),
+        patch.object(EmbyWebSocket, "async_connect", flaky_connect),
+        patch.object(EmbyWebSocket, "async_disconnect", flaky_disconnect),
+        patch.object(coordinator, "_handle_websocket_message", flaky_message),
+        patch.object(coordinator, "_update_library_coordinator_websocket_status", flaky_notify),
+    ):
+        async with TestServer(app) as server, aiohttp.ClientSession() as session:
+            coordinator.client.port = server.port
+            try:
+                await coordinator.async_setup_websocket(session)
+                await _until(lambda: coordinator.get_session("recovered") is not None)
+                assert coordinator.websocket_enabled
+                assert raised
+                assert subscriptions == [{"MessageType": "SessionsStart", "Data": "0,500"}] * 2
+                assert ("ValueError" if stage == "connect" else "RuntimeError") in caplog.text
+                assert secret not in caplog.text
+            finally:
+                release.set()
+                await coordinator.async_shutdown_websocket()
+                await coordinator.async_shutdown()
+
+
 async def test_stale_sessions_restore_rest_despite_successful_ping(hass: HomeAssistant) -> None:
     coordinator = _coordinator(hass)
     unsubscribe = coordinator.async_add_listener(lambda: None)

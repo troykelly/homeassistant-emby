@@ -159,11 +159,12 @@ class EmbyWebSocket:
 
     async def async_disconnect(self) -> None:
         """Close WebSocket connection."""
-        if self._ws is not None and not self._ws.closed:
-            await self._ws.close()
+        ws = self._ws
+        self._ws = None
+        if ws is not None and not ws.closed:
+            await ws.close()
             _LOGGER.info("WebSocket disconnected")
 
-        self._ws = None
         if self._metrics is not None:
             self._metrics.record_websocket_disconnect()
 

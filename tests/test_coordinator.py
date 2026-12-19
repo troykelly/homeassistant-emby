@@ -930,8 +930,8 @@ class TestCoordinatorWebSocket:
         with caplog.at_level("WARNING"), pytest.raises(asyncio.CancelledError):
             await coordinator._async_websocket_receive_loop()
 
-        assert "WebSocket OS error" in caplog.text
-        assert "Connection lost" in caplog.text
+        assert "WebSocket receive failed; will retry: OSError" in caplog.text
+        assert "Connection lost" not in caplog.text
 
 
 class TestCoordinatorHybridPolling:

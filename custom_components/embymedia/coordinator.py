@@ -1185,17 +1185,31 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             async with asyncio.timeout(WS_CONNECT_TIMEOUT):
                 await websocket.async_subscribe_sessions(interval_ms=interval_ms)
         except asyncio.CancelledError:
-            await websocket.async_disconnect()
+            await self._async_close_websocket(websocket)
             raise
-        except (aiohttp.ClientError, OSError, RuntimeError) as err:
+        except Exception as err:
             _LOGGER.warning(
                 "Failed to connect WebSocket or subscribe to sessions for %s: %s",
                 self.server_name,
                 type(err).__name__,
             )
-            await websocket.async_disconnect()
+            await self._async_close_websocket(websocket)
         else:
-            self._handle_websocket_connection(True)
+            self._notify_websocket_connection(True)
+
+    def _notify_websocket_connection(self, connected: bool) -> None:
+        """Keep notification failures from interrupting receive or socket cleanup."""
+        try:
+            self._handle_websocket_connection(connected)
+        except Exception as err:
+            _LOGGER.warning("WebSocket connection notification failed: %s", type(err).__name__)
+
+    async def _async_close_websocket(self, websocket: EmbyWebSocket) -> None:
+        """Attempt to close the socket without interrupting recovery."""
+        try:
+            await websocket.async_disconnect()
+        except Exception as err:
+            _LOGGER.warning("WebSocket close failed: %s", type(err).__name__)
 
     async def _async_websocket_receive_loop(self) -> None:
         """Receive updates and recover from EOF or failed attempts with capped backoff."""
@@ -1207,15 +1221,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             if self._websocket_enabled:
                 try:
                     await websocket.async_run_receive_loop()
-                except aiohttp.ClientError as err:
-                    _LOGGER.warning("WebSocket client error: %s", err)
-                except OSError as err:
-                    _LOGGER.warning("WebSocket OS error: %s", err)
+                except Exception as err:
+                    _LOGGER.warning("WebSocket receive failed; will retry: %s", type(err).__name__)
                 finally:
                     if self._last_sessions_push is not None:
                         delay = DEFAULT_RECONNECT_INTERVAL
-                    self._handle_websocket_connection(False)
-                await websocket.async_disconnect()
+                    self._notify_websocket_connection(False)
+                await self._async_close_websocket(websocket)
             await asyncio.sleep(delay)
             delay = min(delay * 2, DEFAULT_MAX_RECONNECT_INTERVAL)
             await self._async_connect_websocket(websocket)
