@@ -219,6 +219,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             str, tuple[tuple[float, str, str | None, bool], datetime]
         ] = {}
         self._published_sessions: dict[str, EmbySession] | None = None
+        # Independent of push freshness: invalidation also survives disconnects.
+        self._sessions_revision: int = 0
         # Distinguish progress deltas received during a REST snapshot request.
         self._progress_revision: dict[str, int] = {}
         self._notify_recovery: bool = False
@@ -938,6 +940,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             UpdateFailed: If fetching data fails and no cached data available.
         """
         started_at = time.perf_counter()
+        sessions_revision = self._sessions_revision
         progress_revision = getattr(self, "_progress_revision", {}).copy()
         try:
             sessions_data: list[EmbySessionResponse] = await self.client.async_get_sessions()
@@ -971,6 +974,13 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
             )
             self._consecutive_failures += 1
             raise UpdateFailed(f"Error fetching sessions: {err}") from err
+
+        # A valid full push is newer than a request that was already outstanding.
+        # Discard the reply before touching telemetry, playback records or events.
+        # In particular, an empty push is authoritative and a lost connection
+        # does not make a previously superseded reply current again.
+        if self._sessions_revision != sessions_revision or self._shutdown_requested:
+            return self.data if self.data is not None else {}
 
         # Parse sessions and index by device_id
         sessions: dict[str, EmbySession] = {}
@@ -1236,6 +1246,7 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
 
     async def async_shutdown_websocket(self) -> None:
         """Shut down WebSocket connection and release playback bookkeeping."""
+        self._sessions_revision += 1
         self._cancel_reconciliation()
         # Issue #373: unload releases every remaining record and its index entry.
         self._playback_sessions.clear()
@@ -1518,6 +1529,8 @@ class EmbyDataUpdateCoordinator(DataUpdateCoordinator[dict[str, EmbySession]]):
         if parse_failed:
             return False
 
+        # Count every accepted snapshot, even an empty or unchanged one.
+        self._sessions_revision += 1
         for session_data in playback_frames:
             self._track_playback_progress(session_data)
         self._transcoding_sessions = telemetry_sessions
