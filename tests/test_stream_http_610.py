@@ -305,12 +305,15 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         assert (
             upstream._replace(query="").geturl() == "http://emby.local:8096/Videos/movie-1/stream"
         )
-        assert parse_qs(upstream.query) == {
+        expected_query = {
             "Container": [container],
             "MediaSourceId": ["chosen-source"],
             "Static": [str(direct).lower()],
             "UserId": ["movie-profile"],
             "PlaySessionId": ["movie-session"],
         }
+        if not direct:
+            expected_query.update(VideoCodec=["h264"], AudioCodec=["aac"])
+        assert parse_qs(upstream.query) == expected_query
         assert kwargs["headers"] == {**RANGE_HEADER, "X-Emby-Token": "movie-key"}
         client.async_get_playback_info.assert_awaited_once()
