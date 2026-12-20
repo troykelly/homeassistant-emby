@@ -4,7 +4,7 @@ This module provides a RemoteEntity for controlling Emby media clients.
 It allows sending navigation and control commands to Emby clients through
 the standard Home Assistant remote platform.
 
-Supported Commands:
+Examples of argument-free commands (client support varies):
     Navigation:
         - MoveUp, MoveDown, MoveLeft, MoveRight
         - PageUp, PageDown
@@ -21,13 +21,13 @@ Supported Commands:
     Playback Control:
         - VolumeUp, VolumeDown
         - Mute, Unmute, ToggleMute
-        - SetVolume (requires 'volume' in kwargs, 0-100)
-        - SetAudioStreamIndex (requires 'index' in kwargs)
-        - SetSubtitleStreamIndex (requires 'index' in kwargs)
 
     Other:
         - TakeScreenshot
-        - SendString (requires 'string' in kwargs)
+
+This entity sends General commands without Arguments. Commands that need a
+payload, such as SetVolume, SetAudioStreamIndex, SetSubtitleStreamIndex, and
+SendString, are not supported through remote.send_command.
 
 Example Usage:
     # Single command
@@ -225,7 +225,7 @@ class EmbyRemoteEntity(EmbyEntity, RemoteEntity):
                 Supported commands include: GoHome, Back, Select,
                 MoveUp, MoveDown, MoveLeft, MoveRight, VolumeUp,
                 VolumeDown, Mute, ToggleMute, etc.
-            **kwargs: Additional options:
+            **kwargs: Only these options are used; none are sent to Emby:
                 - num_repeats (int): Number of times to repeat each command.
                 - delay_secs (float): Delay between commands in seconds.
 

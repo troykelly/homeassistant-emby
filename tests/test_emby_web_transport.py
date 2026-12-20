@@ -198,7 +198,7 @@ def test_web_profile_restores_only_verified_transport(web_frame: EmbySessionResp
 
 def test_web_profile_retains_other_explicit_features(web_frame: EmbySessionResponse) -> None:
     """Extra general commands and CanSeek retain their own feature gates."""
-    web_frame["SupportedCommands"].extend(["Mute", "SetShuffleQueue"])
+    web_frame["SupportedCommands"].extend(["Mute", "Unmute", "SetShuffleQueue"])
     web_frame["PlayState"] = {"CanSeek": True}
     assert _features(web_frame) == (
         _BASE_REMOTE_FEATURES

@@ -285,7 +285,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         # Volume control if supported
         if "SetVolume" in commands:
             features |= MediaPlayerEntityFeature.VOLUME_SET
-        if "Mute" in commands:
+        # HA exposes both directions through one feature bit.
+        if {"Mute", "Unmute"}.issubset(commands):
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
 
         # Shuffle and repeat only when the client lists the command we send (issue #356)
@@ -640,7 +641,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         # Queue information
         if session.queue_item_ids:
             attrs["queue_size"] = len(session.queue_item_ids)
-            attrs["queue_position"] = session.queue_position + 1  # 1-based for display
+            if session.queue_position is not None:
+                attrs["queue_position"] = session.queue_position + 1  # 1-based for display
 
         # Similar items (if cached and for current item)
         if (
