@@ -836,7 +836,7 @@ class TestQueueDataInSession:
         }
         session = parse_session(data)
         assert session.queue_item_ids == ()
-        assert session.queue_position == 0
+        assert session.queue_position is None
 
     def test_session_with_empty_queue(self) -> None:
         """Test session with empty NowPlayingQueue array."""
@@ -853,7 +853,7 @@ class TestQueueDataInSession:
         }
         session = parse_session(data)
         assert session.queue_item_ids == ()
-        assert session.queue_position == 0
+        assert session.queue_position is None
 
     def test_session_queue_item_not_in_queue(self) -> None:
         """Test queue position when playing item is not found in queue."""
@@ -878,7 +878,7 @@ class TestQueueDataInSession:
         }
         session = parse_session(data)
         assert session.queue_item_ids == ("item1", "item2")
-        assert session.queue_position == 0  # Default to 0 when not found
+        assert session.queue_position is None
 
 
 class TestEmbyMediaStream:

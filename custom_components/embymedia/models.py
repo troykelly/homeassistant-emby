@@ -237,7 +237,7 @@ class EmbySession:
         playable_media_types: Tuple of media types this client can play.
         supported_commands: Tuple of commands this client supports.
         queue_item_ids: Tuple of item IDs in the playback queue.
-        queue_position: Current position in the queue (0-based).
+        queue_position: Unique current position in the queue (0-based), or None.
     """
 
     session_id: str
@@ -254,7 +254,7 @@ class EmbySession:
     playable_media_types: tuple[str, ...] = field(default_factory=tuple)
     supported_commands: tuple[str, ...] = field(default_factory=tuple)
     queue_item_ids: tuple[str, ...] = field(default_factory=tuple)
-    queue_position: int = 0
+    queue_position: int | None = None
     transcoding_class: str = "unknown"
     has_transcoding_info: bool = False
 
@@ -486,12 +486,15 @@ def parse_session(data: EmbySessionResponse) -> EmbySession:
     queue_data = data.get("NowPlayingQueue", [])
     queue_item_ids: tuple[str, ...] = tuple(item["Id"] for item in queue_data if "Id" in item)
 
-    # Find current position in queue
-    queue_position = 0
-    if now_playing and queue_item_ids:
-        current_item_id = now_playing.item_id
-        if current_item_id in queue_item_ids:
-            queue_position = queue_item_ids.index(current_item_id)
+    # A media ID does not distinguish repeated occurrences of the same item.
+    queue_position = None
+    current_item_id = now_playing.item_id if now_playing else None
+    if (
+        isinstance(current_item_id, str)
+        and current_item_id.strip()
+        and queue_item_ids.count(current_item_id) == 1
+    ):
+        queue_position = queue_item_ids.index(current_item_id)
 
     return EmbySession(
         session_id=data["Id"],

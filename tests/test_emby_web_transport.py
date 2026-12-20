@@ -1,4 +1,4 @@
-"""Regression tests for Emby Web and AndroidTv transport (issues #568, #625)."""
+"""Regression tests for general-command transport (issues #568, #625, #683)."""
 
 from __future__ import annotations
 
@@ -37,6 +37,9 @@ _TRANSPORT = (
 _BASE_REMOTE_FEATURES = (
     Feature.PLAY_MEDIA | Feature.BROWSE_MEDIA | Feature.MEDIA_ENQUEUE | Feature.SEARCH_MEDIA
 )
+_WINDOWS_GENERAL_FEATURES = (
+    _BASE_REMOTE_FEATURES | Feature.VOLUME_SET | Feature.VOLUME_MUTE | Feature.REPEAT_SET
+)
 
 
 @pytest.fixture
@@ -71,6 +74,109 @@ def android_tv_frame() -> EmbySessionResponse:
     }
 
 
+@pytest.fixture
+def windows_frame() -> EmbySessionResponse:
+    """Reproduce the general-command signature observed on Emby Windows 2.330.2.0."""
+    return {
+        "Id": "windows-session",
+        "DeviceId": _DEVICE_ID,
+        "DeviceName": "Desktop",
+        "Client": "Emby Windows",
+        "ApplicationVersion": "2.330.2.0",
+        "SupportsRemoteControl": True,
+        "PlayableMediaTypes": ["Audio", "Video"],
+        "SupportedCommands": [
+            *_WEB_COMMANDS,
+            "MoveUp",
+            "MoveDown",
+            "MoveLeft",
+            "MoveRight",
+            "Mute",
+            "Unmute",
+            "SetAudioStreamIndex",
+            "SetSubtitleStreamIndex",
+            "PlayMediaSource",
+        ],
+        "PlayState": {"CanSeek": False},
+    }
+
+
+@pytest.mark.parametrize(
+    ("state", "can_seek"),
+    [
+        (MediaPlayerState.IDLE, False),
+        (MediaPlayerState.PLAYING, False),
+        (MediaPlayerState.PLAYING, True),
+        (MediaPlayerState.PAUSED, False),
+        (MediaPlayerState.PAUSED, True),
+    ],
+)
+def test_windows_profile_restores_transport(
+    windows_frame: EmbySessionResponse, state: MediaPlayerState, can_seek: bool
+) -> None:
+    """Add transport without inferring seek, shuffle or queue-clear support."""
+    if state != MediaPlayerState.IDLE:
+        windows_frame["NowPlayingItem"] = {"Id": "movie", "Name": "Movie", "Type": "Movie"}
+        windows_frame["PlayState"] = {
+            "CanSeek": can_seek,
+            "IsPaused": state == MediaPlayerState.PAUSED,
+        }
+    player = _player(windows_frame)
+    assert player.state == state
+    expected = _WINDOWS_GENERAL_FEATURES | _TRANSPORT
+    if can_seek:
+        expected |= Feature.SEEK
+    assert player.supported_features == expected
+
+
+def test_windows_profile_requires_remote_control(windows_frame: EmbySessionResponse) -> None:
+    """Keep all feature flags disabled when the session disables remote control."""
+    windows_frame["SupportsRemoteControl"] = False
+    assert _features(windows_frame) == Feature(0)
+
+
+@pytest.mark.parametrize("missing_command", _WEB_COMMANDS)
+def test_windows_partial_general_profile(
+    windows_frame: EmbySessionResponse, missing_command: str
+) -> None:
+    """A partial signature does not justify transport support."""
+    windows_frame["SupportedCommands"].remove(missing_command)
+    expected = _WINDOWS_GENERAL_FEATURES
+    if missing_command == "SetVolume":
+        expected &= ~Feature.VOLUME_SET
+    if missing_command == "SetRepeatMode":
+        expected &= ~Feature.REPEAT_SET
+    assert _features(windows_frame) == expected
+
+
+@pytest.mark.parametrize("missing_type", ["Audio", "Video"])
+def test_windows_partial_media_types(windows_frame: EmbySessionResponse, missing_type: str) -> None:
+    """The signature requires both playable media types."""
+    windows_frame["PlayableMediaTypes"].remove(missing_type)
+    assert _features(windows_frame) == _WINDOWS_GENERAL_FEATURES
+
+
+def test_navigation_only_client_does_not_gain_transport(windows_frame: EmbySessionResponse) -> None:
+    """Navigation and media selection commands alone do not imply Playstate support."""
+    windows_frame["SupportedCommands"] = [
+        "MoveUp",
+        "MoveDown",
+        "MoveLeft",
+        "MoveRight",
+        "PlayMediaSource",
+    ]
+    assert _features(windows_frame) == _BASE_REMOTE_FEATURES
+
+
+@pytest.mark.parametrize("command, feature", [("Pause", Feature.PAUSE), ("Seek", Feature(0))])
+def test_windows_explicit_playstate(
+    windows_frame: EmbySessionResponse, command: str, feature: Feature
+) -> None:
+    """Explicit Playstate commands have priority over the general-command signature."""
+    windows_frame["SupportedCommands"].append(command)
+    assert _features(windows_frame) == _WINDOWS_GENERAL_FEATURES | feature
+
+
 def _player(frame: EmbySessionResponse) -> EmbyMediaPlayer:
     """Construct a player for the parsed session."""
     coordinator = MagicMock()
@@ -92,7 +198,7 @@ def test_web_profile_restores_only_verified_transport(web_frame: EmbySessionResp
 
 def test_web_profile_retains_other_explicit_features(web_frame: EmbySessionResponse) -> None:
     """Extra general commands and CanSeek retain their own feature gates."""
-    web_frame["SupportedCommands"].extend(["Mute", "SetShuffleQueue"])
+    web_frame["SupportedCommands"].extend(["Mute", "Unmute", "SetShuffleQueue"])
     web_frame["PlayState"] = {"CanSeek": True}
     assert _features(web_frame) == (
         _BASE_REMOTE_FEATURES
@@ -113,16 +219,17 @@ def test_web_profile_with_empty_commands_keeps_original_fallback(
     assert _features(web_frame) == _BASE_REMOTE_FEATURES | _TRANSPORT
 
 
-@pytest.mark.parametrize("profile", ["web", "android_tv"])
+@pytest.mark.parametrize("profile", ["web", "android_tv", "windows"])
 async def test_ha_dispatches_transport_services(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     web_frame: EmbySessionResponse,
     android_tv_frame: EmbySessionResponse,
+    windows_frame: EmbySessionResponse,
     profile: str,
 ) -> None:
     """HA accepts all five services and sends their existing Playstate commands."""
-    frame = web_frame if profile == "web" else android_tv_frame
+    frame = {"web": web_frame, "android_tv": android_tv_frame, "windows": windows_frame}[profile]
     mock_config_entry.add_to_hass(hass)
     with (
         patch("custom_components.embymedia.EmbyClient", autospec=True) as mock_client_class,
@@ -140,6 +247,10 @@ async def test_ha_dispatches_transport_services(
             "media_player", "embymedia", f"test-server-id_{_DEVICE_ID}"
         )
         assert entity_id is not None
+        if profile == "windows":
+            state = hass.states.get(entity_id)
+            assert state is not None
+            assert state.attributes["supported_features"] == _WINDOWS_GENERAL_FEATURES | _TRANSPORT
         for service, command in (
             ("media_pause", "Pause"),
             ("media_play", "Unpause"),
@@ -155,10 +266,12 @@ async def test_ha_dispatches_transport_services(
 
 
 @pytest.mark.parametrize("client", ["Unknown", "emby web", "Emby Web Wrapper"])
-def test_web_profile_requires_exact_client(web_frame: EmbySessionResponse, client: str) -> None:
-    """The same capabilities do not qualify a different client for the exception."""
+def test_general_profile_is_client_independent(web_frame: EmbySessionResponse, client: str) -> None:
+    """The strong signature does not depend on the client name."""
     web_frame["Client"] = client
-    assert not _features(web_frame) & _TRANSPORT
+    assert _features(web_frame) == (
+        _BASE_REMOTE_FEATURES | Feature.VOLUME_SET | Feature.REPEAT_SET | _TRANSPORT
+    )
 
 
 def test_web_profile_requires_remote_control(web_frame: EmbySessionResponse) -> None:
@@ -259,14 +372,14 @@ def test_android_tv_profile_with_empty_commands_keeps_original_fallback(
     assert _features(android_tv_frame) == _BASE_REMOTE_FEATURES | _TRANSPORT
 
 
-def test_android_tv_profile_does_not_borrow_web_exception(
+def test_android_tv_accepts_strong_general_signature(
     android_tv_frame: EmbySessionResponse,
 ) -> None:
-    """The Web general-command signature alone does not qualify an AndroidTv."""
+    """The strong general-command signature applies independently of the client."""
     android_tv_frame["SupportedCommands"] = list(_WEB_COMMANDS)
     android_tv_frame["PlayableMediaTypes"] = ["Audio", "Video"]
     assert _features(android_tv_frame) == (
-        _BASE_REMOTE_FEATURES | Feature.VOLUME_SET | Feature.REPEAT_SET
+        _BASE_REMOTE_FEATURES | Feature.VOLUME_SET | Feature.REPEAT_SET | _TRANSPORT
     )
 
 

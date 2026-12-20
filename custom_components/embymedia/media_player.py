@@ -116,7 +116,7 @@ _MEDIA_TYPE_MAP: dict[EmbyMediaType, MediaType] = {
     EmbyMediaType.LIVE_TV: MediaType.CHANNEL,
 }
 
-_WEB_GENERAL_COMMANDS = frozenset({"SetVolume", "ToggleMute", "SetRepeatMode", "SetShuffle"})
+_PLAYBACK_GENERAL_COMMANDS = frozenset({"SetVolume", "ToggleMute", "SetRepeatMode", "SetShuffle"})
 _ANDROID_TV_GENERAL_COMMANDS = frozenset(
     {"DisplayContent", "Mute", "Unmute", "ToggleMute", "DisplayMessage", "PlayMediaSource"}
 )
@@ -262,13 +262,14 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
             ("NextTrack", MediaPlayerEntityFeature.NEXT_TRACK),
             ("PreviousTrack", MediaPlayerEntityFeature.PREVIOUS_TRACK),
         )
-        # Emby Web (#568) and AndroidTv (#625) report general commands separately
-        # from Playstate commands. Match their observed capability profiles only;
-        # any explicitly reported Playstate command takes precedence.
+        # Emby Web (#568) and Emby Windows (#683) report general commands separately
+        # from Playstate commands. Their shared playback signature is stronger than
+        # a client name. Keep the narrower AndroidTv exception (#625), whose reported
+        # general commands alone do not establish audio/video playback capability.
+        # Any explicitly reported Playstate command takes precedence.
         known_general_profile = (
-            session.client_name == "Emby Web"
-            and {"Audio", "Video"}.issubset(session.playable_media_types)
-            and _WEB_GENERAL_COMMANDS.issubset(commands)
+            {"Audio", "Video"}.issubset(session.playable_media_types)
+            and _PLAYBACK_GENERAL_COMMANDS.issubset(commands)
         ) or (
             session.client_name == "AndroidTv" and _ANDROID_TV_GENERAL_COMMANDS.issubset(commands)
         )
@@ -284,7 +285,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         # Volume control if supported
         if "SetVolume" in commands:
             features |= MediaPlayerEntityFeature.VOLUME_SET
-        if "Mute" in commands:
+        # HA exposes both directions through one feature bit.
+        if {"Mute", "Unmute"}.issubset(commands):
             features |= MediaPlayerEntityFeature.VOLUME_MUTE
 
         # Shuffle and repeat only when the client lists the command we send (issue #356)
@@ -639,7 +641,8 @@ class EmbyMediaPlayer(EmbyEntity, MediaPlayerEntity):
         # Queue information
         if session.queue_item_ids:
             attrs["queue_size"] = len(session.queue_item_ids)
-            attrs["queue_position"] = session.queue_position + 1  # 1-based for display
+            if session.queue_position is not None:
+                attrs["queue_position"] = session.queue_position + 1  # 1-based for display
 
         # Similar items (if cached and for current item)
         if (

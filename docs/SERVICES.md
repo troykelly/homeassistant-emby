@@ -5,6 +5,7 @@ This document describes all services provided by the Emby Media integration.
 ## Table of Contents
 
 - [Standard Media Player Services](#standard-media-player-services)
+- [Playback Compatibility](#playback-compatibility)
 - [Remote Entity Services](#remote-entity-services)
 - [Notify Entity Services](#notify-entity-services)
 - [Button Entity Services](#button-entity-services)
@@ -149,13 +150,22 @@ data:
 
 **Not supported.** Emby has no verified queue-clear command, so this entity does not advertise the clear feature and calling this service raises an error. It does not send Stop as a substitute and does not change the queue. To stop playback, use `media_player.media_stop`. Tracked in #425.
 
-```yaml
-service: media_player.clear_playlist
-target:
-  entity_id: media_player.living_room_tv
-```
+## Playback Compatibility
 
-> **Note**: This service is only available when the player has an active queue (queue_size > 0).
+This table describes the integration's routes and capability checks, not a guarantee for each Emby client or device. **Web browser** here means Home Assistant's Media Source playback target, not a separate, native Emby Web session.
+
+| Capability | HA Media Source: Web browser | Emby `media_player` entity | Emby `remote` entity |
+|---|---|---|---|
+| Select and play media | Resolve a media item to a stream for HA's browser player. | `media_player.play_media` targets a real Emby session. Supported requests can enqueue media. | No source picker or queue action. Navigation can select what the Emby client displays. |
+| Play, pause, stop, previous and next | Use the controls the HA browser player offers. | Feature flags follow the session's Playstate commands, or the general-command fallback for known capability profiles. Dispatch uses `/Sessions/{id}/Playing/{command}`. HA implements `media_play_pause` with play or pause based on state. | No Playstate route. `remote.send_command` sends argument-free General commands only. |
+| Seek | Depends on the browser player and stream. | Requires reported `CanSeek`. `media_seek` sends `Playing/Seek` with `SeekPositionTicks` in the query. | Not supported. |
+| Volume, steps, mute | Use the HA browser player's controls. | `volume_set` requires `SetVolume`. HA derives volume steps from the reported level and volume set. `volume_mute` requires both `Mute` and `Unmute`; `ToggleMute` is not a substitute. These send General commands. | Can send `VolumeUp`, `VolumeDown`, `Mute`, `Unmute`, or `ToggleMute` if the client accepts them. Cannot pass an absolute volume. |
+| Repeat and shuffle | Not controlled by the Emby integration. | `repeat_set` uses `SetRepeatMode`. `shuffle_set` requires `SetShuffleQueue` and sends it as advertised; `SetShuffle` alone is not equivalent. These use the General command endpoint, `POST /Sessions/{id}/Command`. | No repeat or shuffle payload support. |
+| Queue | Browser playback does not expose the Emby device queue. | `queue_size` is read-only and present when Emby reports a nonempty queue. `queue_position` is one-based and omitted unless the current item matches exactly one queue entry. No queue-clear action is supported. | No queue attributes or clear action. |
+| Input, audio and subtitle selection | Only controls provided by HA's browser player; no Emby session track control. | No `select_source` action or audio/subtitle track selector. Audio/video codec, layout and title attributes describe reported media, not selectable tracks. | `SetAudioStreamIndex` and `SetSubtitleStreamIndex` need arguments, which this entity cannot send. |
+| State and diagnostics | A browser stream is not feedback for a native Emby entity. | State (idle, playing, paused), playback position, volume, mute, repeat and shuffle reflect session data when available. A command response alone does not confirm the resulting state. See [Download Diagnostics](TROUBLESHOOTING.md#download-diagnostics) for available snapshots. | No playback state feedback from a command. Use the associated `media_player` state. |
+
+For a real Emby device, check its HA `supported_features` in **Developer Tools → States**. A client can accept a command without providing the corresponding state field. The compatibility rules above do not assert that each device accepts every dispatched command.
 
 ---
 
@@ -165,7 +175,7 @@ Each Emby client creates a remote entity for navigation commands.
 
 ### remote.send_command
 
-Send navigation commands to Emby clients.
+Send argument-free General commands to Emby clients. The client determines which commands it accepts. `num_repeats` and `delay_secs` affect local dispatch only. No command arguments are forwarded, so `SetVolume`, `SetAudioStreamIndex`, `SetSubtitleStreamIndex`, and `SendString` are not supported through this action. Use `media_player.volume_set` to set an absolute volume on a compatible player.
 
 ```yaml
 service: remote.send_command
@@ -175,7 +185,7 @@ data:
   command: Select
 ```
 
-**Available Commands:**
+**Example commands (client support varies):**
 
 | Command | Description |
 |---------|-------------|
@@ -445,6 +455,8 @@ automation:
 
 Play similar items based on a media item (works for movies, TV shows, or music).
 
+This action fetches recommendations on demand for playback. The `similar_items` entity cache has no automatic refresh in normal operation, so do not rely on a `similar_items` state attribute in cards or automations.
+
 ```yaml
 service: embymedia.play_similar
 target:
@@ -477,32 +489,13 @@ script:
 
 ### embymedia.clear_queue
 
-Stop playback on an Emby client. **It does not clear the queue.** The service sends Stop, which does not establish that the client removed its queue. Tracked in #425 for removal or failure.
+This legacy service sends Stop to an Emby client. **It does not clear the queue.** Use `media_player.media_stop` for new automations. The legacy behavior is tracked in #425.
 
 ```yaml
 service: embymedia.clear_queue
 target:
   entity_id: media_player.living_room_tv
 ```
-
-This service stops the current playback. To stop playback, `media_player.media_stop` is the equivalent entity action.
-
-**Example Automation** (stops playback when leaving home; the queue is not cleared; the entity equivalent is `media_player.media_stop`):
-
-```yaml
-automation:
-  - alias: "Stop playback when leaving home"
-    trigger:
-      - platform: state
-        entity_id: person.john
-        from: "home"
-    action:
-      - service: embymedia.clear_queue
-        target:
-          entity_id: media_player.living_room_tv
-```
-
-To stop playback without the service, use `media_player.media_stop` on the same entity.
 
 ### embymedia.create_playlist
 
