@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-20
+
+### Added
+- Choose audio and subtitles before playing a movie or episode in Home Assistant's Web browser player ([#684](https://github.com/troykelly/homeassistant-emby/issues/684), [PR #694](https://github.com/troykelly/homeassistant-emby/pull/694)):
+  1. Open **Media → [your Emby server] → Audio & subtitles**.
+  2. Open a video library, choose a movie or episode, then choose a version if offered.
+  3. Choose an audio track, then select **Play without subtitles** or **Play with … subtitles**. **Play without subtitles** overrides the server's default subtitle selection.
+- This path requires Emby to convert the video to MP4 with H.264 video and AAC audio. Only supported embedded SRT/SubRip subtitles are offered, and selected subtitles are burned into the video. To change tracks, return to the Media browser and choose again. This does not send track commands to remote Emby players.
+
+### Upgrade notes
+- No configuration migration is required. Ordinary Movies and TV Shows selections still start playback without extra steps, using the existing playback settings and server defaults.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. The full runtime suite was tested on each Core version: 4,037 passed, one skipped, with 100% coverage. Native Media Grid and List were checked on desktop and at mobile widths of 390 and 320 pixels, including German track labels.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested in isolation with a synthetic movie: all six combinations of two audio tracks and three subtitle choices (Off, English and German) played in Chromium. Audio decoded from Home Assistant's signed streams confirmed 440 Hz and 880 Hz selection; decoded video pixels distinguished the three subtitle choices. These source checks do not establish physical player playback or verification of the exact published ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Stock Home Assistant Media Grid can hide keyboard focus or fail to open folders from the keyboard. Use **Media → overflow menu → List**; tab to the list, use the arrow keys to move between choices, and press Enter to open or play the selected row. List also makes longer track labels easier to read ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+- Track selection is only available before playback. The server must allow conversion, which can use more resources than direct playback. External subtitles and embedded formats other than SRT/SubRip are not offered in this path.
+
 ## [0.17.3] - 2026-12-20
 
 ### Fixed
@@ -1072,7 +1094,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.3...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.3...v0.18.0
 [0.17.3]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...v0.17.1
