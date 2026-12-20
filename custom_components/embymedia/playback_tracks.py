@@ -90,7 +90,7 @@ async def async_track_labels(hass: HomeAssistant) -> dict[str, str]:
     """Look up the native browser's translated labels and recovery messages."""
     values = await async_get_translations(hass, hass.config.language, "common", {DOMAIN})
     return {
-        key: values.get(f"component.{DOMAIN}.common.playback_tracks.{key}", default)
+        key: values.get(f"component.{DOMAIN}.common.playback_tracks_{key}", default)
         for key, default in _LABELS.items()
     }
 

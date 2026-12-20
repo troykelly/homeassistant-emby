@@ -1,15 +1,13 @@
 {
   "common": {
-    "playback_tracks": {
-      "folder": "Звук и субтитры",
-      "audio_unknown": "Звук {index}",
-      "subtitle_unknown": "Дорожка {index}",
-      "version": "Версия {index}",
-      "off": "Без субтитров · смотреть",
-      "play": "{track} — смотреть с субтитрами",
-      "unavailable": "Для этого видео нет поддерживаемых аудиодорожек или субтитров.",
-      "stale": "Эти варианты воспроизведения больше недоступны. Вернитесь назад и выберите заново."
-    },
+    "playback_tracks_folder": "Звук и субтитры",
+    "playback_tracks_audio_unknown": "Звук {index}",
+    "playback_tracks_subtitle_unknown": "Дорожка {index}",
+    "playback_tracks_version": "Версия {index}",
+    "playback_tracks_off": "Без субтитров · смотреть",
+    "playback_tracks_play": "{track} — смотреть с субтитрами",
+    "playback_tracks_unavailable": "Для этого видео нет поддерживаемых аудиодорожек или субтитров.",
+    "playback_tracks_stale": "Эти варианты воспроизведения больше недоступны. Вернитесь назад и выберите заново.",
     "browse_previous_page": "Предыдущая страница",
     "browse_next_page": "Следующая страница",
     "browse_resume": "Продолжить просмотр",
