@@ -85,7 +85,7 @@ async def test_virtual_folders_page_and_use_current_profile(
         "Movies",
         "Continue Watching",
         "Favorites",
-        "Audio & subtitles",
+        *(["Audio & subtitles"] if browser.source else []),
     ]
     folder = next(node for node in root.children if node.title == title)
     assert folder.can_expand and not folder.can_play
@@ -343,7 +343,7 @@ async def test_virtual_folders_use_native_ha_language(browser: _Browser) -> None
         "Movies",
         "Weiterschauen",
         "Favoriten",
-        "Ton & Untertitel",
+        *(["Ton & Untertitel"] if browser.source else []),
     ]
     for node in root.children[-2:]:
         page = await browser.browse(browser.identifier(node))
