@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 from http import HTTPStatus
+from struct import pack
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 from urllib.parse import parse_qs, urlsplit
@@ -37,6 +38,21 @@ if TYPE_CHECKING:
 
 SERVER_IDS = ("first-server", "second-server")
 RANGE_HEADER = {"Range": "bytes=0-1023"}
+
+
+def _box(kind: bytes, payload: bytes) -> bytes:
+    return pack(">I4s", len(payload) + 8, kind) + payload
+
+
+def _mp4(duration: int = 0) -> bytes:
+    mdhd = _box(b"mdhd", pack(">6I", 0, 0, 0, 90000, duration, 0))
+    track = _box(b"trak", _box(b"mdia", mdhd))
+    return (
+        _box(b"ftyp", b"isom\0\0\0\0isom")
+        + _box(b"moov", track + _box(b"mvex", _box(b"trex", bytes(24))))
+        + _box(b"moof", b"")
+        + _box(b"mdat", b"video")
+    )
 
 
 async def test_signed_stream_route_lifecycle(
@@ -195,12 +211,16 @@ async def test_signed_stream_route_lifecycle(
 
 
 @pytest.mark.parametrize(
-    ("direct", "upstream_type", "container", "mime"),
+    ("direct", "upstream_type", "container", "mime", "status", "browser_range", "patch_duration"),
     [
-        (True, None, "mkv", "video/x-matroska"),
-        (True, "application/octet-stream", "mkv", "video/x-matroska"),
-        (True, "video/x-matroska", "mkv", "video/x-matroska"),
-        (False, None, "mp4", "video/mp4"),
+        (True, None, "mkv", "video/x-matroska", 206, "bytes=0-1023", False),
+        (True, "application/octet-stream", "mkv", "video/x-matroska", 206, "bytes=0-1023", False),
+        (True, "video/x-matroska", "mkv", "video/x-matroska", 200, "bytes=0-", False),
+        (False, None, "mp4", "video/mp4", 206, "bytes=0-", False),
+        (False, None, "mp4", "video/mp4", 200, "bytes=0-", True),
+        (False, "video/mp4", "mp4", "video/mp4", 200, None, True),
+        (False, "video/webm", "mp4", "video/mp4", 200, None, False),
+        (False, None, "mp4", "video/mp4", 200, "bytes=8-", False),
     ],
 )
 async def test_profiled_movie_resolves_to_signed_range_stream(
@@ -210,6 +230,9 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
     upstream_type: str | None,
     container: str,
     mime: str,
+    status: int,
+    browser_range: str | None,
+    patch_duration: bool,
 ) -> None:
     """Carry the selected source and output container into a signed Range request."""
     entry = MockConfigEntry(
@@ -229,15 +252,18 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         },
     )
     entry.add_to_hass(hass)
-    body = b"v" * 1024
-    upstream_headers = {"Content-Range": "bytes 0-1023/4096", "Content-Length": str(len(body))}
+    body = _mp4()
+    range_headers = {"Range": browser_range} if browser_range else {}
+    upstream_headers = {"Content-Length": str(len(body))}
+    if status == HTTPStatus.PARTIAL_CONTENT:
+        upstream_headers["Content-Range"] = f"bytes 0-{len(body) - 1}/4096"
     if upstream_type:
         upstream_headers["Content-Type"] = upstream_type
     session, calls = _session_returning(
         _upstream(
-            status=HTTPStatus.PARTIAL_CONTENT,
+            status=HTTPStatus(status),
             headers=upstream_headers,
-            chunks=[body],
+            chunks=[body[i : i + 7] for i in range(0, len(body), 7)],
         )
     )
 
@@ -257,10 +283,11 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         client.async_get_playback_info = AsyncMock(
             return_value={
                 "MediaSources": [
-                    {"Id": "unusable-first", "Container": "mp4"},
+                    {"Id": "unusable-first", "Container": "mp4", "RunTimeTicks": 60000000},
                     {
                         "Id": "chosen-source",
                         "Container": "mkv",
+                        "RunTimeTicks": 80000000,
                         "SupportsDirectPlay": True,
                         "SupportsTranscoding": True,
                         "DirectStreamUrl": "https://other.invalid/not-the-stream",
@@ -287,18 +314,26 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         assert "movie-key" not in resolved.url
         assert signed_query["MediaSourceId"] == ["chosen-source"]
         assert signed_query["Container"] == [container]
+        assert signed_query.get("EmbyDurationTicks") == (None if direct else ["80000000"])
         assert client.async_get_playback_info.call_args.args == ("movie-1", "movie-profile")
 
         http_client = await hass_client_no_auth()
         tampered = resolved.url.replace("chosen-source", "different-source")
         async with http_client.get(tampered, headers=RANGE_HEADER) as response:
             assert response.status == HTTPStatus.UNAUTHORIZED
+        if not direct:
+            tampered = resolved.url.replace("80000000", "90000000")
+            async with http_client.get(tampered, headers=range_headers) as response:
+                assert response.status == HTTPStatus.UNAUTHORIZED
 
-        async with http_client.get(resolved.url, headers=RANGE_HEADER) as response:
-            assert response.status == HTTPStatus.PARTIAL_CONTENT
-            assert response.headers["Content-Range"] == "bytes 0-1023/4096"
-            assert response.headers["Content-Type"] == resolved.mime_type
-            assert await response.read() == body
+        async with http_client.get(resolved.url, headers=range_headers) as response:
+            assert response.status == status
+            assert response.headers.get("Content-Range") == upstream_headers.get("Content-Range")
+            assert response.headers["Content-Length"] == str(len(body))
+            assert response.headers["Content-Type"] == (
+                mime if upstream_type in (None, "application/octet-stream") else upstream_type
+            )
+            assert await response.read() == (_mp4(720000) if patch_duration else body)
 
         [(upstream_url, kwargs)] = calls
         upstream = urlsplit(upstream_url)
@@ -315,5 +350,5 @@ async def test_profiled_movie_resolves_to_signed_range_stream(
         if not direct:
             expected_query.update(VideoCodec=["h264"], AudioCodec=["aac"])
         assert parse_qs(upstream.query) == expected_query
-        assert kwargs["headers"] == {**RANGE_HEADER, "X-Emby-Token": "movie-key"}
+        assert kwargs["headers"] == {**range_headers, "X-Emby-Token": "movie-key"}
         client.async_get_playback_info.assert_awaited_once()

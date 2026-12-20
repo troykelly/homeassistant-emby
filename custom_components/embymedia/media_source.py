@@ -72,6 +72,7 @@ from .const import (
     get_ha_device_id,
 )
 from .exceptions import EmbyError
+from .mp4_duration import MAX_RUNTIME_TICKS, MP4_DURATION_PARAM
 from .profiles import get_device_profile
 from .stream_proxy import VIDEO_CONTAINER_MIME, is_valid_media_source_id
 
@@ -3017,6 +3018,9 @@ class EmbyMediaSource(MediaSource):
                 if container == "mp4":
                     # Request browser-compatible codecs instead of Emby's defaults (#679).
                     video_params.update(VideoCodec="h264", AudioCodec="aac")
+                    runtime = source.get("RunTimeTicks")
+                    if type(runtime) is int and 0 < runtime <= MAX_RUNTIME_TICKS:
+                        video_params[MP4_DURATION_PARAM] = str(runtime)
                 if max_video_bitrate is not None:
                     video_params["MaxStreamingBitrate"] = str(int(max_video_bitrate) * 1000)
             if configured_user_id:
