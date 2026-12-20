@@ -1,5 +1,7 @@
 """Check byte-preserving duration repair for a bounded MP4 init segment."""
 
+from __future__ import annotations
+
 from struct import pack
 from typing import TYPE_CHECKING
 
