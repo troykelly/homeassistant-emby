@@ -145,6 +145,41 @@ async def test_native_track_selection(
     track_coordinator.get_session.assert_not_called()
 
 
+async def test_ordinary_video_still_uses_default_track_negotiation(
+    hass: HomeAssistant, track_coordinator: MagicMock
+) -> None:
+    track_coordinator.client.async_get_items.return_value = {
+        "Items": [{"Id": "movie", "Name": "Film", "Type": "Movie"}]
+    }
+    track_coordinator.client.async_get_playback_info = AsyncMock(
+        return_value={
+            "MediaSources": [{"Id": "version-one", "Container": "mp4", "SupportsDirectPlay": True}],
+            "PlaySessionId": "ordinary",
+        }
+    )
+    track_coordinator.get_stream_url.side_effect = (
+        lambda kind, item, params: async_sign_stream_path(
+            hass, track_coordinator.server_id, kind, item, params
+        )
+    )
+    [movie] = await _children(hass, "/fixture-server/movieazletter/movies/F")
+    assert movie["can_play"] and not movie["can_expand"]
+    ident = _path(movie).lstrip("/")
+    assert ident == "fixture-server/movie/movie"
+    resolved = await EmbyMediaSource(hass).async_resolve_media(
+        MediaSourceItem(hass, DOMAIN, ident, None)
+    )
+    assert resolved.mime_type == "video/mp4"
+    params = parse_qs(urlsplit(resolved.url).query)
+    assert params["Static"] == ["true"]
+    assert params["MediaSourceId"] == ["version-one"]
+    assert not {"AudioStreamIndex", "SubtitleStreamIndex", "SubtitleMethod"} & params.keys()
+    assert (
+        not {"audio_stream_index", "subtitle_stream_index", "media_source_id"}
+        & track_coordinator.client.async_get_playback_info.await_args.kwargs.keys()
+    )
+
+
 async def test_track_wire_requests() -> None:
     client = EmbyClient("emby.local", 8096, "test")
     with patch.object(client, "_request", new=AsyncMock(return_value={"Items": []})) as request:
