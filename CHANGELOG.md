@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.3] - 2026-12-20
+
+### Fixed
+- Show the full movie duration from startup in Home Assistant's Web browser player when Emby returns a fragmented MP4 transcode with missing track durations. The proxy uses the selected source's runtime to fill zero durations in the MP4 initialization segment. Direct playback and partial responses are unchanged ([#685](https://github.com/troykelly/homeassistant-emby/issues/685), [PR #689](https://github.com/troykelly/homeassistant-emby/pull/689)).
+- Advertise only verified mute capabilities and report queue position only when the current item's ID identifies a single queue entry. The control documentation now distinguishes supported actions from unsupported remote parameters and queue actions ([#686](https://github.com/troykelly/homeassistant-emby/issues/686), [PR #691](https://github.com/troykelly/homeassistant-emby/pull/691)).
+
+### Upgrade notes
+- No configuration migration is required. Home Assistant exposes mute and unmute as one feature, so `media_player.volume_mute` is no longer supported on clients that report `Mute` without `Unmute`. Update automations and dashboards that assumed a mute-only client could use this action.
+- `queue_position` is absent when the current item is unknown, missing from the queue or appears more than once. Templates and automations should handle an absent attribute rather than assuming position 1. When available, `queue_position` remains one-based; `queue_size` is unchanged.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Chromium on both Core versions and the native Media playback dialog on Core 2026.12.2 were tested with the duration fix.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this patch.
+- Emby Server 4.10.2.0 was tested with a synthetic eight-second clip. With the second fragment withheld for four seconds, converted playback reported 8.083 s at startup instead of 6.083 s, and direct playback remained at 8.000 s. These source checks do not establish physical player playback or validation of the exact published ZIP or Marketplace upgrade.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Correct duration does not add random seeking to converted streams that do not support byte ranges. Existing profile, artwork, series-resume and native frontend limitations are unchanged.
+
 ## [0.17.2] - 2026-12-20
 
 ### Fixed
@@ -1053,7 +1072,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.3...HEAD
+[0.17.3]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...v0.17.0
