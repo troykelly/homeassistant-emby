@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-20
+
+### Fixed
+- Restore missing Play, Pause, Stop, Next and Previous controls for Emby Windows and other remote-controllable clients that report both Audio and Video as playable media types and all four general commands `SetVolume`, `ToggleMute`, `SetRepeatMode` and `SetShuffle`. Inference is used only when no explicit Playstate command is listed (including seek, rewind, fast-forward and play/pause commands); explicit partial command lists take precedence. Remote-disabled and navigation-only clients do not gain transport controls through this inference, and the existing narrow AndroidTv exception and empty-command-list behavior are unchanged. No configuration migration is required ([#683](https://github.com/troykelly/homeassistant-emby/issues/683), [PR #687](https://github.com/troykelly/homeassistant-emby/pull/687)).
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later; Core 2026.12.2 is the stable acceptance lane. Both Core versions were tested with the merged runtime fix: 3,908 tests passed, one skipped, with 100% coverage on each. Native Home Assistant More Info testing with a synthetic Emby Windows 2.330.2.0 session verified Pause while playing, Play while paused, and Previous, Next and Stop in both states, including routing each action to the corresponding Playstate command. This does not establish physical player playback or validation of the exact published ZIP or Marketplace upgrade.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this patch.
+- Emby Server 4.10.2.0 was not tested with a live physical client for this patch; transport verification used a synthetic session rather than commands to real players.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Clients with nonempty general-command lists that do not meet the playback signature or existing AndroidTv exception may still omit transport controls if they do not report explicit Playstate commands. The existing v0.17.1 browser playback, profile, artwork, series-resume and native frontend limitations remain unchanged.
+
 ## [0.17.1] - 2026-12-19
 
 ### Fixed
@@ -1039,7 +1053,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.15.0...v0.16.0
