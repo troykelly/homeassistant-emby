@@ -73,6 +73,7 @@ from .const import (
 )
 from .exceptions import EmbyError
 from .mp4_duration import MAX_RUNTIME_TICKS, MP4_DURATION_PARAM
+from .playback_tracks import TRACKS_ROUTE, NoTrackChoices, TrackBrowser, async_track_labels
 from .profiles import get_device_profile
 from .stream_proxy import VIDEO_CONTAINER_MIME, is_valid_media_source_id
 
@@ -260,7 +261,7 @@ def _mark_searchable(node: BrowseMediaSource) -> BrowseMediaSource:
 def _nav_node(
     coordinator: EmbyDataUpdateCoordinator,
     content_type: str,
-    item_id: str,
+    item_id: str | None,
     title: str,
     media_content_type: str,
 ) -> BrowseMediaSource:
@@ -643,6 +644,18 @@ class EmbyMediaSource(MediaSource):
             return await self._async_browse_root()
 
         server_id, content_type, route = parse_identifier(item.identifier)
+        if content_type == TRACKS_ROUTE:
+            coordinator = self._get_coordinator(server_id)
+            if coordinator is None:
+                raise await async_browse_error(self.hass, "browse_server_unavailable")
+            user_id = await async_require_browse_profile(coordinator, self.hass)
+            labels = await async_track_labels(self.hass)
+            try:
+                return await TrackBrowser(self.hass, coordinator, user_id, labels).browse(route)
+            except NoTrackChoices as err:
+                raise BrowseError(labels["unavailable"]) from err
+            except EmbyError as err:
+                raise BrowseError(labels["stale"]) from err
         # Select the specialized container route before validating page markers.
         # Keep other route types and the IDs themselves unchanged.
         if content_type is not None and (canonical := content_type.lower()) in _CONTAINER_ROUTES:
@@ -984,6 +997,10 @@ class EmbyMediaSource(MediaSource):
             )
             for kind, title in (await async_virtual_folder_titles(self.hass)).items()
         )
+        if views:
+            # Do not change ordinary library routes or query per video.
+            labels = await async_track_labels(self.hass)
+            children.append(_nav_node(coordinator, TRACKS_ROUTE, None, labels["folder"], "video/"))
         return _mark_searchable(
             BrowseMediaSource(
                 domain=DOMAIN,
@@ -2946,6 +2963,20 @@ class EmbyMediaSource(MediaSource):
             raise Unresolvable("No identifier provided")
 
         server_id, content_type, item_id = parse_identifier(item.identifier)
+
+        if content_type == TRACKS_ROUTE:
+            coordinator = self._get_coordinator(server_id)
+            labels = await async_track_labels(self.hass)
+            if coordinator is None or item_id is None:
+                raise Unresolvable(labels["stale"])
+            try:
+                user_id = await async_require_browse_profile(coordinator, self.hass)
+                browser = TrackBrowser(self.hass, coordinator, user_id, labels)
+                return await browser.resolve(item_id, self.register_session)
+            except BrowseError as err:
+                raise Unresolvable(str(err)) from err
+            except EmbyError as err:
+                raise Unresolvable(labels["stale"]) from err
 
         if content_type in VIRTUAL_FOLDERS or content_type in FLAT_LIBRARY_FOLDERS:
             raise Unresolvable("Browse folders are not playable")

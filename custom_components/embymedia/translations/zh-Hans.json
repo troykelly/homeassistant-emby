@@ -1,5 +1,15 @@
 {
   "common": {
+    "playback_tracks": {
+      "folder": "音轨和字幕",
+      "audio_unknown": "音轨 {index}",
+      "subtitle_unknown": "轨道 {index}",
+      "version": "版本 {index}",
+      "off": "不带字幕播放",
+      "play": "播放并显示字幕：{track}",
+      "unavailable": "此视频没有受支持的音轨或字幕可供选择。",
+      "stale": "这些播放选项已不可用。请返回并重新选择。"
+    },
     "browse_previous_page": "上一页",
     "browse_next_page": "下一页",
     "browse_resume": "继续观看",

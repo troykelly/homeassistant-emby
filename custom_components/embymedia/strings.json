@@ -1,5 +1,15 @@
 {
   "common": {
+    "playback_tracks": {
+      "folder": "Audio & subtitles",
+      "audio_unknown": "Audio {index}",
+      "subtitle_unknown": "Track {index}",
+      "version": "Version {index}",
+      "off": "Play without subtitles",
+      "play": "Play with {track} subtitles",
+      "unavailable": "No supported audio or subtitle selection is available for this video.",
+      "stale": "These playback choices are no longer available. Go back and choose again."
+    },
     "browse_previous_page": "Previous page",
     "browse_next_page": "Next page",
     "browse_resume": "Continue Watching",

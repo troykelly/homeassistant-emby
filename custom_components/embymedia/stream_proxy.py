@@ -89,6 +89,7 @@ _FORWARDED_PARAMS: Final = frozenset(
         "MaxHeight",
         "AudioStreamIndex",
         "SubtitleStreamIndex",
+        "SubtitleMethod",
         "MaxAudioBitRate",
         "MaxStreamingBitrate",
         "TranscodingContainer",
@@ -128,6 +129,8 @@ def validate_stream_params(params: dict[str, str]) -> bool:
     for key, value in params.items():
         if key not in _FORWARDED_PARAMS:
             continue
+        if key == "SubtitleMethod" and value not in {"Encode", "External"}:
+            return False
         if not _safe_stream_value(value):
             return False
     return True

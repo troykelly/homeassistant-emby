@@ -1,5 +1,15 @@
 {
   "common": {
+    "playback_tracks": {
+      "folder": "Audio en ondertitels",
+      "audio_unknown": "Audio {index}",
+      "subtitle_unknown": "Spoor {index}",
+      "version": "Versie {index}",
+      "off": "Afspelen zonder ondertitels",
+      "play": "Afspelen met ondertitels: {track}",
+      "unavailable": "Voor deze video zijn geen ondersteunde audio- of ondertitelsporen beschikbaar.",
+      "stale": "Deze afspeelkeuzes zijn niet meer beschikbaar. Ga terug en kies opnieuw."
+    },
     "browse_previous_page": "Vorige pagina",
     "browse_next_page": "Volgende pagina",
     "browse_resume": "Verder kijken",

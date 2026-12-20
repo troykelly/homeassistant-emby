@@ -125,10 +125,11 @@ async def test_headless_browse_through_category_to_playable_or_empty(
     coordinator.client.async_get_users.assert_not_called()
 
     library = await _browse_ws(hass, f"/{coordinator.server_id}")
-    movies, resume, favorites = library.send_result.call_args.args[1]["children"]
+    movies, resume, favorites, tracks = library.send_result.call_args.args[1]["children"]
     assert movies["title"] == "Movies"
     assert resume["title"] == "Continue Watching"
     assert favorites["title"] == "Favorites"
+    assert tracks["title"] == "Audio & subtitles"
     assert server["title"] == "Fixture"
     coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
 
@@ -166,6 +167,7 @@ async def test_browse_accepts_exact_enabled_profile_regardless_of_other_rows(
         "Movies",
         "Continue Watching",
         "Favorites",
+        "Audio & subtitles",
     ]
     coordinator.client.async_get_user_views.assert_awaited_once_with(USER_A)
 

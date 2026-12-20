@@ -56,8 +56,8 @@ def test_complete_catalog_parity(catalog: Path) -> None:
         assert actual == base
     formatter = Formatter()
     for key, text in actual.items():
-        assert {field for _, field, _, _ in formatter.parse(text)} == {
-            field for _, field, _, _ in formatter.parse(base[key])
+        assert {field for _, field, _, _ in formatter.parse(text) if field is not None} == {
+            field for _, field, _, _ in formatter.parse(base[key]) if field is not None
         }, key
 
 

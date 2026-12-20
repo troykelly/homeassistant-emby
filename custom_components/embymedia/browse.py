@@ -253,14 +253,18 @@ def has_next_page(items: Sequence[object], total: object, start_index: int) -> b
 
 
 async def async_page_links(
-    hass: HomeAssistant | None, start_index: int, has_more: bool
+    hass: HomeAssistant | None,
+    start_index: int,
+    has_more: bool,
+    *,
+    page_size: int = BROWSE_PAGE_SIZE,
 ) -> list[tuple[int, str]]:
     """Get the bounded offsets and native labels for existing page links."""
     links = []
     if start_index:
-        links.append((start_index - BROWSE_PAGE_SIZE, "previous", "Previous page"))
-    if has_more and start_index + BROWSE_PAGE_SIZE <= MAX_BROWSE_OFFSET:
-        links.append((start_index + BROWSE_PAGE_SIZE, "next", "Next page"))
+        links.append((start_index - page_size, "previous", "Previous page"))
+    if has_more and start_index + page_size <= MAX_BROWSE_OFFSET:
+        links.append((start_index + page_size, "next", "Next page"))
     if not links:
         return []
     translations = await _async_browse_translations(hass)
