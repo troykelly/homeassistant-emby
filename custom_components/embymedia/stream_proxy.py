@@ -30,6 +30,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.http import KEY_HASS
 
 from .const import DOMAIN, HEADER_AUTHORIZATION
+from .mp4_duration import MP4_DURATION_PARAM, iter_with_mp4_duration, parse_runtime_ticks
 from .proxy_stream import abort_committed_response
 
 if TYPE_CHECKING:
@@ -146,8 +147,8 @@ def async_sign_stream_path(
 ) -> str:
     """Return an HA-signed relative path to the stream proxy for one item.
 
-    The signature binds the path (server id, stream kind and item id) and the
-    forwarded query parameters, and expires after ``STREAM_SIGN_EXPIRY``. No
+    The signature binds the path (server ID, stream kind and item ID) and all
+    included query parameters, and expires after ``STREAM_SIGN_EXPIRY``. No
     server key is included.
 
     Args:
@@ -155,12 +156,14 @@ def async_sign_stream_path(
         server_id: The Emby server ID.
         kind: The stream kind ("video" or "audio").
         item_id: The item ID.
-        params: Query parameters to forward (only allowlisted keys are kept).
+        params: Allowlisted upstream parameters and optional proxy-only MP4 duration.
 
     Returns:
         A relative path with an ``authSig`` query parameter.
     """
     query = _filter_params(params)
+    if (duration := params.get(MP4_DURATION_PARAM)) is not None:
+        query[MP4_DURATION_PARAM] = duration
     path = _PROXY_URL_TEMPLATE.format(server_id=server_id, kind=kind, item_id=item_id)
     if query:
         path = f"{path}?{urlencode(query)}"
@@ -225,6 +228,7 @@ class EmbyStreamProxyView(HomeAssistantView):
             return web.Response(status=HTTPStatus.BAD_REQUEST, text="Invalid stream request")
 
         params = dict(request.query)
+        runtime_ticks = parse_runtime_ticks(params.pop(MP4_DURATION_PARAM, None))
         if not validate_stream_params(params):
             return web.Response(status=HTTPStatus.BAD_REQUEST, text="Invalid stream request")
 
@@ -280,8 +284,23 @@ class EmbyStreamProxyView(HomeAssistantView):
                     ),
                 )
                 await stream_response.prepare(request)
-                async for chunk in response.content.iter_chunked(STREAM_CHUNK_SIZE):
-                    await stream_response.write(chunk)
+                chunks = response.content.iter_chunked(STREAM_CHUNK_SIZE)
+                if (
+                    runtime_ticks is not None
+                    and kind == "video"
+                    and params.get("Container") == "mp4"
+                    and params.get("Static") == "false"
+                    and response.status == HTTPStatus.OK
+                    and "Content-Range" not in response.headers
+                    and response.headers.get("Content-Encoding", "identity").lower() == "identity"
+                    and stream_response.content_type == "video/mp4"
+                    and range_header in (None, "bytes=0-")
+                ):
+                    async for chunk in iter_with_mp4_duration(chunks, runtime_ticks):
+                        await stream_response.write(chunk)
+                else:
+                    async for chunk in chunks:
+                        await stream_response.write(chunk)
             await stream_response.write_eof()
             return stream_response
 

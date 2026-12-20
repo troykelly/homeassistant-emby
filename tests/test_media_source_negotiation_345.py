@@ -181,7 +181,8 @@ class TestTranscodeOnlyFixture:
     @pytest.mark.asyncio
     async def test_transcode_only_with_webm_container_matches_mime(self) -> None:
         """A configured WebM container is requested and returned as video/webm."""
-        coordinator = _coordinator({"video_container": "webm"}, _playback_info(TRANSCODE_SOURCE))
+        source = {**TRANSCODE_SOURCE, "RunTimeTicks": 80000000}
+        coordinator = _coordinator({"video_container": "webm"}, _playback_info(source))
 
         result = await _resolve_video(coordinator)
 
@@ -189,7 +190,16 @@ class TestTranscodeOnlyFixture:
         assert params["Container"] == "webm"
         assert "VideoCodec" not in params
         assert "AudioCodec" not in params
+        assert "EmbyDurationTicks" not in params
         assert result.mime_type == "video/webm"
+
+    @pytest.mark.parametrize("runtime", [True, "80000000", 80000000.0, 0, -1, 10**15])
+    async def test_transcode_omits_invalid_runtime(self, runtime: object) -> None:
+        coordinator = _coordinator(
+            {}, _playback_info({**TRANSCODE_SOURCE, "RunTimeTicks": runtime})
+        )
+        await _resolve_video(coordinator)
+        assert "EmbyDurationTicks" not in _stream_params(coordinator)
 
 
 class TestNegotiationChangesWithSettings:
