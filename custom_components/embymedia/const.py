@@ -577,6 +577,9 @@ class MediaStreamInfo(TypedDict, total=False):
     Title: str
     IsDefault: bool
     IsForced: bool
+    IsExternal: bool
+    DisplayTitle: str
+    DeliveryMethod: str
 
     # Video-specific fields
     Width: int

@@ -1326,6 +1326,7 @@ class EmbyClient:
         person_ids: str | None = None,
         tag_ids: str | None = None,
         filters: str | None = None,
+        item_ids: str | None = None,
     ) -> EmbyItemsResponse:
         """Get items from a library or folder.
 
@@ -1346,6 +1347,7 @@ class EmbyClient:
             person_ids: Comma-separated person IDs to filter by.
             tag_ids: Comma-separated tag IDs to filter by.
             filters: Emby item filter, such as IsResumable or IsFavorite.
+            item_ids: Item IDs to match within the selected parent scope.
 
         Returns:
             Items response with items and total count.
@@ -1383,6 +1385,8 @@ class EmbyClient:
             params.append(f"TagIds={tag_ids}")
         if filters:
             params.append(f"Filters={filters}")
+        if item_ids:
+            params.append(f"Ids={item_ids}")
 
         query_string = "&".join(params)
         endpoint = f"/Users/{user_id}/Items?{query_string}"
@@ -2503,6 +2507,8 @@ class EmbyClient:
         enable_direct_play: bool | None = None,
         enable_direct_stream: bool | None = None,
         enable_transcoding: bool | None = None,
+        *,
+        media_source_id: str | None = None,
     ) -> PlaybackInfoResponse:
         """Get playback info for a media item.
 
@@ -2520,6 +2526,7 @@ class EmbyClient:
             enable_direct_play: Allow direct play if supported.
             enable_direct_stream: Allow direct stream if supported.
             enable_transcoding: Allow transcoding if needed.
+            media_source_id: Restrict negotiation to a single source version.
 
         Returns:
             PlaybackInfoResponse with MediaSources and PlaySessionId.
@@ -2553,6 +2560,8 @@ class EmbyClient:
             body["EnableDirectStream"] = enable_direct_stream
         if enable_transcoding is not None:
             body["EnableTranscoding"] = enable_transcoding
+        if media_source_id is not None:
+            body["MediaSourceId"] = media_source_id
 
         endpoint = f"/Items/{item_id}/PlaybackInfo"
         response = await self._request_post_json(endpoint, body)

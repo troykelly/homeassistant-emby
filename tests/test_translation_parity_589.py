@@ -28,9 +28,31 @@ from custom_components.embymedia.const import (
     MIN_SERVER_SCAN_INTERVAL,
     MIN_WEBSOCKET_INTERVAL,
 )
+from custom_components.embymedia.playback_tracks import async_track_labels
 
 COMPONENT = Path(__file__).resolve().parents[1] / "custom_components" / DOMAIN
 CATALOGS = [COMPONENT / "strings.json", *sorted((COMPONENT / "translations").glob("*.json"))]
+
+
+@pytest.mark.parametrize("catalog", CATALOGS, ids=lambda path: path.stem)
+def test_common_catalog_is_flat(catalog: Path) -> None:
+    """Hassfest's common schema accepts string values, not nested dictionaries."""
+    common = json.loads(catalog.read_text(encoding="utf-8"))["common"]
+    assert all(isinstance(value, str) for value in common.values())
+
+
+@pytest.mark.parametrize("catalog", CATALOGS[1:], ids=lambda path: path.stem)
+async def test_playback_labels_from_native_flat_catalog(hass: HomeAssistant, catalog: Path) -> None:
+    """Verify the production HA translation lookup reads each flat key verbatim."""
+    hass.config.language = catalog.stem
+    common = json.loads(catalog.read_text(encoding="utf-8"))["common"]
+    expected = {
+        key.removeprefix("playback_tracks_"): value
+        for key, value in common.items()
+        if key.startswith("playback_tracks_")
+    }
+    assert len(expected) == 8
+    assert await async_track_labels(hass) == expected
 
 
 def _flatten(catalog: dict[str, object], prefix: str = "") -> dict[str, str]:
@@ -56,8 +78,8 @@ def test_complete_catalog_parity(catalog: Path) -> None:
         assert actual == base
     formatter = Formatter()
     for key, text in actual.items():
-        assert {field for _, field, _, _ in formatter.parse(text)} == {
-            field for _, field, _, _ in formatter.parse(base[key])
+        assert {field for _, field, _, _ in formatter.parse(text) if field is not None} == {
+            field for _, field, _, _ in formatter.parse(base[key]) if field is not None
         }, key
 
 

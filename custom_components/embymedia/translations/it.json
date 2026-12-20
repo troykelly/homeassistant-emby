@@ -1,5 +1,13 @@
 {
   "common": {
+    "playback_tracks_folder": "Audio e sottotitoli",
+    "playback_tracks_audio_unknown": "Audio {index}",
+    "playback_tracks_subtitle_unknown": "Traccia {index}",
+    "playback_tracks_version": "Versione {index}",
+    "playback_tracks_off": "Senza sottotitoli · riproduci",
+    "playback_tracks_play": "{track} – riproduci con sottotitoli",
+    "playback_tracks_unavailable": "Non ci sono tracce audio o sottotitoli compatibili per questo video.",
+    "playback_tracks_stale": "Queste opzioni di riproduzione non sono più disponibili. Torna indietro e scegli di nuovo.",
     "browse_previous_page": "Pagina precedente",
     "browse_next_page": "Pagina successiva",
     "browse_resume": "Continua a guardare",

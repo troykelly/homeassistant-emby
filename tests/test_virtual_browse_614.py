@@ -81,7 +81,12 @@ async def test_virtual_folders_page_and_use_current_profile(
     entry.get_image_url.return_value = signed_thumbnail
     root = await browser.browse(browser.route())
     assert root.children is not None
-    assert [node.title for node in root.children] == ["Movies", "Continue Watching", "Favorites"]
+    assert [node.title for node in root.children] == [
+        "Movies",
+        "Continue Watching",
+        "Favorites",
+        *(["Audio & subtitles"] if browser.source else []),
+    ]
     folder = next(node for node in root.children if node.title == title)
     assert folder.can_expand and not folder.can_play
     route = browser.identifier(folder)
@@ -334,7 +339,12 @@ async def test_virtual_folders_use_native_ha_language(browser: _Browser) -> None
     browser.hass.config.language = "de"
     root = await browser.browse(browser.route())
     assert root.children is not None
-    assert [node.title for node in root.children] == ["Movies", "Weiterschauen", "Favoriten"]
+    assert [node.title for node in root.children] == [
+        "Movies",
+        "Weiterschauen",
+        "Favoriten",
+        *(["Ton & Untertitel"] if browser.source else []),
+    ]
     for node in root.children[-2:]:
         page = await browser.browse(browser.identifier(node))
         assert page.title == node.title

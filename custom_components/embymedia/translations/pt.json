@@ -1,5 +1,13 @@
 {
   "common": {
+    "playback_tracks_folder": "Áudio e legendas",
+    "playback_tracks_audio_unknown": "Áudio {index}",
+    "playback_tracks_subtitle_unknown": "Faixa {index}",
+    "playback_tracks_version": "Versão {index}",
+    "playback_tracks_off": "Sem legendas · reproduzir",
+    "playback_tracks_play": "{track} – reproduzir com legendas",
+    "playback_tracks_unavailable": "Não há faixas de áudio ou legendas compatíveis com este vídeo.",
+    "playback_tracks_stale": "Estas opções de reprodução já não estão disponíveis. Volte atrás e escolha de novo.",
     "browse_previous_page": "Página anterior",
     "browse_next_page": "Página seguinte",
     "browse_resume": "Continuar a ver",

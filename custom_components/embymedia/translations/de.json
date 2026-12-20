@@ -1,5 +1,13 @@
 {
   "common": {
+    "playback_tracks_folder": "Ton & Untertitel",
+    "playback_tracks_audio_unknown": "Tonspur {index}",
+    "playback_tracks_subtitle_unknown": "Spur {index}",
+    "playback_tracks_version": "Version {index}",
+    "playback_tracks_off": "Ohne Untertitel abspielen",
+    "playback_tracks_play": "{track} – Untertitel abspielen",
+    "playback_tracks_unavailable": "Für dieses Video sind keine unterstützten Ton- oder Untertitelspuren verfügbar.",
+    "playback_tracks_stale": "Diese Wiedergabeoptionen sind nicht mehr verfügbar. Gehe zurück und wähle erneut.",
     "browse_previous_page": "Vorherige Seite",
     "browse_next_page": "Nächste Seite",
     "browse_resume": "Weiterschauen",
