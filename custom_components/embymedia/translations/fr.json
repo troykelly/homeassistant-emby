@@ -5,8 +5,8 @@
       "audio_unknown": "Audio {index}",
       "subtitle_unknown": "Piste {index}",
       "version": "Version {index}",
-      "off": "Lire sans sous-titres",
-      "play": "Lire avec les sous-titres : {track}",
+      "off": "Sans sous-titres · lire",
+      "play": "{track} – lire avec sous-titres",
       "unavailable": "Aucune piste audio ou de sous-titres compatible pour cette vidéo.",
       "stale": "Ces choix de lecture ne sont plus disponibles. Revenez en arrière et choisissez à nouveau."
     },

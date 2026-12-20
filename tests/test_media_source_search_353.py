@@ -368,6 +368,7 @@ class TestOlderHomeAssistantGuard:
             "Films",
             "Continue Watching",
             "Favorites",
+            "Audio & subtitles",
         ]
         assert server.can_search is False
         assert (root.children or [])[0].can_search is False

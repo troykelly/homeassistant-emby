@@ -132,6 +132,7 @@ class TestProfileScopedBrowse340:
             "A Movies",
             "Continue Watching",
             "Favorites",
+            "Audio & subtitles",
         ]
 
     @pytest.mark.asyncio
@@ -159,6 +160,7 @@ class TestProfileScopedBrowse340:
             "A Movies",
             "Continue Watching",
             "Favorites",
+            "Audio & subtitles",
         ]
 
     @pytest.mark.asyncio
@@ -257,6 +259,7 @@ class TestConfiguredUserSourceConsistency340Media:
             "A Movies",
             "Continue Watching",
             "Favorites",
+            "Audio & subtitles",
         ]
 
 
@@ -446,6 +449,7 @@ class TestArtworkScoped401:
             "A Movies",
             "Continue Watching",
             "Favorites",
+            "Audio & subtitles",
         ]
         coordinator.get_image_url.assert_called_once_with("lib-a-movies")
         assert result.children[0].thumbnail == "http://emby/image"

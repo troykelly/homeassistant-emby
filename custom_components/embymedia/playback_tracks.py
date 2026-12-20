@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .const import (
         DeviceProfile,
         EmbyBrowseItem,
+        EmbyLibraryItem,
         MediaSourceInfo,
         MediaStreamInfo,
         PlaybackInfoResponse,
@@ -68,6 +69,13 @@ _LABELS = {
     "unavailable": "No supported audio or subtitle selection is available for this video.",
     "stale": "These playback choices are no longer available. Go back and choose again.",
 }
+
+
+def is_video_library(view: EmbyLibraryItem) -> bool:
+    """Only expose explicit track choices in supported video collections."""
+    return (
+        _ID.fullmatch(view["Id"]) is not None and view.get("CollectionType", "") in _VIDEO_LIBRARIES
+    )
 
 
 class TrackChoiceError(EmbyServerError):
@@ -252,9 +260,7 @@ class TrackBrowser:
         views = await self.coordinator.client.async_get_user_views(self.user)
         require_current_browse_profile(self.coordinator, self.user)
         return {
-            v["Id"]: (v["Name"], v.get("CollectionType", ""))
-            for v in views
-            if _ID.fullmatch(v["Id"]) and v.get("CollectionType", "") in _VIDEO_LIBRARIES
+            v["Id"]: (v["Name"], v.get("CollectionType", "")) for v in views if is_video_library(v)
         }
 
     async def _member(self, parent: str, item_id: str, types: tuple[str, ...]) -> EmbyBrowseItem:

@@ -5,8 +5,8 @@
       "audio_unknown": "Audio {index}",
       "subtitle_unknown": "Pista {index}",
       "version": "Versión {index}",
-      "off": "Reproducir sin subtítulos",
-      "play": "Reproducir con subtítulos: {track}",
+      "off": "Sin subtítulos · reproducir",
+      "play": "{track} – reproducir con subtítulos",
       "unavailable": "No hay pistas de audio o subtítulos compatibles para este vídeo.",
       "stale": "Estas opciones de reproducción ya no están disponibles. Vuelve atrás y elige de nuevo."
     },

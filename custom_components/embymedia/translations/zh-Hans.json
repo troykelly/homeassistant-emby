@@ -6,7 +6,7 @@
       "subtitle_unknown": "轨道 {index}",
       "version": "版本 {index}",
       "off": "不带字幕播放",
-      "play": "播放并显示字幕：{track}",
+      "play": "{track} · 播放并显示字幕",
       "unavailable": "此视频没有受支持的音轨或字幕可供选择。",
       "stale": "这些播放选项已不可用。请返回并重新选择。"
     },

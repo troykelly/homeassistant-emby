@@ -8,9 +8,21 @@ from homeassistant.components.media_source import MediaSourceItem, Unresolvable
 from homeassistant.core import HomeAssistant
 
 from custom_components.embymedia.api import EmbyClient
-from custom_components.embymedia.const import CONF_USER_ID, DOMAIN
+from custom_components.embymedia.const import (
+    CONF_MAX_AUDIO_BITRATE,
+    CONF_MAX_VIDEO_BITRATE,
+    CONF_USER_ID,
+    DOMAIN,
+)
 from custom_components.embymedia.media_source import EmbyMediaSource
-from custom_components.embymedia.playback_tracks import TrackChoiceError, _route, _sources, _streams
+from custom_components.embymedia.playback_tracks import (
+    TrackBrowser,
+    TrackChoiceError,
+    _route,
+    _sources,
+    _streams,
+    async_track_labels,
+)
 from custom_components.embymedia.stream_proxy import async_sign_stream_path, validate_stream_params
 from tests.test_browse_recovery_596 import _browse_ws
 from tests.test_browse_recovery_596 import coordinator as _shared_coordinator
@@ -37,12 +49,17 @@ async def test_native_track_selection(
 ) -> None:
     movie = {"Id": "movie-1", "Name": "Synthetic film", "Type": "Movie", "ProductionYear": 2026}
     track_coordinator.client.async_get_items.return_value = {"Items": [movie]}
+    hass.config_entries.async_update_entry(
+        track_coordinator.config_entry,
+        options={CONF_MAX_VIDEO_BITRATE: 4000, CONF_MAX_AUDIO_BITRATE: 192},
+    )
     track_coordinator.client.async_get_playback_info = AsyncMock(
         return_value={
             "MediaSources": [
                 {
                     "Id": "source-v1",
                     "SupportsTranscoding": True,
+                    "RunTimeTicks": 80_000_000,
                     "MediaStreams": [
                         {
                             "Type": "Audio",
@@ -107,6 +124,8 @@ async def test_native_track_selection(
     assert params["SubtitleMethod"] == ["External" if off else "Encode"]
     assert params["Static"] == ["false"]
     assert params["authSig"]
+    assert params["MaxStreamingBitrate"] == ["4000000"]
+    assert params["MaxAudioBitRate"] == ["192000"]
     assert (
         track_coordinator.client.async_get_playback_info.await_args.kwargs["media_source_id"]
         == "source-v1"
@@ -232,3 +251,158 @@ async def test_scoped_video_paging(
     ws = await _browse_ws(hass, _path(nodes[0]))
     assert "nicht mehr verfügbar" in ws.send_error.call_args.args[2]
     track_coordinator.client.async_get_items.assert_not_awaited()
+
+
+async def test_hierarchical_tv_selection(hass: HomeAssistant, track_coordinator: MagicMock) -> None:
+    track_coordinator.client.async_get_user_views.return_value = [
+        {"Id": "tv", "Name": "TV", "CollectionType": "tvshows"}
+    ]
+    series = {"Id": "show", "Name": "Series", "Type": "Series"}
+    season = {"Id": "season", "Name": "Season 1", "Type": "Season"}
+    episode = {
+        "Id": "ep",
+        "Name": "First",
+        "Type": "Episode",
+        "SeriesName": "Series",
+        "ParentIndexNumber": 1,
+        "IndexNumber": 1,
+    }
+    track_coordinator.client.async_get_items.side_effect = [
+        {"Items": [row]} for row in (series, series, season, season, episode)
+    ]
+    prefix = f"/fixture-server/playbacktracks/{USER_A}"
+    [show] = await _children(hass, f"{prefix}/library/tv/0")
+    [series_season] = await _children(hass, _path(show))
+    [series_episode] = await _children(hass, _path(series_season))
+    assert series_episode["title"] == "Series · S01E01 · First"
+    assert not series_episode["can_play"]
+    assert _path(series_episode).endswith("/video/tv/ep")
+    assert [
+        c.kwargs["parent_id"] for c in track_coordinator.client.async_get_items.await_args_list
+    ] == ["tv", "tv", "show", "tv", "season"]
+
+
+async def test_only_video_libraries_offer_track_branch(
+    hass: HomeAssistant, track_coordinator: MagicMock
+) -> None:
+    track_coordinator.client.async_get_user_views.return_value = [
+        {"Id": "music", "Name": "Music", "CollectionType": "music"}
+    ]
+    assert [n["title"] for n in await _children(hass, "/fixture-server")] == [
+        "Music",
+        "Continue Watching",
+        "Favorites",
+    ]
+
+
+async def test_missing_server_and_profile_recovery(
+    hass: HomeAssistant, track_coordinator: MagicMock
+) -> None:
+    media = EmbyMediaSource(hass)
+    ws = await _browse_ws(hass, "/unknown/playbacktracks")
+    assert "server is unavailable" in ws.send_error.call_args.args[2]
+    for path in ("unknown/playbacktracks/choice", "fixture-server/playbacktracks"):
+        with pytest.raises(Unresolvable, match="choose again"):
+            await media.async_resolve_media(MediaSourceItem(hass, DOMAIN, path, None))
+    track_coordinator.client.async_get_users.return_value = []
+    with pytest.raises(Unresolvable, match="profile"):
+        await media.async_resolve_media(
+            MediaSourceItem(
+                hass,
+                DOMAIN,
+                f"fixture-server/playbacktracks/{USER_A}/play/movies/movie/one/2/-1",
+                None,
+            )
+        )
+
+
+@pytest.mark.parametrize("language", ["de", "es", "fr", "it", "nl", "pt", "ru", "zh-Hans"])
+async def test_subtitle_choice_starts_with_distinguishing_track(
+    hass: HomeAssistant, language: str
+) -> None:
+    hass.config.language = language
+    labels = await async_track_labels(hass)
+    assert labels["play"].startswith("{track}")
+
+
+async def test_version_and_track_disambiguation(
+    hass: HomeAssistant, track_coordinator: MagicMock
+) -> None:
+    track_coordinator.client.async_get_items.return_value = {
+        "Items": [{"Id": "movie", "Name": "Film", "Type": "Movie"}]
+    }
+    audio = [{"Type": "Audio", "Index": i, "DisplayTitle": "German"} for i in (2, 3)]
+    subtitles = [
+        {
+            "Type": "Subtitle",
+            "Index": i,
+            "DisplayTitle": "German",
+            "Codec": "subrip",
+            "DeliveryMethod": "Encode",
+        }
+        for i in (4, 5)
+    ]
+    unsupported = [
+        {"Type": "Subtitle", "Index": 6, "Codec": "pgs", "DeliveryMethod": "Encode"},
+        {"Type": "Subtitle", "Index": 7, "Codec": "subrip", "DeliveryMethod": "External"},
+        {
+            "Type": "Subtitle",
+            "Index": 8,
+            "Codec": "subrip",
+            "DeliveryMethod": "Encode",
+            "IsExternal": True,
+        },
+        {"Type": "Audio", "Index": True},
+    ]
+    source = {
+        "Id": "one",
+        "Name": "Cinema",
+        "SupportsTranscoding": True,
+        "MediaStreams": audio + subtitles + unsupported,
+    }
+    track_coordinator.client.async_get_playback_info = AsyncMock(
+        return_value={
+            "MediaSources": [
+                source,
+                {**source, "Id": "two"},
+                {**source, "Id": "."},
+                {**source, "Id": "static", "SupportsTranscoding": False},
+            ]
+        }
+    )
+    prefix = f"/fixture-server/playbacktracks/{USER_A}"
+    versions = await _children(hass, f"{prefix}/video/movies/movie")
+    assert [n["title"] for n in versions] == ["Cinema · #1", "Cinema · #2"]
+    rows = await _children(hass, _path(versions[1]))
+    assert [n["title"] for n in rows] == ["German · #1", "German · #2"]
+    leaves = await _children(hass, _path(rows[1]))
+    assert [n["title"] for n in leaves] == [
+        "Play without subtitles",
+        "Play with German · #1 subtitles",
+        "Play with German · #2 subtitles",
+    ]
+    assert all("/two/3/" in _path(n) for n in leaves)
+    for tail in (
+        "play/movies/movie/one/2/-1",
+        "source/movies/movie/missing",
+        "audio/movies/movie/one/9",
+        "library/not-visible/0",
+    ):
+        ws = await _browse_ws(hass, f"{prefix}/{tail}")
+        assert "choose again" in ws.send_error.call_args.args[2]
+    media = EmbyMediaSource(hass)
+    for tail in (
+        "source/movies/movie/one",
+        "play/movies/movie/one/2/-1",
+        "play/not-visible/movie/one/2/-1",
+    ):
+        with pytest.raises(Unresolvable, match="choose again"):
+            await media.async_resolve_media(
+                MediaSourceItem(hass, DOMAIN, f"{prefix[1:]}/{tail}", None)
+            )
+    track_coordinator.client.async_get_playback_info.return_value = {"MediaSources": []}
+    ws = await _browse_ws(hass, f"{prefix}/video/movies/movie")
+    assert "No supported" in ws.send_error.call_args.args[2]
+    with pytest.raises(TrackChoiceError):
+        TrackBrowser(hass, track_coordinator, ".", await async_track_labels(hass))
+    track_coordinator.get_stream_url.assert_not_called()

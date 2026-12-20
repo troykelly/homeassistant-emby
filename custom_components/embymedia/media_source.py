@@ -73,7 +73,13 @@ from .const import (
 )
 from .exceptions import EmbyError
 from .mp4_duration import MAX_RUNTIME_TICKS, MP4_DURATION_PARAM
-from .playback_tracks import TRACKS_ROUTE, NoTrackChoices, TrackBrowser, async_track_labels
+from .playback_tracks import (
+    TRACKS_ROUTE,
+    NoTrackChoices,
+    TrackBrowser,
+    async_track_labels,
+    is_video_library,
+)
 from .profiles import get_device_profile
 from .stream_proxy import VIDEO_CONTAINER_MIME, is_valid_media_source_id
 
@@ -997,7 +1003,7 @@ class EmbyMediaSource(MediaSource):
             )
             for kind, title in (await async_virtual_folder_titles(self.hass)).items()
         )
-        if views:
+        if any(is_video_library(view) for view in views):
             # Do not change ordinary library routes or query per video.
             labels = await async_track_labels(self.hass)
             children.append(_nav_node(coordinator, TRACKS_ROUTE, None, labels["folder"], "video/"))

@@ -6,7 +6,7 @@
       "subtitle_unknown": "Spur {index}",
       "version": "Version {index}",
       "off": "Ohne Untertitel abspielen",
-      "play": "Mit Untertiteln abspielen: {track}",
+      "play": "{track} – Untertitel abspielen",
       "unavailable": "Für dieses Video sind keine unterstützten Ton- oder Untertitelspuren verfügbar.",
       "stale": "Diese Wiedergabeoptionen sind nicht mehr verfügbar. Gehe zurück und wähle erneut."
     },

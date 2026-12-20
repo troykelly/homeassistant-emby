@@ -5,8 +5,8 @@
       "audio_unknown": "Áudio {index}",
       "subtitle_unknown": "Faixa {index}",
       "version": "Versão {index}",
-      "off": "Reproduzir sem legendas",
-      "play": "Reproduzir com legendas: {track}",
+      "off": "Sem legendas · reproduzir",
+      "play": "{track} – reproduzir com legendas",
       "unavailable": "Não há faixas de áudio ou legendas compatíveis com este vídeo.",
       "stale": "Estas opções de reprodução já não estão disponíveis. Volte atrás e escolha de novo."
     },
