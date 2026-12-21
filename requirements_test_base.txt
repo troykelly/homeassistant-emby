@@ -8,3 +8,6 @@ mypy==2.5.0
 ruff==0.14.7
 pre-commit>=3.0.0
 pyyaml>=6.0
+# The pinned HA test plugins patch habluetooth.util.recover_adapter, removed
+# in habluetooth 10. Keep the fixture's dependency compatible (#701).
+habluetooth<10
