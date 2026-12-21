@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-21
+
+### Fixed
+- Seek forward or backward beyond the buffered portion of eligible videos played in Home Assistant's native **Media → Web browser** player. The integration requests seekable H.264/AAC HLS instead of progressive MP4 for eligible conversions, including videos opened through ordinary Movies and TV Shows folders such as Decade and through the optional **Audio & subtitles** folder. Direct playback and other playback targets are unchanged; the chosen tracks are preserved ([#697](https://github.com/troykelly/homeassistant-emby/issues/697), [PR #700](https://github.com/troykelly/homeassistant-emby/pull/700)).
+
+### Upgrade notes
+- No configuration migration is required. Ordinary playback still starts with one selection. HLS requires a compatible Emby server, a configured browsing profile, a known source and playback session, and a positive duration up to 12 hours. With no bitrate limits configured, HLS requests **4 Mbps video** and **128 kbps audio**. A configured video bitrate limit is treated as a combined budget: the requested AAC bitrate (the configured audio rate or 128 kbps) is subtracted to calculate the H.264 request.
+
+### Supported versions
+- Home Assistant Core **2026.8.0** remains the minimum with Python **3.14.2** or later; Core **2026.12.2** is the stable acceptance lane. Signed streams were tested on both Core versions with decoded audio and subtitle choices. The native Chromium dialog on Core 2026.12.2 verified forward and backward seeks beyond the buffered range with decoded frames at the requested positions.
+- Emby Server **4.9.1.90** remains the documented minimum; its HLS endpoint and segment decoding were tested in isolation, not in the native dialog. Emby Server **4.10.2.0** was tested with synthetic media in the native dialog and through signed streams. These source checks do not verify playback on a physical remote player or installation of the exact published ZIP through Marketplace.
+- Emby Server **4.11 previews** were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- HLS seeking can pause while Emby transcodes the requested part. Older or unknown server versions, missing negotiation details, and other configured containers for ordinary playback retain the existing stream route. A converted progressive MP4 can display its full duration without supporting arbitrary seeking; Home Assistant does not simulate byte-range support.
+- The ordinary playback dialog still does not offer audio or subtitle switching during playback ([#698](https://github.com/troykelly/homeassistant-emby/issues/698)). Use **Audio & subtitles** to choose audio, supported embedded SRT/SubRip subtitles, or **Play without subtitles** before playback. The stock Media Grid keyboard limitation remains; switch to **List** for visible focus and keyboard navigation ([#620](https://github.com/troykelly/homeassistant-emby/issues/620)).
+
 ## [0.18.0] - 2026-12-20
 
 ### Added
@@ -1094,7 +1111,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.3...v0.18.0
 [0.17.3]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...v0.17.3
 [0.17.2]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.1...v0.17.2
