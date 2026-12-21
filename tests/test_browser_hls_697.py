@@ -44,10 +44,12 @@ def _setup(coordinator: MagicMock) -> dict[str, object]:
 
 
 @pytest.mark.parametrize("capped", [False, True])
+@pytest.mark.parametrize("version", ["4.9.1.90", "4.10.2.0"])
 async def test_decade_browser_video_resolves_to_signed_hls(
-    hass: HomeAssistant, coordinator: MagicMock, capped: bool
+    hass: HomeAssistant, coordinator: MagicMock, capped: bool, version: str
 ) -> None:
     _setup(coordinator)
+    coordinator.config_entry.runtime_data.server_coordinator.data["server_version"] = version
     if capped:
         hass.config_entries.async_update_entry(
             coordinator.config_entry,
@@ -117,7 +119,7 @@ async def test_existing_stream_used_when_hls_ineligible(
     elif variant == "target":
         target = "media_player.other"
     elif variant == "old":
-        server.data["server_version"] = "4.10.1.99"
+        server.data["server_version"] = "4.9.1.89"
     elif variant == "unknown":
         server.data["server_version"] = "Unknown"
     elif variant == "stale":

@@ -61,7 +61,7 @@ async def test_native_track_selection(
         options={CONF_MAX_VIDEO_BITRATE: 4000, CONF_MAX_AUDIO_BITRATE: 192},
     )
     server = track_coordinator.config_entry.runtime_data.server_coordinator
-    server.data = {"server_version": "4.10.2.0"}
+    server.data = {"server_version": "4.9.1.90"}
     server.last_update_success = True
     track_coordinator.client.async_get_playback_info = AsyncMock(
         return_value={
