@@ -150,25 +150,39 @@ async def test_signed_vod_and_segments(
 @pytest.mark.parametrize(
     "playlist",
     [
-        PLAYLIST.replace(SEGMENT, "https://foreign.invalid/0.ts"),
-        PLAYLIST.replace(SEGMENT, f"hls1/main/0.ts?PlaySessionId={SESSION}&api_key=key"),
-        PLAYLIST.replace(SESSION, "f" * 32),
-        PLAYLIST.replace("0.ts", "1.ts"),
-        PLAYLIST.replace("#EXT-X-ENDLIST", ""),
-        PLAYLIST.replace("#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-PLAYLIST-TYPE:EVENT"),
-        PLAYLIST.replace("#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-MEDIA-SEQUENCE:1"),
-        PLAYLIST.replace(
-            "#EXTINF:2.0000, nodesc", '#EXT-X-KEY:METHOD=AES-128,URI="https://foreign.invalid"'
+        pytest.param(PLAYLIST.replace(SEGMENT, "https://foreign.invalid/0.ts"), id="external-url"),
+        pytest.param(
+            PLAYLIST.replace(SEGMENT, f"hls1/main/0.ts?PlaySessionId={SESSION}&api_key=key"),
+            id="unexpected-query",
         ),
-        PLAYLIST.replace("2.0000", "NaN"),
-        PLAYLIST.replace("2.0000", "0"),
-        PLAYLIST.replace("2.0000", "2.5"),
-        PLAYLIST.replace("TARGETDURATION:2", "TARGETDURATION:x"),
-        PLAYLIST.replace("#EXT-X-ENDLIST", "extra\n#EXT-X-ENDLIST"),
-        "#EXTM3U\n",
-        PLAYLIST.replace("nodesc", "\u0100"),
-        HEADER + "x\nx\n" * (MAX_SEGMENTS + 1) + "#EXT-X-ENDLIST\n",
-        "x" * (MAX_PLAYLIST_BYTES + 1),
+        pytest.param(PLAYLIST.replace(SESSION, "f" * 32), id="session-mismatch"),
+        pytest.param(PLAYLIST.replace("0.ts", "1.ts"), id="segment-index-mismatch"),
+        pytest.param(PLAYLIST.replace("#EXT-X-ENDLIST", ""), id="missing-endlist"),
+        pytest.param(
+            PLAYLIST.replace("#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-PLAYLIST-TYPE:EVENT"),
+            id="event-playlist",
+        ),
+        pytest.param(
+            PLAYLIST.replace("#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-MEDIA-SEQUENCE:1"),
+            id="nonzero-sequence",
+        ),
+        pytest.param(
+            PLAYLIST.replace(
+                "#EXTINF:2.0000, nodesc", '#EXT-X-KEY:METHOD=AES-128,URI="https://foreign.invalid"'
+            ),
+            id="unexpected-key-tag",
+        ),
+        pytest.param(PLAYLIST.replace("2.0000", "NaN"), id="nonfinite-duration"),
+        pytest.param(PLAYLIST.replace("2.0000", "0"), id="zero-duration"),
+        pytest.param(PLAYLIST.replace("2.0000", "2.5"), id="duration-exceeds-target"),
+        pytest.param(PLAYLIST.replace("TARGETDURATION:2", "TARGETDURATION:x"), id="invalid-target"),
+        pytest.param(PLAYLIST.replace("#EXT-X-ENDLIST", "extra\n#EXT-X-ENDLIST"), id="extra-line"),
+        pytest.param("#EXTM3U\n", id="truncated"),
+        pytest.param(PLAYLIST.replace("nodesc", "\u0100"), id="non-ascii"),
+        pytest.param(
+            HEADER + "x\nx\n" * (MAX_SEGMENTS + 1) + "#EXT-X-ENDLIST\n", id="too-many-segments"
+        ),
+        pytest.param("x" * (MAX_PLAYLIST_BYTES + 1), id="too-many-bytes"),
     ],
 )
 async def test_reject_unsupported_or_unsafe_playlist(
