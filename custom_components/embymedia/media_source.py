@@ -79,6 +79,7 @@ from .playback_tracks import (
     TrackBrowser,
     async_track_labels,
     is_video_library,
+    resolve_browser_hls,
 )
 from .profiles import get_device_profile
 from .stream_proxy import VIDEO_CONTAINER_MIME, is_valid_media_source_id
@@ -2978,7 +2979,9 @@ class EmbyMediaSource(MediaSource):
             try:
                 user_id = await async_require_browse_profile(coordinator, self.hass)
                 browser = TrackBrowser(self.hass, coordinator, user_id, labels)
-                return await browser.resolve(item_id, self.register_session)
+                return await browser.resolve(
+                    item_id, self.register_session, web_browser=item.target_media_player is None
+                )
             except BrowseError as err:
                 raise Unresolvable(str(err)) from err
             except EmbyError as err:
@@ -3069,6 +3072,17 @@ class EmbyMediaSource(MediaSource):
                     video_session_id,
                     get_ha_device_id(self.hass),
                 )
+
+            if not direct and container == "mp4" and item.target_media_player is None:
+                hls = resolve_browser_hls(
+                    self.hass,
+                    coordinator,
+                    item_id,
+                    source.get("RunTimeTicks"),
+                    {**video_params, "DeviceId": get_ha_device_id(self.hass)},
+                )
+                if hls is not None:
+                    return hls
 
             # Issue #345 review: a direct stream serves the original file, so its MIME
             # follows the source container. A transcode serves the configured container.
