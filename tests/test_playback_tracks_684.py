@@ -42,10 +42,17 @@ def _path(node: dict[str, object]) -> str:
 
 
 @pytest.mark.parametrize("off", [False, True])
+@pytest.mark.parametrize(
+    ("target", "runtime", "hls"),
+    [(None, 80_000_000, True), ("media_player.other", 80_000_000, False), (None, None, False)],
+)
 async def test_native_track_selection(
     hass: HomeAssistant,
     track_coordinator: MagicMock,
     off: bool,
+    target: str | None,
+    runtime: int | None,
+    hls: bool,
 ) -> None:
     movie = {"Id": "movie-1", "Name": "Synthetic film", "Type": "Movie", "ProductionYear": 2026}
     track_coordinator.client.async_get_items.return_value = {"Items": [movie]}
@@ -53,13 +60,16 @@ async def test_native_track_selection(
         track_coordinator.config_entry,
         options={CONF_MAX_VIDEO_BITRATE: 4000, CONF_MAX_AUDIO_BITRATE: 192},
     )
+    server = track_coordinator.config_entry.runtime_data.server_coordinator
+    server.data = {"server_version": "4.9.1.90"}
+    server.last_update_success = True
     track_coordinator.client.async_get_playback_info = AsyncMock(
         return_value={
             "MediaSources": [
                 {
                     "Id": "source-v1",
                     "SupportsTranscoding": True,
-                    "RunTimeTicks": 80_000_000,
+                    "RunTimeTicks": runtime,
                     "MediaStreams": [
                         {
                             "Type": "Audio",
@@ -86,7 +96,7 @@ async def test_native_track_selection(
                     **({} if off else {"DefaultSubtitleStreamIndex": 6}),
                 }
             ],
-            "PlaySessionId": "qa-play",
+            "PlaySessionId": "b" * 32,
         }
     )
     track_coordinator.get_stream_url.side_effect = (
@@ -116,16 +126,23 @@ async def test_native_track_selection(
     assert leaf["can_play"] and not leaf["can_expand"]
     media = EmbyMediaSource(hass)
     ident = _path(leaf).lstrip("/")
-    direct = await media.async_resolve_media(MediaSourceItem(hass, DOMAIN, ident, None))
-    assert direct.mime_type == "video/mp4"
+    direct = await media.async_resolve_media(MediaSourceItem(hass, DOMAIN, ident, target))
+    assert direct.mime_type == ("application/x-mpegURL" if hls else "video/mp4")
     params = parse_qs(urlsplit(direct.url).query)
     assert params["AudioStreamIndex"] == ["2"]
     assert params["SubtitleStreamIndex"] == [str(sid)]
     assert params["SubtitleMethod"] == ["External" if off else "Encode"]
-    assert params["Static"] == ["false"]
     assert params["authSig"]
-    assert params["MaxStreamingBitrate"] == ["4000000"]
-    assert params["MaxAudioBitRate"] == ["192000"]
+    if hls:
+        assert urlsplit(direct.url).path.endswith("/movie-1/main.m3u8")
+        assert params["RunTimeTicks"] == ["80000000"]
+        assert params["VideoBitrate"] == ["3808000"]
+        assert params["AudioBitrate"] == ["192000"]
+        assert params["UserId"] == [USER_A]
+    else:
+        assert params["Static"] == ["false"]
+        assert params["MaxStreamingBitrate"] == ["4000000"]
+        assert params["MaxAudioBitRate"] == ["192000"]
     assert (
         track_coordinator.client.async_get_playback_info.await_args.kwargs["media_source_id"]
         == "source-v1"

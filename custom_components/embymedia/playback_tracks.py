@@ -17,8 +17,15 @@ from .browse import (
     require_current_browse_profile,
     validate_browse_items,
 )
-from .const import CONF_MAX_AUDIO_BITRATE, CONF_MAX_VIDEO_BITRATE, DOMAIN, get_ha_device_id
+from .const import (
+    CONF_MAX_AUDIO_BITRATE,
+    CONF_MAX_VIDEO_BITRATE,
+    DOMAIN,
+    MIME_TYPE_HLS,
+    get_ha_device_id,
+)
 from .exceptions import EmbyServerError
+from .hls_proxy import async_get_hls_url
 from .mp4_duration import MAX_RUNTIME_TICKS, MP4_DURATION_PARAM
 from .stream_proxy import is_valid_media_source_id
 
@@ -44,6 +51,10 @@ _VIDEO_TYPES = ("Movie", "Episode", "Video", "MusicVideo")
 _VIDEO_LIBRARIES = {"movies", "tvshows", "homevideos", "mixed", ""}
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _INDEX = re.compile(r"(?:0|[1-9][0-9]{0,8})")
+_HLS_SERVER_VERSION = re.compile(r"[0-9]{1,5}(?:\.[0-9]{1,5}){3}")
+_HLS_MIN_VERSION = (4, 9, 1, 90)
+_HLS_MAX_RUNTIME_TICKS = 12 * 3600 * 10_000_000
+_HLS_MAX_BITRATE = 999_999_999  # Maximum value accepted by the signed HLS route.
 _PROFILE: DeviceProfile = {
     "Name": "Home Assistant browser track selection",
     "MaxStreamingBitrate": 40_000_000,
@@ -69,6 +80,69 @@ _LABELS = {
     "unavailable": "No supported audio or subtitle selection is available for this video.",
     "stale": "These playback choices are no longer available. Go back and choose again.",
 }
+
+
+def resolve_browser_hls(
+    hass: HomeAssistant,
+    coordinator: EmbyDataUpdateCoordinator,
+    item_id: str,
+    runtime: int | None,
+    stream_params: dict[str, str],
+) -> PlayMedia | None:
+    """Use finite VOD only when negotiated details and server compatibility are known."""
+    if (
+        type(runtime) is not int
+        or not 0 < runtime <= _HLS_MAX_RUNTIME_TICKS
+        or not all(stream_params.get(key) for key in ("MediaSourceId", "PlaySessionId", "UserId"))
+        or stream_params.get("MediaSourceId") == "."
+    ):
+        return None
+    entry = coordinator.config_entry
+    runtime_data = getattr(entry, "runtime_data", None)
+    server = runtime_data.server_coordinator if runtime_data else None
+    if server is None or server.last_update_success is not True or not server.data:
+        return None
+    version = server.data.get("server_version")
+    if (
+        not isinstance(version, str)
+        or not _HLS_SERVER_VERSION.fullmatch(version)
+        or tuple(map(int, version.split("."))) < _HLS_MIN_VERSION
+    ):
+        return None
+
+    options = entry.options
+    audio_limit = options.get(CONF_MAX_AUDIO_BITRATE)
+    audio_rate = 128_000 if audio_limit is None else min(int(audio_limit) * 1000, _HLS_MAX_BITRATE)
+    video_limit = options.get(CONF_MAX_VIDEO_BITRATE)
+    # PlaybackInfo's MaxStreamingBitrate is a combined budget. Leave room for
+    # the selected AAC audio when setting the separate HLS encoder rates.
+    video_rate = (
+        4_000_000
+        if video_limit is None
+        else min(int(video_limit) * 1000 - audio_rate, _HLS_MAX_BITRATE)
+    )
+    params: dict[str, str] = {
+        key: stream_params[key]
+        for key in (
+            "MediaSourceId",
+            "PlaySessionId",
+            "UserId",
+            "DeviceId",
+            "AudioStreamIndex",
+            "SubtitleStreamIndex",
+            "SubtitleMethod",
+        )
+        if key in stream_params
+    }
+    params.update(
+        VideoBitrate=str(video_rate), AudioBitrate=str(audio_rate), RunTimeTicks=str(runtime)
+    )
+    try:
+        url = async_get_hls_url(hass, coordinator.server_id, item_id, params)
+    except ValueError:
+        # For example, Emby did not issue the expected VOD session ID shape.
+        return None
+    return PlayMedia(url=url, mime_type=MIME_TYPE_HLS)
 
 
 def is_video_library(view: EmbyLibraryItem) -> bool:
@@ -431,7 +505,9 @@ class TrackBrowser:
         )
         return self.node(audio[r.audio], "audio", *tail, children=choices)
 
-    async def resolve(self, path: str, register: Callable[[str, str, str], None]) -> PlayMedia:
+    async def resolve(
+        self, path: str, register: Callable[[str, str, str], None], *, web_browser: bool = False
+    ) -> PlayMedia:
         r = _route(self.user, path)
         if r.kind != "play" or r.library not in await self._libraries():
             raise TrackChoiceError("Not a playable selection")
@@ -476,6 +552,11 @@ class TrackBrowser:
             "SubtitleMethod": "Encode" if r.subtitle >= 0 else "External",
         }
         runtime = source.get("RunTimeTicks")
+        if web_browser and (
+            hls := resolve_browser_hls(self.hass, self.coordinator, r.item, runtime, params)
+        ):
+            register(self.coordinator.config_entry.entry_id, play_id, device)
+            return hls
         if type(runtime) is int and 0 < runtime <= MAX_RUNTIME_TICKS:
             params[MP4_DURATION_PARAM] = str(runtime)
         options = self.coordinator.config_entry.options
