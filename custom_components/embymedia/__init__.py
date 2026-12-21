@@ -91,6 +91,7 @@ from .families import (
     enabled_discovery_families,
     enabled_server_families,
 )
+from .hls_proxy import async_setup_hls_proxy
 from .image_proxy import async_setup_image_proxy
 from .services import async_setup_services, async_unload_services
 from .stream_proxy import async_setup_stream_proxy
@@ -509,6 +510,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EmbyConfigEntry) -> bool
     if "stream_proxy_registered" not in hass.data[DOMAIN]:
         await async_setup_stream_proxy(hass)
         hass.data[DOMAIN]["stream_proxy_registered"] = True
+    if "hls_proxy_registered" not in hass.data[DOMAIN]:
+        async_setup_hls_proxy(hass)
+        hass.data[DOMAIN]["hls_proxy_registered"] = True
 
     # Set up services (only once, for first config entry)
     await async_setup_services(hass)
