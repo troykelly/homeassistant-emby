@@ -162,6 +162,7 @@ async def test_signed_vod_and_segments(
         ),
         PLAYLIST.replace("2.0000", "NaN"),
         PLAYLIST.replace("2.0000", "0"),
+        PLAYLIST.replace("2.0000", "2.5"),
         PLAYLIST.replace("TARGETDURATION:2", "TARGETDURATION:x"),
         PLAYLIST.replace("#EXT-X-ENDLIST", "extra\n#EXT-X-ENDLIST"),
         "#EXTM3U\n",
@@ -196,6 +197,81 @@ async def test_never_relays_upstream_redirect(
         async with client.get(url, allow_redirects=False) as response:
             assert response.status == 502
             assert "Location" not in response.headers
+
+
+async def test_fractional_duration_can_round_down_to_hls_target(
+    hass: HomeAssistant, client: TestClient[web.Request, web.Application]
+) -> None:
+    url = async_get_hls_url(hass, "server-123", "movie", {"PlaySessionId": SESSION})
+    playlist = PLAYLIST.replace("2.0000", "2.1")
+    upstream, _ = _session_returning(_upstream(chunks=[playlist.encode()]))
+    with patch(
+        "custom_components.embymedia.hls_proxy.async_get_clientsession", return_value=upstream
+    ):
+        async with client.get(url) as response:
+            assert response.status == 200
+            assert "#EXTINF:2.1," in await response.text()
+
+
+@pytest.mark.parametrize(
+    "content_type", ["text/html; charset=utf-8", "application/json", "Application/Problem+JSON"]
+)
+async def test_segment_rejects_nonmedia_content_type(
+    hass: HomeAssistant, client: TestClient[web.Request, web.Application], content_type: str
+) -> None:
+    segment = async_sign_path(
+        hass, f"{PATH}/0.ts?PlaySessionId={SESSION}", timedelta(minutes=5), use_content_user=True
+    )
+    upstream, _ = _session_returning(_upstream(headers={"Content-Type": content_type}))
+    with patch(
+        "custom_components.embymedia.hls_proxy.async_get_clientsession", return_value=upstream
+    ):
+        async with client.get(segment) as response:
+            assert response.status == 502
+            assert response.headers.get("Content-Type") != "video/mp2t"
+
+
+async def test_playlist_total_deadline_includes_rewrite(
+    hass: HomeAssistant, client: TestClient[web.Request, web.Application]
+) -> None:
+    url = async_get_hls_url(hass, "server-123", "movie", {"PlaySessionId": SESSION})
+    upstream, _ = _session_returning(_upstream(chunks=[PLAYLIST.encode()]))
+
+    async def stalled_rewrite(*args: object) -> str:
+        await asyncio.sleep(10)
+        pytest.fail("The playlist deadline must interrupt the rewrite")
+
+    with (
+        patch(
+            "custom_components.embymedia.hls_proxy.async_get_clientsession", return_value=upstream
+        ),
+        patch("custom_components.embymedia.hls_proxy._rewrite_playlist", stalled_rewrite),
+        patch("custom_components.embymedia.hls_proxy.PLAYLIST_TIMEOUT", 0.01, create=True),
+    ):
+        async with asyncio.timeout(2), client.get(url) as response:
+            assert response.status == 504
+
+
+async def test_failure_debug_diagnostic_is_sanitized(
+    hass: HomeAssistant,
+    client: TestClient[web.Request, web.Application],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url = async_get_hls_url(hass, "server-123", "movie", {"PlaySessionId": SESSION})
+    upstream = MagicMock()
+    upstream.get.side_effect = aiohttp.ClientError("https://private.invalid/?secret=sensitive")
+    logger = "custom_components.embymedia.hls_proxy"
+    with (
+        caplog.at_level("DEBUG", logger=logger),
+        patch(
+            "custom_components.embymedia.hls_proxy.async_get_clientsession", return_value=upstream
+        ),
+    ):
+        async with client.get(url) as response:
+            assert response.status == 502
+    messages = [record.getMessage() for record in caplog.records if record.name == logger]
+    assert messages == ["Emby HLS playlist request failed: ClientError"]
+    assert not any(record.exc_info for record in caplog.records if record.name == logger)
 
 
 @pytest.mark.parametrize(

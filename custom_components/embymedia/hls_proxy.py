@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from decimal import Decimal
 from http import HTTPStatus
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
 
 MAX_PLAYLIST_BYTES: Final = 4 * 1024 * 1024
 MAX_SEGMENTS: Final = 21600  # 12 hours at two-second segments
+PLAYLIST_TIMEOUT: Final = 60  # Total fetch and rewrite deadline, not just socket idle.
+_LOGGER = logging.getLogger(__name__)
 _SESSION_RE = re.compile(r"[0-9a-f]{32}")
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _SEGMENT_RE = re.compile(r"(0|[1-9][0-9]{0,4})\.ts")
@@ -135,7 +138,8 @@ def _parse_playlist(body: bytes, session_id: str, runtime: str | None) -> tuple[
         ):
             raise ValueError("Invalid VOD segment")
         seconds = Decimal(duration[1])
-        if not 0 < seconds <= Decimal(target[1]):
+        # HLS compares EXTINF rounded to the nearest integer to target duration.
+        if not 0 < seconds < Decimal(target[1]) + Decimal("0.5"):
             raise ValueError("Invalid segment duration")
         durations.append(seconds)
     if (ticks := parse_runtime_ticks(runtime)) is not None:
@@ -247,16 +251,32 @@ class EmbyHlsProxyView(HomeAssistantView):
         )
         stream: web.StreamResponse | None = None
         try:
-            async with session.get(
-                url,
-                headers={HEADER_AUTHORIZATION: coordinator.client.api_key},
-                timeout=timeout,
-                allow_redirects=False,
-            ) as response:
+            async with (
+                asyncio.timeout(PLAYLIST_TIMEOUT if main else None),
+                session.get(
+                    url,
+                    headers={HEADER_AUTHORIZATION: coordinator.client.api_key},
+                    timeout=timeout,
+                    allow_redirects=False,
+                ) as response,
+            ):
                 if 300 <= response.status < 400:
+                    _LOGGER.debug("Emby HLS upstream redirected: HTTP %d", response.status)
                     return web.Response(status=HTTPStatus.BAD_GATEWAY)
                 if response.status != HTTPStatus.OK:
+                    _LOGGER.debug("Emby HLS upstream failure: HTTP %d", response.status)
                     return web.Response(status=response.status)
+                content_type = (
+                    response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+                )
+                if content_type in (
+                    "text/html",
+                    "application/xhtml+xml",
+                    "application/json",
+                    "text/json",
+                ) or content_type.endswith("+json"):
+                    _LOGGER.debug("Emby HLS upstream returned a nonmedia response")
+                    return web.Response(status=HTTPStatus.BAD_GATEWAY)
                 if main:
                     text = await _rewrite_playlist(response, hass, server_id, item_id, params)
                     return web.Response(
@@ -281,6 +301,11 @@ class EmbyHlsProxyView(HomeAssistantView):
             abort_committed_response(request, stream)
             raise
         except (aiohttp.ClientError, OSError, ValueError) as err:
+            _LOGGER.debug(
+                "Emby HLS %s request failed: %s",
+                "playlist" if main else "segment",
+                type(err).__name__,
+            )
             if stream is not None and abort_committed_response(request, stream):
                 return stream
             return web.Response(
