@@ -119,6 +119,25 @@
         "missing": "The previous profile is no longer available. Choose an available profile or turn browsing off.",
         "off": "Browsing is off. Choose a profile or select No browsing profile to keep it off."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Libraries",
+        "children": "Children",
+        "genres": "Genres",
+        "recent": "Recent",
+        "continue_watching": "Continue watching",
+        "continue_listening": "Continue listening",
+        "recommendations": "Recommendations",
+        "artists": "Artists"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Start",
+        "resume": "Resume",
+        "chapter": "Chapter"
+      }
     }
   },
   "config": {
@@ -669,6 +688,76 @@
     "clear_queue": {
       "name": "Stop Playback (does not clear queue)",
       "description": "Stop playback on an Emby client. This does not clear the queue; tracked in #425."
+    },
+    "library_query": {
+      "name": "Query Emby library",
+      "description": "List libraries or query a library using the configured Emby browsing profile. Select an Emby server device.",
+      "fields": {
+        "view": {
+          "name": "View",
+          "description": "Choose which results to return."
+        },
+        "library_id": {
+          "name": "Library ID",
+          "description": "The Emby library ID. Required unless the view is Libraries."
+        },
+        "parent_id": {
+          "name": "Parent ID",
+          "description": "The Emby parent item ID. Only for the Children view; cannot be combined with Genre ID."
+        },
+        "genre_id": {
+          "name": "Genre ID",
+          "description": "The Emby genre ID. Only for the Children view; cannot be combined with Parent ID."
+        },
+        "offset": {
+          "name": "Offset",
+          "description": "Number of results to skip (0–100000)."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximum number of results to return (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Get Emby library item",
+      "description": "Get details for an item in a library using the configured Emby browsing profile. Select an Emby server device.",
+      "fields": {
+        "library_id": {
+          "name": "Library ID",
+          "description": "The Emby library ID."
+        },
+        "item_id": {
+          "name": "Item ID",
+          "description": "The Emby item ID within the specified library."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Play Emby audiobook",
+      "description": "Play an audiobook from the selected Emby server on a specific Emby media player using the configured browsing profile.",
+      "fields": {
+        "library_id": {
+          "name": "Library ID",
+          "description": "The Emby library ID."
+        },
+        "item_id": {
+          "name": "Item ID",
+          "description": "The Emby item ID within the specified library."
+        },
+        "player_entity_id": {
+          "name": "Emby media player",
+          "description": "Select the exact Emby media player entity that should play the audiobook."
+        },
+        "mode": {
+          "name": "Playback mode",
+          "description": "Start from the beginning, resume saved progress, or start at a specific chapter."
+        },
+        "chapter_index": {
+          "name": "Chapter index",
+          "description": "Required in Chapter mode only. The first chapter has index 0."
+        }
+      }
     }
   },
   "options": {

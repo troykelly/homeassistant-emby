@@ -119,6 +119,25 @@
         "missing": "先前的配置档已不可用。请选择可用的配置档，或关闭浏览。",
         "off": "浏览已关闭。请选择一个配置档，或选择“无浏览配置档”以保持关闭。"
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "媒体库",
+        "children": "子项目",
+        "genres": "类型",
+        "recent": "最近添加",
+        "continue_watching": "继续观看",
+        "continue_listening": "继续收听",
+        "recommendations": "推荐",
+        "artists": "艺术家"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "从头播放",
+        "resume": "继续播放",
+        "chapter": "章节"
+      }
     }
   },
   "config": {
@@ -667,6 +686,76 @@
         "config_entry": {
           "name": "Emby 服务器",
           "description": "请选择要执行此操作的 Emby 服务器。即使只有一台服务器，此项也是必填的。"
+        }
+      }
+    },
+    "library_query": {
+      "name": "查询 Emby 媒体库",
+      "description": "使用已配置的 Emby 浏览配置文件列出媒体库或查询某个媒体库。请选择 Emby 服务器设备。",
+      "fields": {
+        "view": {
+          "name": "视图",
+          "description": "选择要返回的结果。"
+        },
+        "library_id": {
+          "name": "媒体库 ID",
+          "description": "Emby 媒体库的 ID。除“媒体库”视图外，此项必填。"
+        },
+        "parent_id": {
+          "name": "父项目 ID",
+          "description": "Emby 父项目的 ID。仅适用于“子项目”视图，不能与类型 ID 同时使用。"
+        },
+        "genre_id": {
+          "name": "类型 ID",
+          "description": "Emby 类型的 ID。仅适用于“子项目”视图，不能与父项目 ID 同时使用。"
+        },
+        "offset": {
+          "name": "偏移量",
+          "description": "要跳过的结果数量（0–100000）。"
+        },
+        "limit": {
+          "name": "数量上限",
+          "description": "最多返回的结果数量（1–50）。"
+        }
+      }
+    },
+    "library_item": {
+      "name": "获取 Emby 媒体库项目",
+      "description": "使用已配置的 Emby 浏览配置文件获取媒体库项目的详情。请选择 Emby 服务器设备。",
+      "fields": {
+        "library_id": {
+          "name": "媒体库 ID",
+          "description": "Emby 媒体库的 ID。"
+        },
+        "item_id": {
+          "name": "项目 ID",
+          "description": "指定媒体库中 Emby 项目的 ID。"
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "播放 Emby 有声书",
+      "description": "使用已配置的浏览配置文件，在指定的 Emby 媒体播放器上播放所选 Emby 服务器中的有声书。",
+      "fields": {
+        "library_id": {
+          "name": "媒体库 ID",
+          "description": "Emby 媒体库的 ID。"
+        },
+        "item_id": {
+          "name": "项目 ID",
+          "description": "指定媒体库中 Emby 项目的 ID。"
+        },
+        "player_entity_id": {
+          "name": "Emby 媒体播放器",
+          "description": "选择用于播放有声书的具体 Emby 媒体播放器实体。"
+        },
+        "mode": {
+          "name": "播放模式",
+          "description": "从头播放、从已保存的位置继续播放，或从指定章节开始播放。"
+        },
+        "chapter_index": {
+          "name": "章节索引",
+          "description": "仅在“章节”模式下必填。第一章的索引为 0。"
         }
       }
     }

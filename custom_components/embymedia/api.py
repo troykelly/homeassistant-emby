@@ -10,6 +10,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Self, cast
+from urllib.parse import urlencode
 
 import aiohttp
 
@@ -450,13 +451,14 @@ class EmbyClient:
             EmbySSLError: SSL certificate error.
         """
         url = f"{self.base_url}{endpoint}"
+        log_endpoint = endpoint.partition("?")[0]
         headers = await self._async_get_headers(include_auth)
         ssl_context = self._get_ssl_context()
 
         _LOGGER.debug(
             "Emby API request: %s %s (auth=%s, key=%s)",
             method,
-            endpoint,
+            log_endpoint,
             include_auth,
             sanitize_api_key(self._api_key) if include_auth else "N/A",
         )
@@ -487,7 +489,7 @@ class EmbyClient:
                     response.status,
                     response.reason,
                     method,
-                    endpoint,
+                    log_endpoint,
                 )
 
                 # aiohttp does not strip the custom Emby token header on redirects.
@@ -503,7 +505,7 @@ class EmbyClient:
 
                 if response.status == 404:
                     is_error = True
-                    raise EmbyNotFoundError(f"Resource not found: {endpoint}")
+                    raise EmbyNotFoundError(f"Resource not found: {log_endpoint}")
 
                 if response.status >= 500:
                     is_error = True
@@ -519,7 +521,7 @@ class EmbyClient:
                     _LOGGER.error(
                         "Emby API returned invalid JSON for %s %s: %s",
                         method,
-                        endpoint,
+                        log_endpoint,
                         err,
                     )
                     is_error = True
@@ -530,7 +532,7 @@ class EmbyClient:
             _LOGGER.error(
                 "Emby API SSL error for %s %s: %s",
                 method,
-                endpoint,
+                log_endpoint,
                 err,
             )
             raise EmbySSLError(f"SSL certificate error: {err}") from err
@@ -540,7 +542,7 @@ class EmbyClient:
             _LOGGER.error(
                 "Emby API timeout for %s %s",
                 method,
-                endpoint,
+                log_endpoint,
             )
             raise EmbyTimeoutError(f"Request timed out after {effective_timeout}s") from err
 
@@ -549,7 +551,7 @@ class EmbyClient:
             _LOGGER.error(
                 "Emby API connection error for %s %s: %s",
                 method,
-                endpoint,
+                log_endpoint,
                 err,
             )
             raise EmbyConnectionError(
@@ -563,12 +565,12 @@ class EmbyClient:
                 err.status,
                 err.message,
                 method,
-                endpoint,
+                log_endpoint,
             )
             if err.status in (401, 403):
                 raise EmbyAuthenticationError(f"Authentication failed: {err.status}") from err
             if err.status == 404:
-                raise EmbyNotFoundError(f"Resource not found: {endpoint}") from err
+                raise EmbyNotFoundError(f"Resource not found: {log_endpoint}") from err
             if err.status >= 500:
                 raise EmbyServerError(f"Server error: {err.status}", status=err.status) from err
             raise EmbyConnectionError(f"HTTP error: {err.status}") from err
@@ -578,7 +580,7 @@ class EmbyClient:
             _LOGGER.error(
                 "Emby API client error for %s %s: %s",
                 method,
-                endpoint,
+                log_endpoint,
                 err,
             )
             raise EmbyConnectionError(f"Client error: {err}") from err
@@ -586,7 +588,7 @@ class EmbyClient:
         finally:
             # Record API metrics (#293)
             duration_ms = (time.perf_counter() - start_time) * 1000
-            self._metrics.record_api_call(endpoint, duration_ms, error=is_error)
+            self._metrics.record_api_call(log_endpoint, duration_ms, error=is_error)
 
     async def _coalesced_request(
         self,
@@ -1306,6 +1308,29 @@ class EmbyClient:
         response = await self._request(HTTP_GET, endpoint)
         items: list[EmbyLibraryItem] = cast("list[EmbyLibraryItem]", _require_item_list(response))
         return items
+
+    async def async_get_library_data(
+        self,
+        user_id: str,
+        resource: str,
+        params: dict[str, str],
+        *,
+        item_id: str | None = None,
+    ) -> object:
+        """Read a profile-scoped library resource, retaining the Emby response envelope."""
+        if resource == "Items":
+            endpoint = f"/Users/{user_id}/Items"
+            if item_id:
+                endpoint += f"/{item_id}"
+            query = params
+        else:
+            endpoint = (
+                "/Movies/Recommendations" if resource == "Recommendations" else f"/{resource}"
+            )
+            query = {**params, "UserId": user_id}
+        return await self._request(
+            HTTP_GET, f"{endpoint}?{urlencode(query)}", timeout=DEFAULT_DISCOVERY_TIMEOUT
+        )
 
     async def async_get_items(
         self,

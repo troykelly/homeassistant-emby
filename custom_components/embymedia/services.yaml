@@ -448,3 +448,133 @@ clear_queue:
     entity:
       integration: embymedia
       domain: media_player
+
+library_query:
+  name: Query Emby library
+  description: List libraries or query a library using the configured Emby browsing profile. Select an Emby server device.
+  target:
+    device:
+      integration: embymedia
+      model: Emby Server
+  fields:
+    view:
+      name: View
+      description: Choose which results to return.
+      required: true
+      selector:
+        select:
+          translation_key: library_query_view
+          options:
+            - libraries
+            - children
+            - genres
+            - recent
+            - continue_watching
+            - continue_listening
+            - recommendations
+            - artists
+    library_id:
+      name: Library ID
+      description: The Emby library ID. Required unless the view is Libraries.
+      selector:
+        text:
+    parent_id:
+      name: Parent ID
+      description: The Emby parent item ID. Only for the Children view; cannot be combined with Genre ID.
+      selector:
+        text:
+    genre_id:
+      name: Genre ID
+      description: The Emby genre ID. Only for the Children view; cannot be combined with Parent ID.
+      selector:
+        text:
+    offset:
+      name: Offset
+      description: Number of results to skip (0–100000).
+      default: 0
+      selector:
+        number:
+          mode: box
+          min: 0
+          max: 100000
+          step: 1
+    limit:
+      name: Limit
+      description: Maximum number of results to return (1–50).
+      default: 25
+      selector:
+        number:
+          mode: box
+          min: 1
+          max: 50
+          step: 1
+
+library_item:
+  name: Get Emby library item
+  description: Get details for an item in a library using the configured Emby browsing profile. Select an Emby server device.
+  target:
+    device:
+      integration: embymedia
+      model: Emby Server
+  fields:
+    library_id:
+      name: Library ID
+      description: The Emby library ID.
+      required: true
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: The Emby item ID within the specified library.
+      required: true
+      selector:
+        text:
+
+play_audiobook:
+  name: Play Emby audiobook
+  description: Play an audiobook from the selected Emby server on a specific Emby media player using the configured browsing profile.
+  target:
+    device:
+      integration: embymedia
+      model: Emby Server
+  fields:
+    library_id:
+      name: Library ID
+      description: The Emby library ID.
+      required: true
+      selector:
+        text:
+    item_id:
+      name: Item ID
+      description: The Emby item ID within the specified library.
+      required: true
+      selector:
+        text:
+    player_entity_id:
+      name: Emby media player
+      description: Select the exact Emby media player entity that should play the audiobook.
+      required: true
+      selector:
+        entity:
+          filter:
+            integration: embymedia
+            domain: media_player
+    mode:
+      name: Playback mode
+      description: Start from the beginning, resume saved progress, or start at a specific chapter.
+      required: true
+      selector:
+        select:
+          translation_key: audiobook_playback_mode
+          options:
+            - start
+            - resume
+            - chapter
+    chapter_index:
+      name: Chapter index
+      description: Required in Chapter mode only. The first chapter has index 0.
+      selector:
+        number:
+          mode: box
+          min: 0
+          step: 1

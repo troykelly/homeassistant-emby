@@ -119,6 +119,25 @@
         "missing": "Das bisherige Profil ist nicht mehr verfügbar. Wähle ein verfügbares Profil oder schalte das Durchsuchen aus.",
         "off": "Das Durchsuchen ist ausgeschaltet. Wähle ein Profil oder „Kein Profil zum Durchsuchen“, um es ausgeschaltet zu lassen."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Mediatheken",
+        "children": "Untergeordnete Einträge",
+        "genres": "Genres",
+        "recent": "Kürzlich hinzugefügt",
+        "continue_watching": "Weiterschauen",
+        "continue_listening": "Weiterhören",
+        "recommendations": "Empfehlungen",
+        "artists": "Künstler"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Starten",
+        "resume": "Fortsetzen",
+        "chapter": "Kapitel"
+      }
     }
   },
   "config": {
@@ -667,6 +686,76 @@
         "config_entry": {
           "name": "Emby-Server",
           "description": "Wähle den Emby-Server für diese Aktion aus. Das Feld ist erforderlich, auch wenn nur ein Server vorhanden ist."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Emby-Mediathek abfragen",
+      "description": "Mediatheken auflisten oder eine Mediathek mit dem eingerichteten Emby-Bibliotheksprofil abfragen. Wähle ein Emby-Servergerät.",
+      "fields": {
+        "view": {
+          "name": "Ansicht",
+          "description": "Wähle die gewünschten Ergebnisse."
+        },
+        "library_id": {
+          "name": "Mediatheks-ID",
+          "description": "Die ID der Emby-Mediathek. Außer in der Ansicht „Mediatheken“ erforderlich."
+        },
+        "parent_id": {
+          "name": "Übergeordnete ID",
+          "description": "Die ID des übergeordneten Emby-Eintrags. Nur in „Untergeordnete Einträge“ und nicht zusammen mit der Genre-ID."
+        },
+        "genre_id": {
+          "name": "Genre-ID",
+          "description": "Die ID des Emby-Genres. Nur in „Untergeordnete Einträge“ und nicht zusammen mit der übergeordneten ID."
+        },
+        "offset": {
+          "name": "Versatz",
+          "description": "Anzahl der zu überspringenden Ergebnisse (0–100000)."
+        },
+        "limit": {
+          "name": "Limit",
+          "description": "Maximale Anzahl zurückgegebener Ergebnisse (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Emby-Mediathekseintrag abrufen",
+      "description": "Details zu einem Mediathekseintrag mit dem eingerichteten Emby-Bibliotheksprofil abrufen. Wähle ein Emby-Servergerät.",
+      "fields": {
+        "library_id": {
+          "name": "Mediatheks-ID",
+          "description": "Die ID der Emby-Mediathek."
+        },
+        "item_id": {
+          "name": "Eintrags-ID",
+          "description": "Die ID des Emby-Eintrags in der angegebenen Mediathek."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Emby-Hörbuch abspielen",
+      "description": "Ein Hörbuch vom ausgewählten Emby-Server mit dem eingerichteten Bibliotheksprofil auf einem bestimmten Emby-Medienplayer abspielen.",
+      "fields": {
+        "library_id": {
+          "name": "Mediatheks-ID",
+          "description": "Die ID der Emby-Mediathek."
+        },
+        "item_id": {
+          "name": "Eintrags-ID",
+          "description": "Die ID des Emby-Eintrags in der angegebenen Mediathek."
+        },
+        "player_entity_id": {
+          "name": "Emby-Medienplayer",
+          "description": "Wähle genau die Emby-Medienplayer-Entität, auf der das Hörbuch abgespielt werden soll."
+        },
+        "mode": {
+          "name": "Wiedergabemodus",
+          "description": "Von vorn starten, an der gespeicherten Position fortsetzen oder bei einem bestimmten Kapitel starten."
+        },
+        "chapter_index": {
+          "name": "Kapitelindex",
+          "description": "Nur im Modus „Kapitel“ erforderlich. Das erste Kapitel hat den Index 0."
         }
       }
     }

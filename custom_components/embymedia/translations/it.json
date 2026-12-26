@@ -119,6 +119,25 @@
         "missing": "Il profilo precedente non è più disponibile. Scegli un profilo disponibile o disattiva la navigazione.",
         "off": "La navigazione è disattivata. Scegli un profilo o seleziona «Nessun profilo di navigazione» per mantenerla disattivata."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Librerie",
+        "children": "Sottoelementi",
+        "genres": "Generi",
+        "recent": "Recenti",
+        "continue_watching": "Continua a guardare",
+        "continue_listening": "Continua ad ascoltare",
+        "recommendations": "Consigli",
+        "artists": "Artisti"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Avvia",
+        "resume": "Riprendi",
+        "chapter": "Capitolo"
+      }
     }
   },
   "config": {
@@ -667,6 +686,76 @@
         "config_entry": {
           "name": "Server Emby",
           "description": "Seleziona il server Emby per questa azione. È obbligatorio anche se è disponibile un solo server."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Interroga la libreria Emby",
+      "description": "Elenca le librerie o interroga una libreria con il profilo di navigazione Emby configurato. Seleziona un dispositivo server Emby.",
+      "fields": {
+        "view": {
+          "name": "Vista",
+          "description": "Scegli quali risultati restituire."
+        },
+        "library_id": {
+          "name": "ID libreria",
+          "description": "ID della libreria Emby. Obbligatorio tranne nella vista Librerie."
+        },
+        "parent_id": {
+          "name": "ID elemento padre",
+          "description": "ID dell’elemento padre Emby. Solo nella vista Sottoelementi; non si può combinare con l’ID genere."
+        },
+        "genre_id": {
+          "name": "ID genere",
+          "description": "ID del genere Emby. Solo nella vista Sottoelementi; non si può combinare con l’ID elemento padre."
+        },
+        "offset": {
+          "name": "Scostamento",
+          "description": "Numero di risultati da saltare (0–100000)."
+        },
+        "limit": {
+          "name": "Limite",
+          "description": "Numero massimo di risultati da restituire (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Ottieni elemento della libreria Emby",
+      "description": "Ottieni i dettagli di un elemento con il profilo di navigazione Emby configurato. Seleziona un dispositivo server Emby.",
+      "fields": {
+        "library_id": {
+          "name": "ID libreria",
+          "description": "ID della libreria Emby."
+        },
+        "item_id": {
+          "name": "ID elemento",
+          "description": "ID dell’elemento Emby nella libreria indicata."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Riproduci audiolibro Emby",
+      "description": "Riproduci un audiolibro dal server Emby selezionato su uno specifico lettore Emby con il profilo di navigazione configurato.",
+      "fields": {
+        "library_id": {
+          "name": "ID libreria",
+          "description": "ID della libreria Emby."
+        },
+        "item_id": {
+          "name": "ID elemento",
+          "description": "ID dell’elemento Emby nella libreria indicata."
+        },
+        "player_entity_id": {
+          "name": "Lettore multimediale Emby",
+          "description": "Seleziona esattamente l’entità del lettore Emby che deve riprodurre l’audiolibro."
+        },
+        "mode": {
+          "name": "Modalità di riproduzione",
+          "description": "Inizia dall’inizio, riprendi dalla posizione salvata o inizia da un capitolo specifico."
+        },
+        "chapter_index": {
+          "name": "Indice capitolo",
+          "description": "Obbligatorio solo in modalità Capitolo. Il primo capitolo ha indice 0."
         }
       }
     }

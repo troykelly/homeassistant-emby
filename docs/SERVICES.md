@@ -14,6 +14,67 @@ This document describes all services provided by the Emby Media integration.
 
 ---
 
+## Server library and audiobook actions
+
+These three actions **require a response**. Target exactly one loaded **Emby Server** HA device, not a client device, area, entity or Emby ID. From a selected Emby player, follow its entity registry `device_id` to the client device's `via_device_id`. Verify that the parent has the `embymedia` server identifier for that entry. If there is no unambiguous parent, ask the user to choose a server. Reads also work with no connected player.
+
+Example authenticated Home Assistant WebSocket message:
+
+```json
+{
+  "id": 10,
+  "type": "call_service",
+  "domain": "embymedia",
+  "service": "library_query",
+  "target": {"device_id": "HA_SERVER_DEVICE_ID"},
+  "service_data": {"view": "libraries", "limit": 25},
+  "return_response": true
+}
+```
+
+Read `result.response`. Reuse the target and increment the message ID for each request. Use only IDs returned for that server and profile (1–128 ASCII letters, digits, underscores or hyphens). Never supply `user_id`. These actions require an active, non-system HA user and an enabled configured browsing profile. Non-admins need read access to all enabled Emby entities on the server device (control for playback); if none are available only admins qualify. An artwork profile mapping must match the configured profile; unmapped callers must be allowed by the configured policy. A signed image is not authorization to browse.
+
+### embymedia.library_query
+
+Each page has `items`, `offset` (default 0, maximum 100000), `limit` (default 25, range 1–50), `next_offset` and `supported`. Use the returned next offset until null, even if a page is short. An unsupported view is distinct from an empty result.
+
+| View | Example `service_data` or usage |
+| --- | --- |
+| `libraries` | Omit `library_id`. All other views require it. |
+| `children` | `{"view":"children","library_id":"42"}` for the root; add `"parent_id":"59"` for a folder, series, season, artist or album. |
+| `genres` | Choose a genre, then request `children` with `genre_id` **instead of** `parent_id`. |
+| `artists` | Browse artists, then use `children` for albums and tracks. |
+| `recent` | Recently added items, newest first. |
+| `continue_watching`, `continue_listening` | Resumable video or audio from this profile, ordered by last play. |
+| `recommendations` | Movie libraries only, when supported and verifiable. At most five categories of 20, deduplicated. |
+
+Rows contain `id`, `title`, `type`, `collection_type`, `playable`, `container` and `artwork`. Optional fields include `overview`, `year`, `index`, `parent_index`, `artist`, `album`, `author`, `narrator`, `series`, `duration_seconds`, `position_seconds` and `played`. Treat text as plain text. Missing fields are unknown; optional unsafe text is omitted and long descriptions are truncated. Membership checks are bounded (up to 250 matching candidates); ambiguous or unverified selections may fail. Requery rather than falling back to an unscoped lookup.
+
+`artwork.primary` and `artwork.backdrop` are optional, short-lived HA-relative image proxy paths. Keep the complete signed path on the current HA origin, never log or persist it, and refresh metadata on expiry. Where policy requires authentication use an authenticated same-origin HA request; show a placeholder on denial. Do not construct paths from a parent ID. A folder may have a cover even when a track has none.
+
+### embymedia.library_item
+
+Use `{"library_id":"42","item_id":"63"}`. The response includes `item`, `chapters` (zero-based `index`, `title`, `start_seconds`) and `capabilities`. Follow `children` through book folders to individual ordered audio parts. Native audiobook libraries and generic mixed/folder libraries named **Audio books** or **Audiobooks** are classified as `audiobooks`; ordinary music libraries are not. Resume is per playable part. Emby may expose chapters for native books but not the same files in mixed libraries. Missing, malformed or oversized chapter tables (over 1000) are not selectable.
+
+### embymedia.play_audiobook
+
+```yaml
+action: embymedia.play_audiobook
+target:
+  device_id: HA_SERVER_DEVICE_ID
+data:
+  library_id: "42"
+  item_id: "63"
+  player_entity_id: media_player.living_room
+  mode: chapter
+  chapter_index: 1
+response_variable: book_request
+```
+
+Use `mode: start` for the beginning or `mode: resume` for an unfinished saved position; omit `chapter_index` for both. Select only modes enabled by `capabilities.start`, `resume` or `chapter`. These describe the item, not a guarantee of client support. `seek`, `speed` and `bookmark` are false for this API. No arbitrary offsets or stream URLs are accepted.
+
+The player must be controllable by the caller and have one active, unshared, remote-controllable audio session on this entry and profile. The action rejects changed or ambiguous targets; it never chooses a different player. `{"requested":true,"position_seconds":42}` means Emby accepted the request, not that the client honored the position. Check the selected player for actual playback. Existing movie and music playback actions are unchanged.
+
 ## Standard Media Player Services
 
 These are Home Assistant standard services that work with Emby media player entities.

@@ -119,6 +119,25 @@
         "missing": "Het vorige profiel is niet meer beschikbaar. Kies een beschikbaar profiel of schakel bladeren uit.",
         "off": "Bladeren is uitgeschakeld. Kies een profiel of selecteer ‘Geen profiel om te bladeren’ om het uitgeschakeld te laten."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Bibliotheken",
+        "children": "Onderliggende items",
+        "genres": "Genres",
+        "recent": "Recent",
+        "continue_watching": "Verder kijken",
+        "continue_listening": "Verder luisteren",
+        "recommendations": "Aanbevelingen",
+        "artists": "Artiesten"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Starten",
+        "resume": "Hervatten",
+        "chapter": "Hoofdstuk"
+      }
     }
   },
   "config": {
@@ -667,6 +686,76 @@
         "config_entry": {
           "name": "Emby-server",
           "description": "Kies de Emby-server voor deze actie. Dit is verplicht, ook als er maar één server is."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Emby-bibliotheek doorzoeken",
+      "description": "Toon bibliotheken of bevraag een bibliotheek met het ingestelde Emby-bladerprofiel. Selecteer een Emby-serverapparaat.",
+      "fields": {
+        "view": {
+          "name": "Weergave",
+          "description": "Kies welke resultaten worden teruggegeven."
+        },
+        "library_id": {
+          "name": "Bibliotheek-ID",
+          "description": "De ID van de Emby-bibliotheek. Verplicht behalve in de weergave Bibliotheken."
+        },
+        "parent_id": {
+          "name": "Bovenliggende item-ID",
+          "description": "De ID van het bovenliggende Emby-item. Alleen in de weergave Onderliggende items; niet samen met de genre-ID."
+        },
+        "genre_id": {
+          "name": "Genre-ID",
+          "description": "De ID van het Emby-genre. Alleen in de weergave Onderliggende items; niet samen met de bovenliggende item-ID."
+        },
+        "offset": {
+          "name": "Startpositie",
+          "description": "Aantal resultaten om over te slaan (0–100000)."
+        },
+        "limit": {
+          "name": "Limiet",
+          "description": "Maximumaantal terug te geven resultaten (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Emby-bibliotheekitem ophalen",
+      "description": "Haal details van een item op met het ingestelde Emby-bladerprofiel. Selecteer een Emby-serverapparaat.",
+      "fields": {
+        "library_id": {
+          "name": "Bibliotheek-ID",
+          "description": "De ID van de Emby-bibliotheek."
+        },
+        "item_id": {
+          "name": "Item-ID",
+          "description": "De ID van het Emby-item in de opgegeven bibliotheek."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Emby-luisterboek afspelen",
+      "description": "Speel een luisterboek van de geselecteerde Emby-server af op een specifieke Emby-mediaspeler met het ingestelde bladerprofiel.",
+      "fields": {
+        "library_id": {
+          "name": "Bibliotheek-ID",
+          "description": "De ID van de Emby-bibliotheek."
+        },
+        "item_id": {
+          "name": "Item-ID",
+          "description": "De ID van het Emby-item in de opgegeven bibliotheek."
+        },
+        "player_entity_id": {
+          "name": "Emby-mediaspeler",
+          "description": "Selecteer de exacte Emby-mediaspelerentiteit waarop het luisterboek moet worden afgespeeld."
+        },
+        "mode": {
+          "name": "Afspeelmodus",
+          "description": "Begin vanaf het begin, hervat vanaf de opgeslagen positie of start bij een bepaald hoofdstuk."
+        },
+        "chapter_index": {
+          "name": "Hoofdstukindex",
+          "description": "Alleen verplicht in de modus Hoofdstuk. Het eerste hoofdstuk heeft index 0."
         }
       }
     }
