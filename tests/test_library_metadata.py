@@ -138,9 +138,25 @@ def test_projection() -> None:
         "year": 2025,
         "artwork": {},
     }
-    for key in ["Id", "Name"]:
-        with pytest.raises(ServiceValidationError):
-            m.project(MagicMock(), "s", {**raw, key: "../unsafe"}, "music", "children")
+    with pytest.raises(ServiceValidationError):
+        m.project(MagicMock(), "s", {**raw, "Id": "../unsafe"}, "music", "children")
+    for name in ("Rock / Pop", "Is 2 < 3?", "<3", r"Mission: Impossible - 3\4"):
+        assert (
+            m.project(MagicMock(), "s", {**raw, "Name": name}, "music", "children")["title"] == name
+        )
+    for name in (
+        "",
+        "../unsafe",
+        "/mnt/music",
+        r"C:\music",
+        "api_key = x",
+        "<img src=x>",
+        "https%3A%2F%2Finternal",
+    ):
+        assert (
+            m.project(MagicMock(), "s", {**raw, "Name": name}, "music", "children")["title"]
+            == "Untitled item"
+        )
     assert (
         m.project(
             MagicMock(),

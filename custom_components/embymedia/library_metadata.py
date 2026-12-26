@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Final
+from urllib.parse import unquote
 
 from homeassistant.exceptions import ServiceValidationError
 
@@ -14,7 +16,8 @@ if TYPE_CHECKING:
 
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _UNSAFE = re.compile(
-    r"://|\\|(?:^|\s)(?:\.{0,2}/|[a-z]:/)|(?:api[_-]?key|x-emby-token|authsig|access_token)\s*[:=]|[\x00-\x08\x0b-\x1f<>]",
+    r"://|(?:^|\s)(?:\.{0,2}[\\/]|[a-z]:[\\/])(?=\S)|\\\\|</?[a-z!]|"
+    r"(?:api[_-]?key|x-emby-token|authsig|access_token)\s*[:=]|[\x00-\x08\x0b-\x1f]",
     re.I,
 )
 _TICKS: Final = 10_000_000
@@ -64,7 +67,11 @@ def collection_type(row: dict[str, object]) -> str:
 
 
 def _text(value: object, limit: int = 256) -> str | None:
-    if not isinstance(value, str) or not value.strip() or _UNSAFE.search(value):
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or _UNSAFE.search(unicodedata.normalize("NFKC", unquote(value)))
+    ):
         return None
     return value.strip()[:limit]
 
@@ -185,8 +192,8 @@ def project(
 ) -> dict[str, object]:
     """Allowlist metadata and sign only artwork belonging to this authorized row."""
     item_id = row.get("Id")
-    title = _text(row.get("Name"))
-    if not isinstance(item_id, str) or not _ID.fullmatch(item_id) or not title:
+    title = _text(row.get("Name")) or "Untitled item"
+    if not isinstance(item_id, str) or not _ID.fullmatch(item_id):
         raise ServiceValidationError("Invalid Emby library item")
     media_type = _TYPES.get(str(row.get("Type")), "unknown")
     if view == "libraries":
