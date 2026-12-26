@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
+### Added
+- Browse an Emby server from Home Assistant without a connected player. Target the **Emby Server** device with `embymedia.library_query` for paged libraries, folders, genres, artists, recent items, recommendations and progress, then use `embymedia.library_item` for details, signed artwork and available chapters ([#705](https://github.com/troykelly/homeassistant-emby/issues/705), [PR #706](https://github.com/troykelly/homeassistant-emby/pull/706)).
+- Use `embymedia.play_audiobook` to start an audiobook part, resume its saved position or select a chapter. Choose the player explicitly. It must have one active, unshared, remote-controllable audio session on the same server and browsing profile. If the session is missing, ambiguous or has changed, the request fails without falling back to another player ([#704](https://github.com/troykelly/homeassistant-emby/issues/704), [PR #706](https://github.com/troykelly/homeassistant-emby/pull/706)).
+
+### Changed
+- API request logs and metrics now group requests by endpoint path without query strings. Requests that differ only in their query parameters share one entry in the metrics.
+
+### Upgrade notes
+- No configuration migration is required. These three new actions require a response and leave existing playback actions unchanged. They require an authenticated, active, non-system Home Assistant user and an enabled browsing profile. Home Assistant permissions and the server's artwork profile policy apply; a signed artwork URL does not grant library access. Playback also requires control of the selected player.
+
+### Supported versions
+- Home Assistant Core 2026.8.0 remains the minimum with Python 3.14.2 or later. Automated tests passed on Core 2026.8.0 and 2026.10.4. Authenticated actions were tested in isolation on Home Assistant Core 2026.12.2.
+- Emby Server 4.9.1.90 remains the documented minimum and was not tested for this release.
+- Emby Server 4.10.2.0 was tested in isolation with synthetic media. Library queries and signed artwork worked without a player. A simulated session recorded start, resume and chapter requests at 0, 42 and 30 seconds respectively, and a stale session was rejected. These checks did not verify playback on a physical player.
+- Emby Server 4.11 previews were not tested; they remain beta-only and unsupported.
+
+### Known issues
+- Chapter availability depends on how Emby identifies the book and its library. The same files can expose chapters in a native audiobook library but none in a mixed library. Resume positions are per playable part. An accepted playback request does not guarantee that the player will honor the requested position.
+
 ## [0.18.1] - 2026-12-21
 
 ### Fixed
@@ -1111,7 +1132,8 @@ The [changes since v0.9.17](https://github.com/troykelly/homeassistant-emby/comp
 - Browse cache with LRU + TTL for performance
 - Graceful degradation on partial failures
 
-[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.1...HEAD
+[Unreleased]: https://github.com/troykelly/homeassistant-emby/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.1...v0.19.0
 [0.18.1]: https://github.com/troykelly/homeassistant-emby/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.3...v0.18.0
 [0.17.3]: https://github.com/troykelly/homeassistant-emby/compare/v0.17.2...v0.17.3
