@@ -693,6 +693,10 @@
       "name": "Emby-Mediathek abfragen",
       "description": "Mediatheken auflisten oder eine Mediathek mit dem eingerichteten Emby-Bibliotheksprofil abfragen. Wähle ein Emby-Servergerät.",
       "fields": {
+        "device_id": {
+          "name": "Emby-Server",
+          "description": "Wähle das Emby-Servergerät, keinen Wiedergabeclient."
+        },
         "view": {
           "name": "Ansicht",
           "description": "Wähle die gewünschten Ergebnisse."
@@ -723,6 +727,10 @@
       "name": "Emby-Mediathekseintrag abrufen",
       "description": "Details zu einem Mediathekseintrag mit dem eingerichteten Emby-Bibliotheksprofil abrufen. Wähle ein Emby-Servergerät.",
       "fields": {
+        "device_id": {
+          "name": "Emby-Server",
+          "description": "Wähle das Emby-Servergerät, keinen Wiedergabeclient."
+        },
         "library_id": {
           "name": "Mediatheks-ID",
           "description": "Die ID der Emby-Mediathek."
@@ -737,6 +745,10 @@
       "name": "Emby-Hörbuch abspielen",
       "description": "Ein Hörbuch vom ausgewählten Emby-Server mit dem eingerichteten Bibliotheksprofil auf einem bestimmten Emby-Medienplayer abspielen.",
       "fields": {
+        "device_id": {
+          "name": "Emby-Server",
+          "description": "Wähle das Emby-Servergerät, keinen Wiedergabeclient."
+        },
         "library_id": {
           "name": "Mediatheks-ID",
           "description": "Die ID der Emby-Mediathek."

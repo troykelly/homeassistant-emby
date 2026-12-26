@@ -693,6 +693,10 @@
       "name": "Emby-bibliotheek doorzoeken",
       "description": "Toon bibliotheken of bevraag een bibliotheek met het ingestelde Emby-bladerprofiel. Selecteer een Emby-serverapparaat.",
       "fields": {
+        "device_id": {
+          "name": "Emby-server",
+          "description": "Selecteer het Emby-serverapparaat, geen afspeelclient."
+        },
         "view": {
           "name": "Weergave",
           "description": "Kies welke resultaten worden teruggegeven."
@@ -723,6 +727,10 @@
       "name": "Emby-bibliotheekitem ophalen",
       "description": "Haal details van een item op met het ingestelde Emby-bladerprofiel. Selecteer een Emby-serverapparaat.",
       "fields": {
+        "device_id": {
+          "name": "Emby-server",
+          "description": "Selecteer het Emby-serverapparaat, geen afspeelclient."
+        },
         "library_id": {
           "name": "Bibliotheek-ID",
           "description": "De ID van de Emby-bibliotheek."
@@ -737,6 +745,10 @@
       "name": "Emby-luisterboek afspelen",
       "description": "Speel een luisterboek van de geselecteerde Emby-server af op een specifieke Emby-mediaspeler met het ingestelde bladerprofiel.",
       "fields": {
+        "device_id": {
+          "name": "Emby-server",
+          "description": "Selecteer het Emby-serverapparaat, geen afspeelclient."
+        },
         "library_id": {
           "name": "Bibliotheek-ID",
           "description": "De ID van de Emby-bibliotheek."

@@ -693,6 +693,10 @@
       "name": "Interroger une médiathèque Emby",
       "description": "Liste les médiathèques ou interroge une médiathèque avec le profil de navigation Emby configuré. Sélectionnez un appareil serveur Emby.",
       "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
         "view": {
           "name": "Vue",
           "description": "Choisissez les résultats à renvoyer."
@@ -723,6 +727,10 @@
       "name": "Obtenir un élément de la médiathèque Emby",
       "description": "Récupère les détails d’un élément avec le profil de navigation Emby configuré. Sélectionnez un appareil serveur Emby.",
       "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
         "library_id": {
           "name": "ID de la médiathèque",
           "description": "Identifiant de la médiathèque Emby."
@@ -737,6 +745,10 @@
       "name": "Lire un livre audio Emby",
       "description": "Lit un livre audio du serveur Emby sélectionné sur un lecteur Emby précis avec le profil de navigation configuré.",
       "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
         "library_id": {
           "name": "ID de la médiathèque",
           "description": "Identifiant de la médiathèque Emby."

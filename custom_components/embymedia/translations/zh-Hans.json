@@ -693,6 +693,10 @@
       "name": "查询 Emby 媒体库",
       "description": "使用已配置的 Emby 浏览配置文件列出媒体库或查询某个媒体库。请选择 Emby 服务器设备。",
       "fields": {
+        "device_id": {
+          "name": "Emby 服务器",
+          "description": "请选择 Emby 服务器设备，而不是播放客户端。"
+        },
         "view": {
           "name": "视图",
           "description": "选择要返回的结果。"
@@ -723,6 +727,10 @@
       "name": "获取 Emby 媒体库项目",
       "description": "使用已配置的 Emby 浏览配置文件获取媒体库项目的详情。请选择 Emby 服务器设备。",
       "fields": {
+        "device_id": {
+          "name": "Emby 服务器",
+          "description": "请选择 Emby 服务器设备，而不是播放客户端。"
+        },
         "library_id": {
           "name": "媒体库 ID",
           "description": "Emby 媒体库的 ID。"
@@ -737,6 +745,10 @@
       "name": "播放 Emby 有声书",
       "description": "使用已配置的浏览配置文件，在指定的 Emby 媒体播放器上播放所选 Emby 服务器中的有声书。",
       "fields": {
+        "device_id": {
+          "name": "Emby 服务器",
+          "description": "请选择 Emby 服务器设备，而不是播放客户端。"
+        },
         "library_id": {
           "name": "媒体库 ID",
           "description": "Emby 媒体库的 ID。"

@@ -22,22 +22,40 @@ VIEWS = [
 ]
 MODES = ["start", "resume", "chapter"]
 FIELDS = {
-    "library_query": {"view", "library_id", "parent_id", "genre_id", "offset", "limit"},
-    "library_item": {"library_id", "item_id"},
-    "play_audiobook": {"library_id", "item_id", "player_entity_id", "mode", "chapter_index"},
+    "library_query": {
+        "device_id",
+        "view",
+        "library_id",
+        "parent_id",
+        "genre_id",
+        "offset",
+        "limit",
+    },
+    "library_item": {"device_id", "library_id", "item_id"},
+    "play_audiobook": {
+        "device_id",
+        "library_id",
+        "item_id",
+        "player_entity_id",
+        "mode",
+        "chapter_index",
+    },
 }
 LOCALES = ["de", "en", "en-AU", "es", "fr", "it", "nl", "pt", "ru", "zh-Hans"]
 
 
 def test_library_action_selectors() -> None:
-    """Use only the server device target and constrain input selectors."""
+    """Use a required Emby server device field, not an unsupported target filter."""
     actions = load_yaml(str(COMPONENT / "services.yaml"))
     _SERVICES_SCHEMA(actions)
     for name, fields in FIELDS.items():
-        assert actions[name]["target"] == {
-            "device": {"integration": "embymedia", "model": "Emby Server"}
-        }
+        assert "target" not in actions[name]
         assert actions[name]["fields"].keys() == fields
+        device = actions[name]["fields"]["device_id"]
+        assert device["required"] is True
+        assert device["selector"] == {
+            "device": {"filter": {"integration": "embymedia", "model": "Emby Server"}}
+        }
     query = actions["library_query"]["fields"]
     assert query["view"]["selector"]["select"]["options"] == VIEWS
     for key, default, minimum, maximum in [("offset", 0, 0, 100000), ("limit", 25, 1, 50)]:
@@ -48,7 +66,7 @@ def test_library_action_selectors() -> None:
             "max": maximum,
             "step": 1,
         }
-    assert {key for key, field in query.items() if field.get("required")} == {"view"}
+    assert {key for key, field in query.items() if field.get("required")} == {"device_id", "view"}
     assert all(field["required"] for field in actions["library_item"]["fields"].values())
     play = actions["play_audiobook"]["fields"]
     assert {key for key, field in play.items() if field.get("required")} == play.keys() - {

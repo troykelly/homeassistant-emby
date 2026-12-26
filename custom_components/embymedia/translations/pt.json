@@ -693,6 +693,10 @@
       "name": "Consultar biblioteca do Emby",
       "description": "Liste as bibliotecas ou consulte uma biblioteca com o perfil de navegação do Emby configurado. Selecione um dispositivo servidor Emby.",
       "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
         "view": {
           "name": "Vista",
           "description": "Escolha os resultados a devolver."
@@ -723,6 +727,10 @@
       "name": "Obter item da biblioteca do Emby",
       "description": "Obtenha detalhes de um item com o perfil de navegação do Emby configurado. Selecione um dispositivo servidor Emby.",
       "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
         "library_id": {
           "name": "ID da biblioteca",
           "description": "ID da biblioteca do Emby."
@@ -737,6 +745,10 @@
       "name": "Reproduzir audiolivro do Emby",
       "description": "Reproduza um audiolivro do servidor Emby selecionado num leitor Emby específico com o perfil de navegação configurado.",
       "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
         "library_id": {
           "name": "ID da biblioteca",
           "description": "ID da biblioteca do Emby."

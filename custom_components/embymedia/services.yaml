@@ -452,11 +452,16 @@ clear_queue:
 library_query:
   name: Query Emby library
   description: List libraries or query a library using the configured Emby browsing profile. Select an Emby server device.
-  target:
-    device:
-      integration: embymedia
-      model: Emby Server
   fields:
+    device_id:
+      name: Emby server
+      description: Select the Emby server device, not a playback client.
+      required: true
+      selector:
+        device:
+          filter:
+            integration: embymedia
+            model: Emby Server
     view:
       name: View
       description: Choose which results to return.
@@ -512,11 +517,16 @@ library_query:
 library_item:
   name: Get Emby library item
   description: Get details for an item in a library using the configured Emby browsing profile. Select an Emby server device.
-  target:
-    device:
-      integration: embymedia
-      model: Emby Server
   fields:
+    device_id:
+      name: Emby server
+      description: Select the Emby server device, not a playback client.
+      required: true
+      selector:
+        device:
+          filter:
+            integration: embymedia
+            model: Emby Server
     library_id:
       name: Library ID
       description: The Emby library ID.
@@ -533,11 +543,16 @@ library_item:
 play_audiobook:
   name: Play Emby audiobook
   description: Play an audiobook from the selected Emby server on a specific Emby media player using the configured browsing profile.
-  target:
-    device:
-      integration: embymedia
-      model: Emby Server
   fields:
+    device_id:
+      name: Emby server
+      description: Select the Emby server device, not a playback client.
+      required: true
+      selector:
+        device:
+          filter:
+            integration: embymedia
+            model: Emby Server
     library_id:
       name: Library ID
       description: The Emby library ID.

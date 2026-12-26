@@ -693,6 +693,10 @@
       "name": "Query Emby library",
       "description": "List libraries or query a library using the configured Emby browsing profile. Select an Emby server device.",
       "fields": {
+        "device_id": {
+          "name": "Emby server",
+          "description": "Select the Emby server device, not a playback client."
+        },
         "view": {
           "name": "View",
           "description": "Choose which results to return."
@@ -723,6 +727,10 @@
       "name": "Get Emby library item",
       "description": "Get details for an item in a library using the configured Emby browsing profile. Select an Emby server device.",
       "fields": {
+        "device_id": {
+          "name": "Emby server",
+          "description": "Select the Emby server device, not a playback client."
+        },
         "library_id": {
           "name": "Library ID",
           "description": "The Emby library ID."
@@ -737,6 +745,10 @@
       "name": "Play Emby audiobook",
       "description": "Play an audiobook from the selected Emby server on a specific Emby media player using the configured browsing profile.",
       "fields": {
+        "device_id": {
+          "name": "Emby server",
+          "description": "Select the Emby server device, not a playback client."
+        },
         "library_id": {
           "name": "Library ID",
           "description": "The Emby library ID."
