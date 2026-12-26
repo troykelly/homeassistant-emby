@@ -119,6 +119,25 @@
         "missing": "O perfil anterior deixou de estar disponível. Escolha um perfil disponível ou desative a navegação.",
         "off": "A navegação está desativada. Escolha um perfil ou selecione «Sem perfil de navegação» para a manter desativada."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Bibliotecas",
+        "children": "Subitens",
+        "genres": "Géneros",
+        "recent": "Recentes",
+        "continue_watching": "Continuar a ver",
+        "continue_listening": "Continuar a ouvir",
+        "recommendations": "Recomendações",
+        "artists": "Artistas"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Iniciar",
+        "resume": "Retomar",
+        "chapter": "Capítulo"
+      }
     }
   },
   "config": {
@@ -667,6 +686,88 @@
         "config_entry": {
           "name": "Servidor Emby",
           "description": "Selecione o servidor Emby para esta ação. É obrigatório mesmo que só exista um servidor."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Consultar biblioteca do Emby",
+      "description": "Liste as bibliotecas ou consulte uma biblioteca com o perfil de navegação do Emby configurado. Selecione um dispositivo servidor Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
+        "view": {
+          "name": "Vista",
+          "description": "Escolha os resultados a devolver."
+        },
+        "library_id": {
+          "name": "ID da biblioteca",
+          "description": "ID da biblioteca do Emby. Obrigatório exceto na vista Bibliotecas."
+        },
+        "parent_id": {
+          "name": "ID do item principal",
+          "description": "ID do item principal no Emby. Apenas na vista Subitens; não pode ser combinado com o ID do género."
+        },
+        "genre_id": {
+          "name": "ID do género",
+          "description": "ID do género no Emby. Apenas na vista Subitens; não pode ser combinado com o ID do item principal."
+        },
+        "offset": {
+          "name": "Deslocamento",
+          "description": "Número de resultados a ignorar (0–100000)."
+        },
+        "limit": {
+          "name": "Limite",
+          "description": "Número máximo de resultados a devolver (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Obter item da biblioteca do Emby",
+      "description": "Obtenha detalhes de um item com o perfil de navegação do Emby configurado. Selecione um dispositivo servidor Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
+        "library_id": {
+          "name": "ID da biblioteca",
+          "description": "ID da biblioteca do Emby."
+        },
+        "item_id": {
+          "name": "ID do item",
+          "description": "ID do item do Emby na biblioteca indicada."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Reproduzir audiolivro do Emby",
+      "description": "Reproduza um audiolivro do servidor Emby selecionado num leitor Emby específico com o perfil de navegação configurado.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecione o dispositivo servidor Emby, não um cliente de reprodução."
+        },
+        "library_id": {
+          "name": "ID da biblioteca",
+          "description": "ID da biblioteca do Emby."
+        },
+        "item_id": {
+          "name": "ID do item",
+          "description": "ID do item do Emby na biblioteca indicada."
+        },
+        "player_entity_id": {
+          "name": "Leitor multimédia Emby",
+          "description": "Selecione a entidade exata do leitor Emby que deve reproduzir o audiolivro."
+        },
+        "mode": {
+          "name": "Modo de reprodução",
+          "description": "Inicie do princípio, retome a partir da posição guardada ou comece num capítulo específico."
+        },
+        "chapter_index": {
+          "name": "Índice do capítulo",
+          "description": "Obrigatório apenas no modo Capítulo. O primeiro capítulo tem o índice 0."
         }
       }
     }

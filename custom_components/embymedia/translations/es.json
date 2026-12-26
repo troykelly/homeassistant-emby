@@ -119,6 +119,25 @@
         "missing": "El perfil anterior ya no está disponible. Elige un perfil disponible o desactiva la exploración.",
         "off": "La exploración está desactivada. Elige un perfil o selecciona «Sin perfil de exploración» para mantenerla desactivada."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Bibliotecas",
+        "children": "Subelementos",
+        "genres": "Géneros",
+        "recent": "Recientes",
+        "continue_watching": "Continuar viendo",
+        "continue_listening": "Continuar escuchando",
+        "recommendations": "Recomendaciones",
+        "artists": "Artistas"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Empezar",
+        "resume": "Continuar",
+        "chapter": "Capítulo"
+      }
     }
   },
   "config": {
@@ -667,6 +686,88 @@
         "config_entry": {
           "name": "Servidor Emby",
           "description": "Selecciona el servidor Emby para esta acción. Es obligatorio incluso si hay un solo servidor."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Consultar biblioteca de Emby",
+      "description": "Enumera las bibliotecas o consulta una biblioteca con el perfil de navegación de Emby configurado. Selecciona un dispositivo servidor Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecciona el dispositivo servidor Emby, no un cliente de reproducción."
+        },
+        "view": {
+          "name": "Vista",
+          "description": "Elige qué resultados devolver."
+        },
+        "library_id": {
+          "name": "ID de biblioteca",
+          "description": "ID de la biblioteca de Emby. Obligatorio salvo en la vista Bibliotecas."
+        },
+        "parent_id": {
+          "name": "ID del elemento superior",
+          "description": "ID del elemento superior de Emby. Solo en la vista Subelementos; no se puede combinar con el ID de género."
+        },
+        "genre_id": {
+          "name": "ID de género",
+          "description": "ID del género de Emby. Solo en la vista Subelementos; no se puede combinar con el ID del elemento superior."
+        },
+        "offset": {
+          "name": "Desplazamiento",
+          "description": "Número de resultados que se omitirán (0–100000)."
+        },
+        "limit": {
+          "name": "Límite",
+          "description": "Número máximo de resultados que se devolverán (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Obtener elemento de la biblioteca de Emby",
+      "description": "Obtén los detalles de un elemento de la biblioteca con el perfil de navegación de Emby configurado. Selecciona un dispositivo servidor Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecciona el dispositivo servidor Emby, no un cliente de reproducción."
+        },
+        "library_id": {
+          "name": "ID de biblioteca",
+          "description": "ID de la biblioteca de Emby."
+        },
+        "item_id": {
+          "name": "ID del elemento",
+          "description": "ID del elemento de Emby en la biblioteca indicada."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Reproducir audiolibro de Emby",
+      "description": "Reproduce un audiolibro del servidor Emby seleccionado en un reproductor de Emby específico con el perfil de navegación configurado.",
+      "fields": {
+        "device_id": {
+          "name": "Servidor Emby",
+          "description": "Selecciona el dispositivo servidor Emby, no un cliente de reproducción."
+        },
+        "library_id": {
+          "name": "ID de biblioteca",
+          "description": "ID de la biblioteca de Emby."
+        },
+        "item_id": {
+          "name": "ID del elemento",
+          "description": "ID del elemento de Emby en la biblioteca indicada."
+        },
+        "player_entity_id": {
+          "name": "Reproductor de Emby",
+          "description": "Selecciona exactamente la entidad de reproductor de Emby que debe reproducir el audiolibro."
+        },
+        "mode": {
+          "name": "Modo de reproducción",
+          "description": "Empieza desde el principio, continúa desde la posición guardada o empieza en un capítulo concreto."
+        },
+        "chapter_index": {
+          "name": "Índice del capítulo",
+          "description": "Obligatorio solo en el modo Capítulo. El primer capítulo tiene el índice 0."
         }
       }
     }

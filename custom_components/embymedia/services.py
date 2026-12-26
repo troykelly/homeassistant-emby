@@ -20,6 +20,7 @@ from homeassistant.helpers.service import async_register_admin_service
 
 from .const import DOMAIN, MAX_SEARCH_TERM_LENGTH, get_configured_user_id
 from .exceptions import EmbyConnectionError, EmbyError, EmbyNotFoundError
+from .library_actions import async_register_library_actions, async_unregister_library_actions
 
 if TYPE_CHECKING:
     from .coordinator import EmbyDataUpdateCoordinator
@@ -1560,6 +1561,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         schema=CLEAR_QUEUE_SCHEMA,
     )
 
+    async_register_library_actions(hass)
     _LOGGER.debug("Emby services registered")
 
 
@@ -1599,6 +1601,7 @@ async def async_unload_services(hass: HomeAssistant) -> None:
     # service_not_found (#341). Queue management services (Phase 14)
     hass.services.async_remove(DOMAIN, SERVICE_CLEAR_QUEUE)
 
+    async_unregister_library_actions(hass)
     _LOGGER.debug("Emby services unregistered")
 
 

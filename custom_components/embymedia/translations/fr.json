@@ -119,6 +119,25 @@
         "missing": "Le profil précédent n’est plus disponible. Choisissez un profil disponible ou désactivez la navigation.",
         "off": "La navigation est désactivée. Choisissez un profil ou « Aucun profil de navigation » pour la laisser désactivée."
       }
+    },
+    "library_query_view": {
+      "options": {
+        "libraries": "Médiathèques",
+        "children": "Sous-éléments",
+        "genres": "Genres",
+        "recent": "Récents",
+        "continue_watching": "Continuer à regarder",
+        "continue_listening": "Continuer à écouter",
+        "recommendations": "Recommandations",
+        "artists": "Artistes"
+      }
+    },
+    "audiobook_playback_mode": {
+      "options": {
+        "start": "Démarrer",
+        "resume": "Reprendre",
+        "chapter": "Chapitre"
+      }
     }
   },
   "config": {
@@ -667,6 +686,88 @@
         "config_entry": {
           "name": "Serveur Emby",
           "description": "Sélectionnez le serveur Emby pour cette action. Ce champ est obligatoire même si un seul serveur est disponible."
+        }
+      }
+    },
+    "library_query": {
+      "name": "Interroger une médiathèque Emby",
+      "description": "Liste les médiathèques ou interroge une médiathèque avec le profil de navigation Emby configuré. Sélectionnez un appareil serveur Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
+        "view": {
+          "name": "Vue",
+          "description": "Choisissez les résultats à renvoyer."
+        },
+        "library_id": {
+          "name": "ID de la médiathèque",
+          "description": "Identifiant de la médiathèque Emby. Obligatoire sauf dans la vue Médiathèques."
+        },
+        "parent_id": {
+          "name": "ID de l’élément parent",
+          "description": "Identifiant de l’élément parent Emby. Uniquement dans la vue Sous-éléments, sans ID du genre."
+        },
+        "genre_id": {
+          "name": "ID du genre",
+          "description": "Identifiant du genre Emby. Uniquement dans la vue Sous-éléments, sans ID de l’élément parent."
+        },
+        "offset": {
+          "name": "Décalage",
+          "description": "Nombre de résultats à ignorer (0–100000)."
+        },
+        "limit": {
+          "name": "Limite",
+          "description": "Nombre maximal de résultats à renvoyer (1–50)."
+        }
+      }
+    },
+    "library_item": {
+      "name": "Obtenir un élément de la médiathèque Emby",
+      "description": "Récupère les détails d’un élément avec le profil de navigation Emby configuré. Sélectionnez un appareil serveur Emby.",
+      "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
+        "library_id": {
+          "name": "ID de la médiathèque",
+          "description": "Identifiant de la médiathèque Emby."
+        },
+        "item_id": {
+          "name": "ID de l’élément",
+          "description": "Identifiant de l’élément Emby dans la médiathèque indiquée."
+        }
+      }
+    },
+    "play_audiobook": {
+      "name": "Lire un livre audio Emby",
+      "description": "Lit un livre audio du serveur Emby sélectionné sur un lecteur Emby précis avec le profil de navigation configuré.",
+      "fields": {
+        "device_id": {
+          "name": "Serveur Emby",
+          "description": "Sélectionnez l’appareil serveur Emby et non un client de lecture."
+        },
+        "library_id": {
+          "name": "ID de la médiathèque",
+          "description": "Identifiant de la médiathèque Emby."
+        },
+        "item_id": {
+          "name": "ID de l’élément",
+          "description": "Identifiant de l’élément Emby dans la médiathèque indiquée."
+        },
+        "player_entity_id": {
+          "name": "Lecteur multimédia Emby",
+          "description": "Sélectionnez précisément l’entité du lecteur Emby qui doit lire le livre audio."
+        },
+        "mode": {
+          "name": "Mode de lecture",
+          "description": "Lire depuis le début, reprendre à la position enregistrée ou lire à partir d’un chapitre précis."
+        },
+        "chapter_index": {
+          "name": "Index du chapitre",
+          "description": "Obligatoire uniquement en mode Chapitre. L’index du premier chapitre est 0."
         }
       }
     }
